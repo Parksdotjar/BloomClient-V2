@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rename, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve, toNamespacedPath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as wait } from "node:timers/promises";
 import { unzipSync } from "fflate";
@@ -33,6 +33,7 @@ if (process.env.DELIGHT_QA_JAVA_BIN) {
 }
 for (const path of [data, env.APPDATA, env.LOCALAPPDATA, env.WEBVIEW2_USER_DATA_FOLDER, env.TEMP]) await mkdir(path);
 const launcher = spawn(executable, { cwd: root, env, windowsHide: true, stdio: "ignore" });
+const canonical = path => toNamespacedPath(resolve(path)).toLowerCase();
 const sha512 = bytes => createHash("sha512").update(bytes).digest("hex");
 const evidence = { started: new Date().toISOString(), executable, packVersion: catalog.version, native: true, profile: data, checks: [] };
 console.log("Native QA artifacts: " + run);
@@ -73,9 +74,9 @@ try {
   });
   // The localStorage edit is only inside this test's sandboxed WebView profile.
   const cache = await invoke("get_client_cache_status");
-  assert.equal(resolve(cache.directory).toLowerCase(), join(data, "cache").toLowerCase(), "Native data isolation");
+  assert.equal(canonical(cache.directory), canonical(join(data, "cache")), "Native data isolation");
   assert.deepEqual(await invoke("list_instances"), []);
-  const gameRoot = join(env.APPDATA, ".minecraft", "instances");
+  const gameRoot = join(data, ".minecraft", "instances");
   // Only move the top-level window owned by the process we just launched.
   // Leave the user's foreground window, cursor and keyboard untouched.
   await new Promise((done, fail) => {
@@ -178,7 +179,7 @@ try {
     assert.equal(instance.version, catalog.minecraft);
     assert.equal(instance.loaderVersion, catalog.loader);
     const location = await realpath(instance.directory);
-    assert.ok(location.toLowerCase().startsWith(selectedGames.toLowerCase() + "\\"), location);
+    assert.ok(canonical(location).startsWith(canonical(selectedGames) + "\\"), location);
     const jars = await readdir(join(location, "mods"));
     assert.deepEqual(jars.sort(), edition.mods.map(mod => mod.filename).sort());
     for (const mod of edition.mods) {
