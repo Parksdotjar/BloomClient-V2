@@ -1,6 +1,8 @@
 mod platform;
 mod runtime_archive;
 mod fabric_loader;
+mod featured_packs;
+mod featured_stage;
 mod catalog_filters;
 mod launch_cache;
 mod screenshots;
@@ -18,6 +20,7 @@ mod now_playing_app_icon;
 mod now_playing_volume;
 mod instance_folders;
 mod instance_actions;
+mod instance_ownership;
 mod portal;
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -692,6 +695,57 @@ struct MinecraftSession {
     client_id: String,
     #[serde(default)]
     expires_at: u64,
+}
+
+const MINECRAFT_JOIN_URL: &str = "https://sessionserver.mojang.com/session/minecraft/join";
+
+fn minecraft_join_payload(session: &MinecraftSession, server_id: &str) -> Result<serde_json::Value, String> {
+    if server_id.len() != 40 || !server_id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("The Minecraft identity challenge was invalid.".into());
+    }
+    let profile = uuid::Uuid::parse_str(&session.uuid)
+        .map_err(|_| "The selected Minecraft profile was invalid.")?
+        .simple()
+        .to_string();
+    Ok(serde_json::json!({
+        "accessToken": &session.access_token,
+        "selectedProfile": profile,
+        "serverId": server_id,
+    }))
+}
+
+async fn join_minecraft_challenge(session: &MinecraftSession, server_id: &str) -> Result<(), String> {
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(8))
+        .build()
+        .map_err(|_| "Minecraft identity verification is unavailable.".to_string())?;
+    let response = client.post(MINECRAFT_JOIN_URL).json(&minecraft_join_payload(session, server_id)?)
+        .send().await.map_err(|_| "Minecraft identity verification is unavailable.".to_string())?;
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED || response.status() == reqwest::StatusCode::FORBIDDEN {
+        return Err("Sign in to Minecraft again to verify this account.".into());
+    }
+    if response.status() != reqwest::StatusCode::NO_CONTENT {
+        return Err("Minecraft could not verify this account for Delight.".into());
+    }
+    Ok(())
+}
+
+fn join_minecraft_challenge_blocking(session: &MinecraftSession, server_id: &str) -> Result<(), String> {
+    let client = reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(8))
+        .build()
+        .map_err(|_| "Minecraft identity verification is unavailable.".to_string())?;
+    let response = client.post(MINECRAFT_JOIN_URL).json(&minecraft_join_payload(session, server_id)?)
+        .send().map_err(|_| "Minecraft identity verification is unavailable.".to_string())?;
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED || response.status() == reqwest::StatusCode::FORBIDDEN {
+        return Err("Sign in to Minecraft again to verify this account.".into());
+    }
+    if response.status() != reqwest::StatusCode::NO_CONTENT {
+        return Err("Minecraft could not verify this account for Delight.".into());
+    }
+    Ok(())
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -1549,6 +1603,66 @@ struct ManagedJavaRuntime {
     architecture: String,
     provider: String,
     java_path: String,
+    #[serde(default)]
+    trusted_download: bool,
+}
+
+const JAVA_ARCHIVE_LIMIT: u64 = 512 * 1024 * 1024;
+
+fn trusted_java_package_url(value: &str, major: u32) -> bool {
+    let Ok(url) = reqwest::Url::parse(value) else {
+        return false;
+    };
+    if url.scheme() != "https"
+        || url.host_str() != Some("github.com")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return false;
+    }
+    let Some(mut segments) = url.path_segments() else {
+        return false;
+    };
+    let repository = format!("temurin{major}-binaries");
+    segments.next() == Some("adoptium")
+        && segments.next() == Some(repository.as_str())
+        && segments.next() == Some("releases")
+        && segments.next() == Some("download")
+        && segments.next().is_some_and(|segment| !segment.is_empty())
+        && segments.next().is_some_and(|segment| !segment.is_empty())
+        && segments.next().is_none()
+}
+
+fn trusted_java_release_asset_url(url: &reqwest::Url) -> bool {
+    url.scheme() == "https"
+        && url.host_str() == Some("release-assets.githubusercontent.com")
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && url.fragment().is_none()
+        && url.path() != "/"
+}
+
+fn managed_java_download_client(major: u32) -> Result<reqwest::blocking::Client, String> {
+    reqwest::blocking::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(15 * 60))
+        .user_agent("BloomClient/1.0 (https://delightproductions.org)")
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            if attempt.previous().len() == 1
+                && trusted_java_package_url(attempt.previous()[0].as_str(), major)
+                && trusted_java_release_asset_url(attempt.url())
+            {
+                attempt.follow()
+            } else {
+                attempt.error("Untrusted Java download redirect")
+            }
+        }))
+        .build()
+        .map_err(|error| error.to_string())
 }
 
 fn managed_java_root() -> Result<std::path::PathBuf, String> {
@@ -1568,7 +1682,9 @@ fn managed_java_runtimes() -> Vec<ManagedJavaRuntime> {
         .flatten()
         .filter_map(|entry| std::fs::read(entry.path().join("runtime.json")).ok())
         .filter_map(|bytes| serde_json::from_slice::<ManagedJavaRuntime>(&bytes).ok())
-        .filter(|runtime| std::path::Path::new(&runtime.java_path).is_file())
+        .filter(|runtime| {
+            runtime.trusted_download && std::path::Path::new(&runtime.java_path).is_file()
+        })
         .collect()
 }
 
@@ -1631,7 +1747,7 @@ fn download_managed_java(
     if let Ok(bytes) = std::fs::read(&manifest_path) {
         if let Ok(runtime) = serde_json::from_slice::<ManagedJavaRuntime>(&bytes) {
             let java = std::path::PathBuf::from(runtime.java_path);
-            if java.is_file() {
+            if runtime.trusted_download && java.is_file() {
                 return Ok(java);
             }
         }
@@ -1646,7 +1762,10 @@ fn download_managed_java(
         0,
         0,
     );
-    let client = reqwest::blocking::Client::builder()
+    let metadata_client = reqwest::blocking::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
         .user_agent("BloomClient/1.0 (https://delightproductions.org)")
         .build()
         .map_err(|error| error.to_string())?;
@@ -1654,7 +1773,7 @@ fn download_managed_java(
     let provider_os = platform::JAVA_PROVIDER_OS;
     for image in ["jre", "jdk"] {
         let url = format!("https://api.adoptium.net/v3/assets/latest/{major}/hotspot?architecture={architecture}&heap_size=normal&image_type={image}&jvm_impl=hotspot&os={provider_os}&project=jdk&vendor=eclipse");
-        let response = client.get(url).send()
+        let response = metadata_client.get(url).send()
             .map_err(|error| format!("Java provider could not be reached: {error}"))?;
         // Some supported OS/Java combinations ship only a JDK, not a standalone JRE.
         if response.status() == reqwest::StatusCode::NOT_FOUND { continue; }
@@ -1680,54 +1799,76 @@ fn download_managed_java(
         .as_str()
         .ok_or("The Java provider response did not include a SHA-256 checksum.")?
         .to_ascii_lowercase();
-    let total = package["size"].as_u64().unwrap_or(0);
+    if !trusted_java_package_url(url, major) || !valid_pack_digest(&expected, 64) {
+        return Err("The Java provider returned an untrusted package location or checksum.".into());
+    }
+    let total = package["size"]
+        .as_u64()
+        .filter(|size| (1..=JAVA_ARCHIVE_LIMIT).contains(size))
+        .ok_or("The Java provider returned an invalid package size.")?;
     let extension = platform::JAVA_ARCHIVE_EXTENSION;
     let archive = root.join(format!("temurin-{major}-{architecture}.{extension}"));
     let partial = root.join(format!("temurin-{major}-{architecture}.{extension}.part"));
+    let client = managed_java_download_client(major)?;
     let mut response = client
         .get(url)
         .send()
         .map_err(|error| format!("Java download failed: {error}"))?
         .error_for_status()
         .map_err(|error| format!("Java download failed: {error}"))?;
-    let total = response.content_length().unwrap_or(total);
+    if !(trusted_java_package_url(response.url().as_str(), major)
+        || trusted_java_release_asset_url(response.url()))
+        || response
+            .content_length()
+            .is_some_and(|length| length != total || length > JAVA_ARCHIVE_LIMIT)
+    {
+        return Err("The Java download returned an untrusted location or size.".into());
+    }
     let mut output = std::fs::File::create(&partial).map_err(|error| error.to_string())?;
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 65536];
     let mut received = 0u64;
     let started = std::time::Instant::now();
-    loop {
-        if cancel.load(Ordering::SeqCst) {
-            let _ = std::fs::remove_file(&partial);
-            return Err("__cancelled__".into());
+    let transfer = (|| -> Result<(), String> {
+        loop {
+            if cancel.load(Ordering::SeqCst) {
+                return Err("__cancelled__".into());
+            }
+            let count = response
+                .read(&mut buffer)
+                .map_err(|error| error.to_string())?;
+            if count == 0 {
+                break;
+            }
+            received = received
+                .checked_add(count as u64)
+                .filter(|received| *received <= total && *received <= JAVA_ARCHIVE_LIMIT)
+                .ok_or("The Java download exceeded its declared size.")?;
+            output
+                .write_all(&buffer[..count])
+                .map_err(|error| error.to_string())?;
+            hasher.update(&buffer[..count]);
+            let fraction = received as f64 / total as f64;
+            emit_download(
+                app,
+                instance_id,
+                (89.0 + fraction * 5.0).round() as u8,
+                format!("Downloading Java {major}"),
+                received,
+                total,
+                (received as f64 / started.elapsed().as_secs_f64().max(0.1)) as u64,
+            );
         }
-        let count = response
-            .read(&mut buffer)
-            .map_err(|error| error.to_string())?;
-        if count == 0 {
-            break;
+        if received != total {
+            return Err("The Java download did not match its declared size.".into());
         }
-        output
-            .write_all(&buffer[..count])
-            .map_err(|error| error.to_string())?;
-        hasher.update(&buffer[..count]);
-        received += count as u64;
-        let fraction = if total > 0 {
-            received as f64 / total as f64
-        } else {
-            0.0
-        };
-        emit_download(
-            app,
-            instance_id,
-            (89.0 + fraction * 5.0).round() as u8,
-            format!("Downloading Java {major}"),
-            received,
-            total,
-            (received as f64 / started.elapsed().as_secs_f64().max(0.1)) as u64,
-        );
-    }
+        Ok(())
+    })();
     drop(output);
+    if let Err(error) = transfer {
+        let _ = std::fs::remove_file(&partial);
+        return Err(error);
+    }
     let actual = format!("{:x}", hasher.finalize());
     if actual != expected {
         let _ = std::fs::remove_file(&partial);
@@ -1772,6 +1913,7 @@ fn download_managed_java(
         architecture: architecture.into(),
         provider: "Eclipse Temurin".into(),
         java_path: java.to_string_lossy().into_owned(),
+        trusted_download: true,
     };
     std::fs::write(
         destination.join("runtime.json"),
@@ -1796,6 +1938,8 @@ enum InstanceEngine {
 struct InstanceConfig {
     id: String,
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    featured_pack: Option<featured_packs::Release>,
     #[serde(default)]
     engine: InstanceEngine,
     #[serde(default)]
@@ -2032,22 +2176,17 @@ fn resolve_instance_target(
     directory: &str,
     instance_id: &str,
 ) -> Result<std::path::PathBuf, String> {
-    let mut target = match platform::default_game_alias(directory)? {
+    let root = match platform::default_game_alias(directory)? {
         Some(path) => path,
-        None => std::path::PathBuf::from(directory).join(instance_id),
+        None => std::path::PathBuf::from(directory),
     };
-    if target
-        .file_name()
-        .and_then(|name| name.to_str())
-        .map(|name| name.eq_ignore_ascii_case("instances"))
-        .unwrap_or(false)
-    {
-        target = target.join(instance_id);
-    }
-    Ok(target)
+    Ok(root.join(instance_id))
 }
 
 fn save_instance_with_id(config: InstanceConfig, pack_id: Option<String>) -> Result<InstanceConfig, String> {
+    if config.featured_pack.is_some() {
+        return Err("Install a curated release from the catalog or its original .mrpack file.".into());
+    }
     if config.name.trim().is_empty() {
         return Err("Choose an instance name first.".into());
     }
@@ -2069,47 +2208,52 @@ fn save_instance_with_id(config: InstanceConfig, pack_id: Option<String>) -> Res
     if pack_id.is_none() && config.id.is_empty() {
         return Err("Choose an instance name containing letters or numbers.".into());
     }
-    let creating_pack = pack_id.is_some();
-    let target = if let Some(id) = pack_id {
+    let data_root = bloom_data_dir()?;
+    let (instance_root, target) = if let Some(id) = pack_id {
         config.id = id;
-        let root = bloom_data_dir()?.join("alula-packs");
-        std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-        let target = root.join(&config.id);
-        if bloom_data_dir()?.join("instances").join(format!("{}.json", config.id)).exists() {
+        let root = data_root.join("alula-packs");
+        let (root, target) = instance_ownership::native_target(&root, &config.id)?;
+        if data_root.join("instances").join(format!("{}.json", config.id)).exists() {
             return load_instance(&config.id).and_then(|saved| {
                 if saved.directory == target.to_string_lossy() && saved.version == config.version && saved.loader == config.loader {
                     Ok(saved)
                 } else { Err("This draft already belongs to another instance.".into()) }
             });
         }
-        std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
-        target
-    } else { resolve_instance_target(&config.directory, &config.id)? };
-    std::fs::create_dir_all(&target).map_err(|error| error.to_string())?;
-    for (enabled, folder) in [
-        (
-            config.mods || config.loader.eq_ignore_ascii_case("fabric"),
-            "mods",
-        ),
-        (config.resource_packs, "resourcepacks"),
-        (config.shader_packs, "shaderpacks"),
-        (config.config, "config"),
-    ] {
-        if enabled {
-            std::fs::create_dir_all(target.join(folder)).map_err(|error| error.to_string())?;
+        (root, target)
+    } else {
+        instance_ownership::approved_target(&data_root, &config.directory, &config.id)?
+    };
+    std::fs::create_dir(&target).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            "An existing folder already uses this instance name. Choose another name; no files were changed.".to_string()
+        } else {
+            error.to_string()
         }
+    })?;
+    let result = (|| {
+        for (enabled, folder) in [
+            (
+                config.mods || config.loader.eq_ignore_ascii_case("fabric"),
+                "mods",
+            ),
+            (config.resource_packs, "resourcepacks"),
+            (config.shader_packs, "shaderpacks"),
+            (config.config, "config"),
+        ] {
+            if enabled {
+                std::fs::create_dir(target.join(folder)).map_err(|error| error.to_string())?;
+            }
+        }
+        config.directory = target.to_string_lossy().to_string();
+        if instance_root != data_root.join("alula-packs") { utilities::apply_active_setup_to_instance(&config)?; }
+        instance_ownership::publish(&data_root, &instance_root, &config)?;
+        Ok(config)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&target);
     }
-    config.directory = target.to_string_lossy().to_string();
-    if !creating_pack { utilities::apply_active_setup_to_instance(&config)?; }
-    let path = bloom_data_dir()?
-        .join("instances")
-        .join(format!("{}.json", config.id));
-    std::fs::write(
-        path,
-        serde_json::to_vec_pretty(&config).map_err(|error| error.to_string())?,
-    )
-    .map_err(|error| error.to_string())?;
-    Ok(config)
+    result
 }
 
 #[tauri::command]
@@ -2129,7 +2273,10 @@ async fn save_instance(config: InstanceConfig) -> Result<InstanceConfig, String>
 }
 
 fn list_instances_blocking() -> Result<Vec<InstanceConfig>, String> {
-    let folder = bloom_data_dir()?.join("instances");
+    let data = bloom_data_dir()?;
+    static FIRST_LIBRARY_READ: std::sync::Once = std::sync::Once::new();
+    FIRST_LIBRARY_READ.call_once(|| featured_stage::recover(&data));
+    let folder = data.join("instances");
     let mut entries = std::fs::read_dir(folder)
         .map_err(|error| error.to_string())?
         .flatten()
@@ -2185,17 +2332,24 @@ async fn list_instances() -> Result<Vec<LibraryInstance>, String> {
     .map_err(|error| format!("The instance library reader stopped unexpectedly: {error}"))?
 }
 
-fn copy_instance_directory(source: &std::path::Path, target: &std::path::Path) -> Result<(), String> {
-    std::fs::create_dir_all(target).map_err(|error| error.to_string())?;
+fn copy_instance_directory(
+    source: &std::path::Path,
+    target: &std::path::Path,
+    instance_root: bool,
+) -> Result<(), String> {
     for entry in std::fs::read_dir(source).map_err(|error| error.to_string())? {
         let entry = entry.map_err(|error| error.to_string())?;
+        if instance_root && entry.file_name().to_str() == Some(instance_ownership::MARKER_FILE) {
+            continue;
+        }
         let file_type = entry.file_type().map_err(|error| error.to_string())?;
         if file_type.is_symlink() {
             return Err("Delight refused to duplicate an instance containing a symbolic link.".into());
         }
         let destination = target.join(entry.file_name());
         if file_type.is_dir() {
-            copy_instance_directory(&entry.path(), &destination)?;
+            std::fs::create_dir(&destination).map_err(|error| error.to_string())?;
+            copy_instance_directory(&entry.path(), &destination, false)?;
         } else if file_type.is_file() {
             std::fs::copy(entry.path(), destination).map_err(|error| error.to_string())?;
         }
@@ -2220,7 +2374,8 @@ fn duplicate_instance_blocking(instance_id: String) -> Result<InstanceConfig, St
         mod_duplicates::verify_staged_mods(&source.join("mods"))?;
     }
     let parent = source.parent().ok_or("Delight could not find the instance parent folder.")?;
-    let records = bloom_data_dir()?.join("instances");
+    let data_root = bloom_data_dir()?;
+    let records = data_root.join("instances");
     let mut suffix = 1u32;
     let (name, id, target) = loop {
         let name = if suffix == 1 { format!("{} Copy", source_config.name) } else { format!("{} Copy {suffix}", source_config.name) };
@@ -2229,7 +2384,10 @@ fn duplicate_instance_blocking(instance_id: String) -> Result<InstanceConfig, St
         if !target.exists() && !records.join(format!("{id}.json")).exists() { break (name, id, target); }
         suffix = suffix.checked_add(1).ok_or("Delight could not choose a unique duplicate name.")?;
     };
-    if let Err(error) = copy_instance_directory(&source, &target) {
+    if let Err(error) = std::fs::create_dir(&target)
+        .map_err(|error| error.to_string())
+        .and_then(|_| copy_instance_directory(&source, &target, true))
+    {
         let _ = std::fs::remove_dir_all(&target);
         return Err(format!("Delight could not duplicate the instance files: {error}"));
     }
@@ -2237,11 +2395,7 @@ fn duplicate_instance_blocking(instance_id: String) -> Result<InstanceConfig, St
     duplicate.id = id.clone();
     duplicate.name = name;
     duplicate.directory = target.to_string_lossy().to_string();
-    let record = records.join(format!("{id}.json"));
-    if let Err(error) = serde_json::to_vec_pretty(&duplicate)
-        .map_err(|error| error.to_string())
-        .and_then(|bytes| std::fs::write(&record, bytes).map_err(|error| error.to_string()))
-    {
+    if let Err(error) = instance_ownership::publish(&data_root, parent, &duplicate) {
         let _ = std::fs::remove_dir_all(&target);
         return Err(format!("The files were copied, but Delight could not save the duplicate: {error}"));
     }
@@ -2264,7 +2418,11 @@ fn delete_instance_blocking(instance_id: String) -> Result<(), String> {
     {
         return Err("Delight refused to delete an invalid instance identifier.".into());
     }
-    let config = load_instance(&instance_id)?;
+    let data_root = bloom_data_dir()?;
+    let config = load_instance_from(&data_root, &instance_id)?;
+    if config.id != instance_id {
+        return Err("Delight refused to delete an instance record with a mismatched identifier.".into());
+    }
     let target = std::path::PathBuf::from(&config.directory);
     let target_name = target
         .file_name()
@@ -2273,21 +2431,26 @@ fn delete_instance_blocking(instance_id: String) -> Result<(), String> {
     if !target_name.eq_ignore_ascii_case(&instance_id) {
         return Err("Delight refused to delete this folder because it does not match the instance identifier.".into());
     }
-    if target.exists() {
-        let metadata = std::fs::symlink_metadata(&target).map_err(|error| error.to_string())?;
-        if metadata.file_type().is_symlink() || !metadata.is_dir() {
-            return Err("Delight refused to recursively delete an unsafe instance path.".into());
+    match std::fs::symlink_metadata(&target) {
+        Ok(metadata) => {
+            if instance_actions::linked(&metadata) || !metadata.is_dir() {
+                return Err("Delight refused to recursively delete an unsafe instance path.".into());
+            }
+            instance_ownership::verify(&data_root, &instance_id, &target)?;
+            std::fs::remove_dir_all(&target)
+                .map_err(|error| format!("Delight could not delete the instance files: {error}"))?;
         }
-        std::fs::remove_dir_all(&target)
-            .map_err(|error| format!("Delight could not delete the instance files: {error}"))?;
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.to_string()),
     }
-    let record = bloom_data_dir()?
+    let record = data_root
         .join("instances")
         .join(format!("{instance_id}.json"));
     if record.exists() {
         std::fs::remove_file(record)
             .map_err(|error| format!("The instance files were deleted, but Delight could not remove its library record: {error}"))?;
     }
+    instance_ownership::forget(&data_root, &instance_id)?;
     for category in ["mods", "resourcepacks", "shaderpacks"] {
         for sharing in [false, true] {
             cache::forget_json(INSTANCE_CONTENT_CACHE, &instance_content_key(&instance_id, category, sharing));
@@ -2303,8 +2466,8 @@ async fn delete_instance(instance_id: String) -> Result<(), String> {
         .map_err(|error| format!("The instance deletion task stopped unexpectedly: {error}"))?
 }
 
-fn load_instance(instance_id: &str) -> Result<InstanceConfig, String> {
-    let path = bloom_data_dir()?
+fn load_instance_from(root: &std::path::Path, instance_id: &str) -> Result<InstanceConfig, String> {
+    let path = root
         .join("instances")
         .join(format!("{instance_id}.json"));
     let bytes = std::fs::read(path).map_err(|_| {
@@ -2312,6 +2475,10 @@ fn load_instance(instance_id: &str) -> Result<InstanceConfig, String> {
     })?;
     serde_json::from_slice(&bytes)
         .map_err(|_| "This instance configuration is invalid.".to_string())
+}
+
+fn load_instance(instance_id: &str) -> Result<InstanceConfig, String> {
+    load_instance_from(&bloom_data_dir()?, instance_id)
 }
 
 fn write_instance(config: &InstanceConfig) -> Result<(), String> {
@@ -2595,7 +2762,7 @@ async fn toggle_instance_content(
     if category == "mods" {
         return run_mod_edit(&state, move || {
             let config = load_instance(&instance_id)?;
-            let pins = workspace_install::updates::mod_maintenance_pins(&instance_id)?;
+            let pins = workspace_install::updates::mod_maintenance_pins(&config)?;
             if pins.iter().any(|pin| {
                 pin.file_name.trim_end_matches(".disabled").eq_ignore_ascii_case(file_name.trim_end_matches(".disabled"))
             }) {
@@ -2666,7 +2833,12 @@ fn delete_instance_content(
     {
         return Err("Invalid content filename.".into());
     }
-    let folder = content_folder(&load_instance(&instance_id)?, &category)?;
+    let config = load_instance(&instance_id)?;
+    if category == "mods" && config.featured_pack.as_ref().is_some_and(|pack| pack.mods.iter().any(|pin|
+        pin.file_name.eq_ignore_ascii_case(file_name.trim_end_matches(".disabled")))) {
+        return Err("This mod belongs to the curated release. Update the pack as a set from the catalog.".into());
+    }
+    let folder = content_folder(&config, &category)?;
     let target = folder.join(&file_name);
     if !target.is_file() {
         return Err("That file no longer exists.".into());
@@ -2971,6 +3143,59 @@ fn valid_pack_digest(hash: &str, length: usize) -> bool {
     hash.len() == length && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+fn trusted_fabric_repository(value: &str) -> bool {
+    reqwest::Url::parse(value).is_ok_and(|url| {
+        url.scheme() == "https"
+            && url.host_str() == Some("maven.fabricmc.net")
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.port().is_none()
+            && matches!(url.path(), "" | "/")
+            && url.query().is_none()
+            && url.fragment().is_none()
+    })
+}
+
+fn trusted_fabric_artifact_url(value: &str) -> bool {
+    reqwest::Url::parse(value).is_ok_and(|url| {
+        url.scheme() == "https"
+            && url.host_str() == Some("maven.fabricmc.net")
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.port().is_none()
+            && url.path() != "/"
+            && url.query().is_none()
+            && url.fragment().is_none()
+    })
+}
+
+const FABRIC_API_PROJECT_ID: &str = "P7dR8mSH";
+
+fn trusted_fabric_api_download(value: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(value) else {
+        return false;
+    };
+    if url.scheme() != "https"
+        || url.host_str() != Some("cdn.modrinth.com")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return false;
+    }
+    let Some(mut segments) = url.path_segments() else {
+        return false;
+    };
+    segments.next() == Some("data")
+        && segments.next() == Some(FABRIC_API_PROJECT_ID)
+        && segments.next() == Some("versions")
+        && segments.next().is_some_and(|segment| !segment.is_empty())
+        && segments.next().is_some_and(|segment| !segment.is_empty())
+        && segments.next().is_none()
+}
+
 fn pack_http_client() -> Result<reqwest::blocking::Client, String> {
     reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(90))
@@ -3041,11 +3266,10 @@ fn download_verified_pack_file(
     result
 }
 
-fn open_pack_zip(pack_path: &std::path::Path) -> Result<zip::ZipArchive<std::fs::File>, String> {
-    use std::io::{Read, Seek, SeekFrom};
+fn open_pack_zip<R: std::io::Read + std::io::Seek>(mut file: R) -> Result<zip::ZipArchive<R>, String> {
+    use std::io::SeekFrom;
 
-    let mut file = std::fs::File::open(pack_path).map_err(|error| error.to_string())?;
-    let length = file.metadata().map_err(|error| error.to_string())?.len();
+    let length = file.seek(SeekFrom::End(0)).map_err(|error| error.to_string())?;
     if length > PACK_ARCHIVE_LIMIT {
         return Err("The modpack archive is larger than 512 MiB.".into());
     }
@@ -3080,11 +3304,11 @@ fn open_pack_zip(pack_path: &std::path::Path) -> Result<zip::ZipArchive<std::fs:
 }
 
 fn extract_pack_overrides(
-    pack_path: &std::path::Path,
+    pack: &featured_packs::Archive,
     destination: &std::path::Path,
 ) -> Result<(), String> {
     use std::io::{copy, Read};
-    let mut archive = open_pack_zip(pack_path)?;
+    let mut archive = pack.open()?;
     let mut remaining = PACK_OUTPUT_LIMIT;
     for root in ["overrides/", "client-overrides/"] {
         for index in 0..archive.len() {
@@ -3126,9 +3350,9 @@ fn import_fabric_modpack_path(
     import_fabric_modpack_path_with_icon(app, state, pack_path, None, false)
 }
 
-fn read_fabric_pack_index(pack_path: &std::path::Path) -> Result<(serde_json::Value, String, String, String), String> {
+fn read_fabric_pack_index(pack: &featured_packs::Archive) -> Result<(serde_json::Value, String, String, String), String> {
     use std::io::Read;
-    let mut archive = open_pack_zip(pack_path)?;
+    let mut archive = pack.open()?;
     let entry = archive.by_name("modrinth.index.json")
         .map_err(|_| "This ZIP is not a Modrinth modpack.".to_string())?;
     if entry.size() > PACK_INDEX_LIMIT { return Err("The modpack index is too large.".into()); }
@@ -3183,7 +3407,23 @@ fn import_fabric_modpack_path_with_icon(
     icon: Option<String>,
     legacy_share: bool,
 ) -> Result<String, String> {
-    let (index, name, minecraft_version, fabric_version) = read_fabric_pack_index(&pack_path)?;
+    import_fabric_pack(app, state, featured_packs::Archive::from_path(pack_path), icon, None, None, legacy_share)
+}
+
+fn import_fabric_pack(
+    app: tauri::AppHandle, state: &LauncherState, pack: featured_packs::Archive, icon: Option<String>, previous: Option<InstanceConfig>, parent: Option<std::path::PathBuf>, legacy_share: bool,
+) -> Result<String, String> {
+    let (index, name, minecraft_version, fabric_version) = read_fabric_pack_index(&pack)?;
+    let featured_pack = match &pack {
+        featured_packs::Archive::Bundled(edition) => Some(featured_packs::Release::from_archive(*edition, &index)?),
+        featured_packs::Archive::File(_) => None,
+    };
+    if let Some(old) = previous.as_ref() {
+        let allowed = old.featured_pack.as_ref().zip(featured_pack.as_ref()).is_some_and(|(old, new)|
+            old.edition == new.edition && semver::Version::parse(&old.version).ok()
+                .zip(semver::Version::parse(&new.version).ok()).is_some_and(|(a,b)| a < b));
+        if !allowed { return Err("Choose an older release of the same edition to update.".into()); }
+    }
     let base_id = name
         .to_ascii_lowercase()
         .chars()
@@ -3202,16 +3442,31 @@ fn import_fabric_modpack_path_with_icon(
     } else {
         base_id
     };
-    let instances_folder = bloom_data_dir()?.join("instances");
-    let game_root = platform::game_directory()?.join("instances");
+    let data_root = bloom_data_dir()?;
+    let instances_folder = data_root.join("instances");
+    let game_root = match parent { Some(path) => path, None => platform::game_directory()?.join("instances") };
     let mut id = base_id.clone();
     let mut suffix = 2;
     while instances_folder.join(format!("{id}.json")).exists() || game_root.join(&id).exists() {
         id = format!("{base_id}-{suffix}");
         suffix += 1;
     }
-    let game_directory = game_root.join(&id);
-    let config = InstanceConfig {
+    if let Some(release) = &featured_pack {
+        id = format!("-featured-{}-{}", release.edition.slug(), uuid::Uuid::new_v4());
+    }
+    let games = game_root;
+    let destination = games.join(&id);
+    let game_directory = if featured_pack.is_some() {
+        games.join(format!(".pending-{id}"))
+    } else { destination.clone() };
+    let icon = icon.or_else(|| {
+        use base64::Engine;
+        matches!(&pack, featured_packs::Archive::Bundled(featured_packs::Edition::DelightfullyOptimized)).then(|| {
+            let png = include_bytes!("../../public/delightfully-optimized.png");
+            format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png))
+        })
+    });
+    let mut config = InstanceConfig {
         id: id.clone(),
         name,
         engine: InstanceEngine::Java,
@@ -3222,6 +3477,7 @@ fn import_fabric_modpack_path_with_icon(
         directory: game_directory.to_string_lossy().to_string(),
         java: "Automatic (Recommended)".into(),
         memory: 4096,
+        featured_pack,
         jvm_arguments: String::new(),
         mods: true,
         resource_packs: true,
@@ -3231,6 +3487,14 @@ fn import_fabric_modpack_path_with_icon(
         visible: true,
         shortcut: false,
     };
+    if let Some(old) = &previous {
+        config.name = format!("{} ({})", old.name, index["versionId"].as_str().unwrap_or_default());
+        config.memory = old.memory;
+        config.java = old.java.clone();
+        config.jvm_arguments = old.jvm_arguments.clone();
+        config.custom_resolution = old.custom_resolution;
+        config.icon = old.icon.clone();
+    }
     let mut files = Vec::new();
     let mut paths = std::collections::HashSet::new();
     let mut declared = 0u64;
@@ -3267,14 +3531,20 @@ fn import_fabric_modpack_path_with_icon(
         if *active {
             return Err("Another download or game launch is already active.".into());
         }
+        if previous.is_some() && (state.game_running.load(Ordering::SeqCst) || state.content_install_active.load(Ordering::SeqCst)) {
+            return Err("Close Minecraft and finish active downloads before copying an installed pack.".into());
+        }
         *active = true;
+        state.cancel_requested.store(false, Ordering::SeqCst);
     }
-    if let Err(error) = std::fs::create_dir_all(&game_root).and_then(|_| std::fs::create_dir(&game_directory)) {
-        if let Ok(mut active) = state.launch_active.lock() { *active = false; }
-        return Err(error.to_string());
-    }
-    state.cancel_requested.store(false, Ordering::SeqCst);
-    let active = state.launch_active.clone();
+    let activity = LauncherActivityReservation(state.launch_active.clone());
+    let pending = if config.featured_pack.is_some() {
+        featured_stage::recover(&data_root);
+        Some(featured_stage::Stage::begin(&data_root, &games, &id)?)
+    } else {
+        std::fs::create_dir_all(&games).and_then(|_| std::fs::create_dir(&game_directory)).map_err(|e| e.to_string())?;
+        None
+    };
     let cancel = state.cancel_requested.clone();
     let app_for_task = app.clone();
     let id_for_task = id.clone();
@@ -3300,7 +3570,7 @@ fn import_fabric_modpack_path_with_icon(
                         2 + (56 * (index + 1) / files.len()) as u8, "Downloading modpack files");
                 }
                 emit_launch(&app_for_task, &id_for_task, "installing", 60, "Applying modpack overrides");
-                extract_pack_overrides(&pack_path, &staging)?;
+                extract_pack_overrides(&pack, &staging)?;
                 for entry in std::fs::read_dir(&staging).map_err(|error| error.to_string())? {
                     let entry = entry.map_err(|error| error.to_string())?;
                     std::fs::rename(entry.path(), game_directory.join(entry.file_name())).map_err(|error| error.to_string())?;
@@ -3309,10 +3579,20 @@ fn import_fabric_modpack_path_with_icon(
             })();
             let _ = std::fs::remove_dir_all(staging);
             staged?;
-            write_instance(&config)?;
-            let duplicate_issue = mod_duplicates::before_play(&app_for_task, &config).err();
-            emit_launch(&app_for_task, &id_for_task, "installing", 61, "Checking required mod dependencies");
-            let dependency_issue = pack_compatibility::dependencies::catalog::complete_pack_import(&config, &cancel).err();
+            if pending.is_none() { instance_ownership::publish(&data_root, &games, &config)?; }
+            emit_launch(&app_for_task, &id_for_task, "installing", 61, "Verifying modpack files");
+            let issue = if let Some(release) = &config.featured_pack {
+                release.verify_install(&game_directory)?;
+                if let Some(old) = &previous {
+                    emit_launch(&app_for_task, &id_for_task, "installing", 62, "Copying your worlds and settings");
+                    featured_packs::carry_over(old, release, &game_directory, &cancel)?;
+                }
+                None
+            } else {
+                let duplicate = mod_duplicates::before_play(&app_for_task, &config).err();
+                let deps = pack_compatibility::dependencies::catalog::complete_pack_import(&config, &cancel).err();
+                duplicate.or(deps)
+            };
             if cancel.load(Ordering::SeqCst) {
                 return Err("__cancelled__".into());
             }
@@ -3326,11 +3606,23 @@ fn import_fabric_modpack_path_with_icon(
                 63,
                 99,
             )?;
-            Ok(duplicate_issue.or(dependency_issue))
+            if let Some(stage) = &pending {
+                let version = mc_launcher_core::launcher::Launcher::new(&shared)
+                    .load_version(&config.version).map_err(|e| e.to_string())?;
+                let required = version.java_version.ok_or("The Minecraft release did not declare a Java runtime.")?.major_version as u32;
+                emit_launch(&app_for_task, &id_for_task, "installing", 99, format!("Checking Java {required}"));
+                selected_java(&app_for_task, &id_for_task, &config, required, &cancel)?;
+                if cancel.load(Ordering::SeqCst) { return Err("__cancelled__".into()); }
+                config.directory = destination.to_string_lossy().into_owned();
+                stage.commit(&config)?;
+            }
+            Ok(issue)
         })();
-        if result.is_err() && !instances_folder.join(format!("{id_for_task}.json")).exists() {
+        if pending.is_none() && result.is_err() && !instances_folder.join(format!("{id_for_task}.json")).exists() {
             let _ = std::fs::remove_dir_all(&game_directory);
         }
+        drop(pending);
+        drop(activity);
         match result {
             Ok(dependency_issue) => emit_launch(
                 &app_for_task,
@@ -3357,9 +3649,6 @@ fn import_fabric_modpack_path_with_icon(
                 format!("Modpack import failed: {error}"),
             ),
         }
-        if let Ok(mut value) = active.lock() {
-            *value = false;
-        }
     });
     Ok(id)
 }
@@ -3374,7 +3663,7 @@ fn pick_fabric_pack() -> Option<std::path::PathBuf> {
 async fn choose_fabric_modpack_file() -> Result<Option<serde_json::Value>, String> {
     tauri::async_runtime::spawn_blocking(|| {
         let Some(path) = pick_fabric_pack() else { return Ok(None) };
-        let (_, name, minecraft, fabric) = read_fabric_pack_index(&path)?;
+        let (_, name, minecraft, fabric) = read_fabric_pack_index(&featured_packs::Archive::File(path.clone()))?;
         Ok(Some(serde_json::json!({
             "path": path,
             "name": name,
@@ -3469,21 +3758,99 @@ async fn import_modrinth_modpack(
     import_fabric_modpack_path_with_icon(app, &state, pack_path, icon, false)
 }
 
+const FABRIC_API_JAR_LIMIT: u64 = 64 * 1024 * 1024;
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct ManagedFabricApiReceipt {
+    version: u8,
+    sha512: String,
+}
+
+fn managed_fabric_api_paths(
+    config: &InstanceConfig,
+) -> (std::path::PathBuf, std::path::PathBuf) {
+    let mods = std::path::PathBuf::from(&config.directory).join("mods");
+    (
+        mods.join("fabric-api-bloom.jar"),
+        mods.join("fabric-api-bloom.jar.sha512.json"),
+    )
+}
+
+fn sha512_file(path: &std::path::Path) -> Result<String, String> {
+    use sha2::{Digest, Sha512};
+    use std::io::Read;
+
+    let mut file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut hasher = Sha512::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let count = file.read(&mut buffer).map_err(|error| error.to_string())?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn managed_fabric_api_verified(config: &InstanceConfig) -> bool {
+    let (jar, receipt_path) = managed_fabric_api_paths(config);
+    let Ok(metadata) = std::fs::symlink_metadata(&jar) else {
+        return false;
+    };
+    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > FABRIC_API_JAR_LIMIT
+    {
+        return false;
+    }
+    let Some(receipt) = std::fs::read(&receipt_path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<ManagedFabricApiReceipt>(&bytes).ok())
+    else {
+        return false;
+    };
+    receipt.version == 1
+        && valid_pack_digest(&receipt.sha512, 128)
+        && sha512_file(&jar).is_ok_and(|actual| actual.eq_ignore_ascii_case(&receipt.sha512))
+}
+
+fn discard_unverified_managed_fabric_api(config: &InstanceConfig) -> Result<(), String> {
+    if managed_fabric_api_verified(config) {
+        return Ok(());
+    }
+    let (jar, receipt) = managed_fabric_api_paths(config);
+    for path in [jar, receipt] {
+        match std::fs::remove_file(&path) {
+            Ok(()) => (),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+            Err(error) => {
+                return Err(format!(
+                    "An unverified managed Fabric API file could not be removed: {error}"
+                ))
+            }
+        }
+    }
+    Ok(())
+}
+
 fn install_fabric_api(config: &InstanceConfig) -> Result<(), String> {
     let mods = std::path::PathBuf::from(&config.directory).join("mods");
     std::fs::create_dir_all(&mods).map_err(|error| error.to_string())?;
-    let destination = mods.join("fabric-api-bloom.jar");
-    if destination.exists() {
+    let (destination, receipt_path) = managed_fabric_api_paths(config);
+    if managed_fabric_api_verified(config) {
         return Ok(());
     }
+    discard_unverified_managed_fabric_api(config)?;
     let client = reqwest::blocking::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
         .user_agent("BloomClient/0.1.0 (https://delightproductions.org)")
         .build()
         .map_err(|error| error.to_string())?;
     let loaders = serde_json::to_string(&["fabric"]).map_err(|error| error.to_string())?;
     let game_versions =
         serde_json::to_string(&[config.version.as_str()]).map_err(|error| error.to_string())?;
-    let versions: serde_json::Value = client
+    let versions: Vec<ModrinthVersion> = client
         .get("https://api.modrinth.com/v2/project/fabric-api/version")
         .query(&[
             ("loaders", loaders),
@@ -3497,12 +3864,13 @@ fn install_fabric_api(config: &InstanceConfig) -> Result<(), String> {
         .json()
         .map_err(|error| error.to_string())?;
     let version = versions
-        .as_array()
-        .and_then(|items| {
-            items
+        .iter()
+        .filter(|version| version.project_id.as_deref() == Some(FABRIC_API_PROJECT_ID))
+        .find(|version| version.version_type == "release")
+        .or_else(|| {
+            versions
                 .iter()
-                .find(|item| item["version_type"] == "release")
-                .or_else(|| items.first())
+                .find(|version| version.project_id.as_deref() == Some(FABRIC_API_PROJECT_ID))
         })
         .ok_or_else(|| {
             format!(
@@ -3510,29 +3878,53 @@ fn install_fabric_api(config: &InstanceConfig) -> Result<(), String> {
                 config.version
             )
         })?;
-    let file = version["files"]
-        .as_array()
-        .and_then(|files| {
-            files
-                .iter()
-                .find(|file| file["primary"] == true)
-                .or_else(|| files.first())
-        })
+    let file = primary_modrinth_file(version)
         .ok_or("Fabric API metadata did not include a downloadable file.")?;
-    let url = file["url"]
-        .as_str()
-        .ok_or("Fabric API metadata did not include a download URL.")?;
-    let bytes = client
-        .get(url)
-        .send()
-        .map_err(|error| format!("Fabric API download failed: {error}"))?
-        .error_for_status()
-        .map_err(|error| format!("Fabric API download failed: {error}"))?
-        .bytes()
+    let digest = file
+        .hashes
+        .get("sha512")
+        .filter(|digest| valid_pack_digest(digest, 128))
+        .ok_or("Fabric API metadata did not include a valid SHA-512 checksum.")?;
+    if !file.filename.to_ascii_lowercase().ends_with(".jar")
+        || !trusted_fabric_api_download(&file.url)
+        || !(1..=FABRIC_API_JAR_LIMIT).contains(&file.size)
+    {
+        return Err("Fabric API metadata returned an untrusted file.".into());
+    }
+    let download_client = reqwest::blocking::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(90))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent("BloomClient/0.1.0 (https://delightproductions.org)")
+        .build()
         .map_err(|error| error.to_string())?;
-    let temporary = mods.join("fabric-api-bloom.jar.part");
-    std::fs::write(&temporary, bytes).map_err(|error| error.to_string())?;
-    std::fs::rename(&temporary, &destination).map_err(|error| error.to_string())?;
+    download_verified_pack_file(
+        &download_client,
+        &file.url,
+        &destination,
+        digest,
+        Some(file.size),
+        FABRIC_API_JAR_LIMIT,
+    )
+    .map_err(|error| format!("Fabric API download failed: {error}"))?;
+    let receipt = ManagedFabricApiReceipt {
+        version: 1,
+        sha512: digest.to_ascii_lowercase(),
+    };
+    let temporary_receipt = receipt_path.with_extension("json.part");
+    let save_receipt = (|| -> Result<(), String> {
+        std::fs::write(
+            &temporary_receipt,
+            serde_json::to_vec(&receipt).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| error.to_string())?;
+        std::fs::rename(&temporary_receipt, &receipt_path).map_err(|error| error.to_string())
+    })();
+    if let Err(error) = save_receipt {
+        let _ = std::fs::remove_file(&temporary_receipt);
+        let _ = std::fs::remove_file(&destination);
+        return Err(format!("Fabric API verification could not be recorded: {error}"));
+    }
     Ok(())
 }
 
@@ -3564,6 +3956,15 @@ fn instance_has_fabric_api(config: &InstanceConfig) -> bool {
     })
 }
 
+fn ensure_fabric_api(config: &InstanceConfig) -> Result<(), String> {
+    discard_unverified_managed_fabric_api(config)?;
+    if instance_has_fabric_api(config) {
+        Ok(())
+    } else {
+        install_fabric_api(config)
+    }
+}
+
 fn execute_download_plan(
     app: &tauri::AppHandle,
     instance_id: &str,
@@ -3575,6 +3976,36 @@ fn execute_download_plan(
     assets: bool,
 ) -> Result<(), String> {
     execute_content_download_plan(app, instance_id, plan, cancel, start, end, stage, assets, None)
+}
+
+const DOWNLOAD_FILE_LIMIT: u64 = 512 * 1024 * 1024;
+
+fn required_task_sha1(
+    task: &mc_launcher_core::net::download::DownloadTask,
+) -> Result<&str, String> {
+    match &task.checksum {
+        Some(mc_launcher_core::net::download::Checksum::Sha1(expected))
+            if valid_pack_digest(expected, 40) =>
+        {
+            Ok(expected)
+        }
+        _ => Err(format!(
+            "Download metadata for {} did not include a valid SHA-1 checksum.",
+            task.label
+        )),
+    }
+}
+
+fn existing_task_matches(
+    task: &mc_launcher_core::net::download::DownloadTask,
+    expected: &str,
+) -> bool {
+    std::fs::symlink_metadata(&task.destination).is_ok_and(|metadata| {
+        metadata.is_file()
+            && !metadata.file_type().is_symlink()
+            && mc_launcher_core::io::hash::sha1_file(&task.destination)
+                .is_ok_and(|actual| actual.eq_ignore_ascii_case(expected))
+    })
 }
 
 fn execute_content_download_plan(
@@ -3597,6 +4028,8 @@ fn execute_content_download_plan(
         }
     };
     let client = reqwest::blocking::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(10 * 60))
         .user_agent("BloomClient/0.1.0 (https://delightproductions.org)")
         .build()
         .map_err(|error| error.to_string())?;
@@ -3626,9 +4059,8 @@ fn execute_content_download_plan(
                         break;
                     };
                     let outcome = (|| -> Result<(), String> {
-                        if mc_launcher_core::net::download::should_skip_existing(task)
-                            .map_err(|error| error.to_string())?
-                        {
+                        let expected = required_task_sha1(task)?;
+                        if existing_task_matches(task, expected) {
                             return Ok(());
                         }
                         if let Some(parent) = task.destination.parent() {
@@ -3645,6 +4077,9 @@ fn execute_content_download_plan(
                                 format!("Download failed for {}: {error}", task.label)
                             })?;
                         let total_bytes = response.content_length().unwrap_or(0);
+                        if total_bytes > DOWNLOAD_FILE_LIMIT {
+                            return Err(format!("Download for {} is too large.", task.label));
+                        }
                         let temporary = task.destination.with_extension("bloom-part");
                         let mut file =
                             std::fs::File::create(&temporary).map_err(|error| error.to_string())?;
@@ -3665,6 +4100,11 @@ fn execute_content_download_plan(
                             file.write_all(&buffer[..count])
                                 .map_err(|error| error.to_string())?;
                             received += count as u64;
+                            if received > DOWNLOAD_FILE_LIMIT {
+                                drop(file);
+                                let _ = std::fs::remove_file(&temporary);
+                                return Err(format!("Download for {} is too large.", task.label));
+                            }
                             let base = finished.load(Ordering::Relaxed) as f64;
                             let fraction = if total_bytes > 0 {
                                 received as f64 / total_bytes as f64
@@ -3687,18 +4127,14 @@ fn execute_content_download_plan(
                             );
                         }
                         drop(file);
-                        if let Some(mc_launcher_core::net::download::Checksum::Sha1(expected)) =
-                            &task.checksum
-                        {
-                            let actual = mc_launcher_core::io::hash::sha1_file(&temporary)
-                                .map_err(|error| error.to_string())?;
-                            if &actual != expected {
-                                let _ = std::fs::remove_file(&temporary);
-                                return Err(format!(
-                                    "Checksum verification failed for {}.",
-                                    task.label
-                                ));
-                            }
+                        let actual = mc_launcher_core::io::hash::sha1_file(&temporary)
+                            .map_err(|error| error.to_string())?;
+                        if !actual.eq_ignore_ascii_case(expected) {
+                            let _ = std::fs::remove_file(&temporary);
+                            return Err(format!(
+                                "Checksum verification failed for {}.",
+                                task.label
+                            ));
                         }
                         if task.destination.exists() {
                             std::fs::remove_file(&task.destination)
@@ -3752,9 +4188,8 @@ fn execute_content_download_plan(
         if cancel.load(Ordering::SeqCst) {
             return Err("__cancelled__".into());
         }
-        if mc_launcher_core::net::download::should_skip_existing(task)
-            .map_err(|error| error.to_string())?
-        {
+        let expected = required_task_sha1(task)?;
+        if existing_task_matches(task, expected) {
             let progress = start as f64 + ((index + 1) as f64 / total_tasks) * (end - start) as f64;
             report(
                 progress.round() as u8,
@@ -3779,6 +4214,9 @@ fn execute_content_download_plan(
             .error_for_status()
             .map_err(|error| format!("Download failed for {}: {error}", task.label))?;
         let total_bytes = response.content_length().unwrap_or(0);
+        if total_bytes > DOWNLOAD_FILE_LIMIT {
+            return Err(format!("Download for {} is too large.", task.label));
+        }
         let temporary = task.destination.with_extension("bloom-part");
         let mut file = std::fs::File::create(&temporary).map_err(|error| error.to_string())?;
         let mut buffer = [0u8; 65536];
@@ -3799,6 +4237,11 @@ fn execute_content_download_plan(
             file.write_all(&buffer[..count])
                 .map_err(|error| error.to_string())?;
             received += count as u64;
+            if received > DOWNLOAD_FILE_LIMIT {
+                drop(file);
+                let _ = std::fs::remove_file(&temporary);
+                return Err(format!("Download for {} is too large.", task.label));
+            }
             let elapsed = sample_time.elapsed().as_secs_f64();
             let speed = if elapsed >= 0.2 {
                 let value = ((received - sample_bytes) as f64 / elapsed) as u64;
@@ -3828,13 +4271,11 @@ fn execute_content_download_plan(
             );
         }
         drop(file);
-        if let Some(mc_launcher_core::net::download::Checksum::Sha1(expected)) = &task.checksum {
-            let actual = mc_launcher_core::io::hash::sha1_file(&temporary)
-                .map_err(|error| error.to_string())?;
-            if &actual != expected {
-                let _ = std::fs::remove_file(&temporary);
-                return Err(format!("Checksum verification failed for {}.", task.label));
-            }
+        let actual = mc_launcher_core::io::hash::sha1_file(&temporary)
+            .map_err(|error| error.to_string())?;
+        if !actual.eq_ignore_ascii_case(expected) {
+            let _ = std::fs::remove_file(&temporary);
+            return Err(format!("Checksum verification failed for {}.", task.label));
         }
         if task.destination.exists() {
             std::fs::remove_file(&task.destination).map_err(|error| error.to_string())?;
@@ -4074,6 +4515,164 @@ fn extract_natives_cached(libraries: &[mc_launcher_core::core::version::Library]
     Ok(destination)
 }
 
+fn fabric_library_sha1(
+    client: &reqwest::blocking::Client,
+    artifact_url: &str,
+) -> Result<String, String> {
+    use std::io::Read;
+
+    if !trusted_fabric_artifact_url(artifact_url) {
+        return Err("Fabric returned an untrusted library location.".into());
+    }
+    let mut checksum_url = reqwest::Url::parse(artifact_url).map_err(|error| error.to_string())?;
+    checksum_url.set_path(&format!("{}.sha1", checksum_url.path()));
+    let response = client
+        .get(checksum_url)
+        .send()
+        .map_err(|error| format!("Fabric library checksum lookup failed: {error}"))?;
+    if !response.status().is_success()
+        || !trusted_fabric_artifact_url(response.url().as_str())
+        || response.content_length().is_some_and(|length| length > 128)
+    {
+        return Err("Fabric returned an invalid library checksum response.".into());
+    }
+    let mut text = String::new();
+    response
+        .take(129)
+        .read_to_string(&mut text)
+        .map_err(|error| error.to_string())?;
+    let checksum = text.trim();
+    if !valid_pack_digest(checksum, 40) || text.len() > 128 {
+        return Err("Fabric returned an invalid library SHA-1 checksum.".into());
+    }
+    Ok(checksum.to_ascii_lowercase())
+}
+
+fn fabric_profile_artifacts(
+    profile: &serde_json::Value,
+    minecraft_version: &str,
+    loader_version: &str,
+) -> Result<Vec<(String, std::path::PathBuf, String)>, String> {
+    let expected_id = format!("fabric-loader-{loader_version}-{minecraft_version}");
+    if profile["id"].as_str() != Some(expected_id.as_str())
+        || profile["inheritsFrom"].as_str() != Some(minecraft_version)
+        || profile["type"].as_str().is_some_and(|kind| kind != "release")
+        || profile["mainClass"].as_str()
+            != Some("net.fabricmc.loader.impl.launch.knot.KnotClient")
+        || profile
+            .get("jar")
+            .is_some_and(|value| !value.is_null())
+        || profile
+            .get("minecraftArguments")
+            .is_some_and(|value| !value.is_null() && value.as_str() != Some(""))
+        || ["downloads", "logging"]
+            .iter()
+            .any(|field| profile.get(*field).is_some_and(|value| !value.is_null()))
+    {
+        return Err("Fabric returned an unexpected executable launch profile.".into());
+    }
+    if let Some(arguments) = profile.get("arguments") {
+        let game = arguments["game"]
+            .as_array()
+            .ok_or("Fabric returned invalid game arguments.")?;
+        let jvm = arguments["jvm"]
+            .as_array()
+            .ok_or("Fabric returned invalid JVM arguments.")?;
+        if !game.is_empty()
+            || !jvm.iter().all(|argument| {
+                matches!(
+                    argument.as_str().map(str::trim_end),
+                    Some("-XX:+UnlockDiagnosticVMOptions")
+                        | Some("-XX:-UseBASE64Intrinsics")
+                        | Some("-DFabricMcEmu=net.minecraft.client.main.Main")
+                        | Some("-DFabricMcEmu= net.minecraft.client.main.Main")
+                )
+            })
+        {
+            return Err("Fabric returned unsupported executable arguments.".into());
+        }
+    }
+    let libraries = profile["libraries"]
+        .as_array()
+        .filter(|libraries| !libraries.is_empty())
+        .ok_or("Fabric did not return any loader libraries.")?;
+    let mut artifacts = Vec::with_capacity(libraries.len());
+    for library in libraries {
+        if library
+            .get("downloads")
+            .is_some_and(|value| !value.is_null())
+            || library
+                .get("natives")
+                .is_some_and(|value| !value.is_null())
+            || library
+                .get("extract")
+                .is_some_and(|value| !value.is_null())
+        {
+            return Err("Fabric returned an unsupported library download form.".into());
+        }
+        let name = library["name"]
+            .as_str()
+            .filter(|name| {
+                !name.is_empty()
+                    && name.len() <= 512
+                    && name.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b'+' | b':')
+                    })
+            })
+            .ok_or("Fabric returned an invalid library coordinate.")?;
+        let repository = library["url"]
+            .as_str()
+            .filter(|repository| trusted_fabric_repository(repository))
+            .ok_or("Fabric returned an untrusted library repository.")?;
+        let coordinate = mc_launcher_core::core::maven::MavenCoordinate::parse(name)
+            .map_err(|error| error.to_string())?;
+        let path = coordinate.artifact_path();
+        if path.is_absolute()
+            || path
+                .components()
+                .any(|component| !matches!(component, std::path::Component::Normal(_)))
+        {
+            return Err("Fabric returned an unsafe library path.".into());
+        }
+        let relative = path.to_string_lossy().replace('\\', "/");
+        let url = reqwest::Url::parse(repository)
+            .and_then(|base| base.join(&relative))
+            .map_err(|error| error.to_string())?;
+        if !trusted_fabric_artifact_url(url.as_str()) {
+            return Err("Fabric returned an untrusted library location.".into());
+        }
+        artifacts.push((name.to_owned(), path, url.to_string()));
+    }
+    Ok(artifacts)
+}
+
+fn plan_fabric_profile_downloads(
+    profile: &serde_json::Value,
+    minecraft_version: &str,
+    loader_version: &str,
+    minecraft_dir: &std::path::Path,
+) -> Result<mc_launcher_core::net::download::DownloadPlan, String> {
+    let artifacts = fabric_profile_artifacts(profile, minecraft_version, loader_version)?;
+    let client = reqwest::blocking::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent("BloomClient/0.1.0 (https://delightproductions.org)")
+        .build()
+        .map_err(|error| error.to_string())?;
+    let mut tasks = Vec::with_capacity(artifacts.len());
+    for (label, path, url) in artifacts {
+        let checksum = fabric_library_sha1(&client, &url)?;
+        tasks.push(mc_launcher_core::net::download::DownloadTask {
+            url,
+            destination: minecraft_dir.join("libraries").join(path),
+            checksum: Some(mc_launcher_core::net::download::Checksum::Sha1(checksum)),
+            label,
+        });
+    }
+    Ok(mc_launcher_core::net::download::DownloadPlan { tasks })
+}
+
 fn install_instance_files_internal(
     app: &tauri::AppHandle,
     instance_id: &str,
@@ -4143,9 +4742,18 @@ fn install_instance_files_internal(
             "Resolving Fabric Loader",
         );
         let loader_version = fabric_loader::resolve(config)?;
-        let profile =
-            mc_launcher_core::loader::fabric::fetch_profile(&config.version, &loader_version)
-                .map_err(|error| error.to_string())?;
+        // Validate the wire profile before VersionJson fills absent maps with empty objects.
+        let profile_value: serde_json::Value = mc_launcher_core::net::http::get_json(&format!(
+            "https://meta.fabricmc.net/v2/versions/loader/{}/{loader_version}/profile/json", config.version
+        )).map_err(|error| error.to_string())?;
+        let fabric_plan = plan_fabric_profile_downloads(
+            &profile_value,
+            &config.version,
+            &loader_version,
+            minecraft_dir,
+        )?;
+        let profile: mc_launcher_core::core::version::VersionJson = serde_json::from_value(profile_value)
+            .map_err(|error| error.to_string())?;
         version_id = profile
             .id
             .clone()
@@ -4159,26 +4767,7 @@ fn install_instance_files_internal(
         let mut loader_plan =
             mc_launcher_core::install::vanilla::plan_vanilla_downloads(&merged, minecraft_dir)
                 .map_err(|error| error.to_string())?;
-        for library in &merged.libraries {
-            if library.downloads.is_some() {
-                continue;
-            }
-            let Some(repository) = library.url.as_deref() else {
-                continue;
-            };
-            let coordinate = mc_launcher_core::core::maven::MavenCoordinate::parse(&library.name)
-                .map_err(|error| error.to_string())?;
-            let path = coordinate.artifact_path();
-            let relative = path.to_string_lossy().replace('\\', "/");
-            loader_plan
-                .tasks
-                .push(mc_launcher_core::net::download::DownloadTask {
-                    url: format!("{}/{}", repository.trim_end_matches('/'), relative),
-                    destination: minecraft_dir.join("libraries").join(path),
-                    checksum: None,
-                    label: library.name.clone(),
-                });
-        }
+        loader_plan.tasks.extend(fabric_plan.tasks);
         prepared_paths.extend(loader_plan.tasks.iter().map(|task| task.destination.clone()));
         execute_download_plan(
             app,
@@ -4192,7 +4781,7 @@ fn install_instance_files_internal(
         )?;
         extract_natives_cached(&merged.libraries, minecraft_dir, &version_id, repair)
         .map_err(|error| error.to_string())?;
-        if !workspace_install::uses_published_files(config) && !instance_has_fabric_api(config) {
+        if config.featured_pack.is_none() && !workspace_install::uses_published_files(config) {
             emit_launch(
                 app,
                 instance_id,
@@ -4200,7 +4789,7 @@ fn install_instance_files_internal(
                 scale(94),
                 "Installing Fabric API",
             );
-            install_fabric_api(config)?;
+            ensure_fabric_api(config)?;
         }
         if let Err(error) = fabric_loader::remember(app, config, &loader_version) {
             emit_game_log(app, instance_id, "launcher", error);
@@ -4239,6 +4828,9 @@ fn prepare_instance_files(app: &tauri::AppHandle, instance_id: &str, config: &In
 }
 
 fn java_selection_key(config: &InstanceConfig, required: u32) -> String {
+    if config.featured_pack.is_some() {
+        return format!("featured-java-v2:{required}:{}:{}", config.java, std::env::consts::ARCH);
+    }
     format!("java-v1:{required}:{}:{}", config.java, std::env::consts::ARCH)
 }
 fn cached_selected_java(config: &InstanceConfig, required: u32) -> Option<std::path::PathBuf> {
@@ -4275,6 +4867,9 @@ fn selected_java_uncached(
             .unwrap_or(&config.java);
         let found = java_major(configured_path)
             .ok_or("The Java runtime selected for this instance cannot be used.")?;
+        if config.featured_pack.is_some() && found != required {
+            return Err(format!("This Delightfully Optimized release requires Java {required}. Select Automatic to use the tested major version."));
+        }
         if found < required {
             return Err(format!("Minecraft {} needs Java {required} or newer, but this instance is set to Java {found}.", config.version));
         }
@@ -4284,7 +4879,9 @@ fn selected_java_uncached(
     }
     if let Some(java) = detect_java_installations_blocking()
         .into_iter()
-        .filter(|java| java.usable && java.major_version.unwrap_or(0) >= required)
+        .filter(|java| java.usable && if config.featured_pack.is_some() {
+            java.major_version == Some(required)
+        } else { java.major_version.unwrap_or(0) >= required })
         .min_by_key(|java| {
             (
                 java.major_version.unwrap_or(u32::MAX) != required,
@@ -4400,7 +4997,12 @@ async fn launch_minecraft(
                 return;
             }
         };
-        if let Err(error) = utilities::apply_active_setup_to_instance(&config) {
+        if let Err(error) = featured_packs::before_play(&config) {
+            emit_launch(&app, &instance_id, "error", 0, error);
+            if let Ok(mut value) = active.lock() { *value = false; }
+            return;
+        }
+        if let Err(error) = if config.featured_pack.is_some() { Ok(()) } else { utilities::apply_active_setup_to_instance(&config) } {
             emit_launch(
                 &app,
                 &instance_id,
@@ -4724,10 +5326,12 @@ async fn launch_minecraft(
 }
 
 #[tauri::command]
-fn choose_game_directory() -> Option<String> {
-    rfd::FileDialog::new()
-        .pick_folder()
-        .map(|path| path.to_string_lossy().into_owned())
+fn choose_game_directory() -> Result<Option<String>, String> {
+    let Some(path) = rfd::FileDialog::new().pick_folder() else {
+        return Ok(None);
+    };
+    let path = instance_ownership::approve_selected_root(&path)?;
+    Ok(Some(path.to_string_lossy().into_owned()))
 }
 
 #[tauri::command]
@@ -4766,6 +5370,7 @@ fn repair_minecraft_installation(
         let result = bloom_data_dir()
             .map(|path| path.join("minecraft"))
             .and_then(|shared| {
+                featured_packs::repair(&config, &cancel)?;
                 install_instance_files_internal(&app, &instance_id, &config, &shared, &cancel, 1, 100, true)
                     .map(|_| ())
             });
@@ -4849,7 +5454,11 @@ pub fn run() {
             .build(app)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(social::partner::restrict_commands(tauri::generate_handler![
+            social::partner::partner_session,
+            social::partner::open_partner_studio,
+            social::partner::close_inactive_partner_windows,
+            social::partner::partner_request,
             eyedropper::capture_picker_view,
             greet,
             screenshots::list_screenshots,
@@ -4908,6 +5517,8 @@ pub fn run() {
             choose_fabric_modpack_file,
             import_fabric_modpack,
             import_modrinth_modpack,
+            featured_packs::import_featured_modpack,
+            featured_packs::featured_renderer_observation,
             modpack_sharing::create_modpack_share,
             pack_compatibility::check_pack_compatibility,
             pack_compatibility::preview_pack_publication,
@@ -5010,6 +5621,8 @@ pub fn run() {
             ask_delight::ask_delight_history,
             ask_delight::ask_delight_remote,
             social::social_set_username,
+            social::social_pairing_request,
+            social::social_approve_pairing,
             social::social_snapshot,
             social::social_wait_for_updates,
             social::social_sync_messages,
@@ -5040,7 +5653,7 @@ pub fn run() {
             social::social_react_group,
             social::social_pin_group_message,
             social::social_sign_out
-        ])
+        ]))
         .run(context)
         .expect("error while running Delight Client");
 }
@@ -5050,8 +5663,10 @@ mod tests {
     use super::{
         read_storage_marker, write_storage_marker,
         account_credential_name, allowed_pack_download, content_import_details, patch_options,
-        resolve_instance_target, safe_pack_path,
-        split_credential_secret, InstanceConfig,
+        existing_task_matches, fabric_profile_artifacts, required_task_sha1,
+        resolve_instance_target, safe_pack_path, split_credential_secret,
+        trusted_fabric_api_download, trusted_fabric_artifact_url, trusted_fabric_repository,
+        trusted_java_package_url, trusted_java_release_asset_url, InstanceConfig,
     };
 
     #[test]
@@ -5135,6 +5750,119 @@ mod tests {
         assert!(!allowed_pack_download(
             "file:///C:/Windows/System32/file.jar"
         ));
+    }
+
+    #[test]
+    fn executable_downloads_require_pinned_provider_locations() {
+        let java = "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.9%2B10/OpenJDK21U-jre_x64_linux_hotspot_21.0.9_10.tar.gz";
+        assert!(trusted_java_package_url(java, 21));
+        assert!(!trusted_java_package_url(java, 17));
+        assert!(!trusted_java_package_url(
+            "https://github.com/attacker/temurin21-binaries/releases/download/jdk-21/evil.tar.gz",
+            21
+        ));
+        let release_asset = reqwest::Url::parse(
+            "https://release-assets.githubusercontent.com/github-production-release-asset/file?sp=signed",
+        )
+        .unwrap();
+        assert!(trusted_java_release_asset_url(&release_asset));
+        assert!(trusted_fabric_repository("https://maven.fabricmc.net/"));
+        assert!(!trusted_fabric_repository("https://maven.fabricmc.net.evil.example/"));
+        assert!(trusted_fabric_artifact_url(
+            "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.16.10/fabric-loader-0.16.10.jar"
+        ));
+        assert!(trusted_fabric_api_download(
+            "https://cdn.modrinth.com/data/P7dR8mSH/versions/release/fabric-api.jar"
+        ));
+        assert!(!trusted_fabric_api_download(
+            "https://cdn.modrinth.com/data/attacker/versions/release/fabric-api.jar"
+        ));
+    }
+
+    #[test]
+    #[ignore = "uses the live Fabric metadata and Maven services"]
+    fn live_fabric_26_3_install_plans() {
+        for loader in ["0.19.5", "0.20.1"] {
+            let url = format!("https://meta.fabricmc.net/v2/versions/loader/26.3/{loader}/profile/json");
+            let profile: serde_json::Value = mc_launcher_core::net::http::get_json(&url).unwrap();
+            let plan = super::plan_fabric_profile_downloads(&profile, "26.3", loader, std::path::Path::new(".")).unwrap();
+            assert!(!plan.tasks.is_empty());
+            let _: mc_launcher_core::core::version::VersionJson = serde_json::from_value(profile).unwrap();
+        }
+    }
+
+    #[test]
+    fn fabric_profiles_reject_executable_metadata_bypasses() {
+        let profile = serde_json::json!({
+            "id":"fabric-loader-0.16.10-1.21.1",
+            "inheritsFrom":"1.21.1",
+            "mainClass":"net.fabricmc.loader.impl.launch.knot.KnotClient",
+            "arguments":{"game":[],"jvm":["-DFabricMcEmu=net.minecraft.client.main.Main"]},
+            "libraries":[{
+                "name":"net.fabricmc:fabric-loader:0.16.10",
+                "url":"https://maven.fabricmc.net/"
+            }]
+        });
+        let artifacts = fabric_profile_artifacts(&profile, "1.21.1", "0.16.10").unwrap();
+        let mut current = profile.clone();
+        current["arguments"]["jvm"] = serde_json::json!([
+            "-XX:+UnlockDiagnosticVMOptions", "-XX:-UseBASE64Intrinsics",
+            "-DFabricMcEmu= net.minecraft.client.main.Main "
+        ]);
+        assert!(fabric_profile_artifacts(&current, "1.21.1", "0.16.10").is_ok());
+        assert_eq!(artifacts.len(), 1);
+        assert!(trusted_fabric_artifact_url(&artifacts[0].2));
+
+        let mut malicious = profile.clone();
+        malicious["libraries"][0]["url"] = "https://attacker.example/".into();
+        assert!(fabric_profile_artifacts(&malicious, "1.21.1", "0.16.10").is_err());
+        let mut malicious = profile.clone();
+        malicious["libraries"][0]["downloads"] = serde_json::json!({
+            "artifact":{"url":"https://attacker.example/evil.jar","sha1":"00"}
+        });
+        assert!(fabric_profile_artifacts(&malicious, "1.21.1", "0.16.10").is_err());
+        let mut malicious = profile.clone();
+        malicious["arguments"]["jvm"] = serde_json::json!(["-javaagent:evil.jar"]);
+        assert!(fabric_profile_artifacts(&malicious, "1.21.1", "0.16.10").is_err());
+        let mut malicious = profile.clone();
+        malicious["downloads"] = serde_json::json!({
+            "client":{"url":"https://attacker.example/client.jar","sha1":"00"}
+        });
+        assert!(fabric_profile_artifacts(&malicious, "1.21.1", "0.16.10").is_err());
+    }
+
+    #[test]
+    fn download_tasks_require_valid_checksums() {
+        let mut task = mc_launcher_core::net::download::DownloadTask {
+            url: "https://maven.fabricmc.net/library.jar".into(),
+            destination: std::path::PathBuf::from("library.jar"),
+            checksum: None,
+            label: "library".into(),
+        };
+        assert!(required_task_sha1(&task).is_err());
+        task.checksum = Some(mc_launcher_core::net::download::Checksum::Sha1(
+            "a".repeat(40),
+        ));
+        assert_eq!(required_task_sha1(&task).unwrap(), "a".repeat(40));
+        task.checksum = Some(mc_launcher_core::net::download::Checksum::Sha1("00".into()));
+        assert!(required_task_sha1(&task).is_err());
+    }
+
+    #[test]
+    fn cached_downloads_require_matching_bytes() {
+        let path = std::env::temp_dir().join(format!("bloom-download-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&path, b"trusted bytes").unwrap();
+        let expected = mc_launcher_core::io::hash::sha1_file(&path).unwrap();
+        let task = mc_launcher_core::net::download::DownloadTask {
+            url: "https://maven.fabricmc.net/library.jar".into(),
+            destination: path.clone(),
+            checksum: Some(mc_launcher_core::net::download::Checksum::Sha1(expected.clone())),
+            label: "library".into(),
+        };
+        assert!(existing_task_matches(&task, &expected));
+        std::fs::write(&path, b"changed bytes").unwrap();
+        assert!(!existing_task_matches(&task, &expected));
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

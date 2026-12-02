@@ -2,6 +2,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
+    io::{self, Write},
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
     time::{Duration, SystemTime},
@@ -10,12 +11,15 @@ use std::{
 const DEFAULT_CAPACITY_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MIN_CAPACITY_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_CAPACITY_BYTES: u64 = 12 * 1024 * 1024 * 1024;
+const CACHE_OWNER_FILE: &str = ".bloom-cache-owner";
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientCacheSettings {
     pub directory: String,
     pub capacity_bytes: u64,
+    #[serde(default)]
+    ownership_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -25,6 +29,26 @@ pub struct ClientCacheStatus {
     pub capacity_bytes: u64,
     pub used_bytes: u64,
     pub item_count: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientCacheDirectoryChoice {
+    directory: String,
+    selection_token: String,
+}
+
+#[derive(Clone)]
+struct OwnedCacheRoot {
+    path: PathBuf,
+    ownership_id: String,
+    capacity_bytes: u64,
+}
+
+struct PendingCacheChoice {
+    parent: PathBuf,
+    destination: PathBuf,
+    token: String,
 }
 
 fn settings_path() -> Result<PathBuf, String> {
@@ -38,6 +62,7 @@ fn default_settings() -> Result<ClientCacheSettings, String> {
             .to_string_lossy()
             .into_owned(),
         capacity_bytes: DEFAULT_CAPACITY_BYTES,
+        ownership_id: None,
     })
 }
 
@@ -57,12 +82,12 @@ pub fn load_settings() -> Result<ClientCacheSettings, String> {
     Ok(settings)
 }
 
-fn cache_root() -> Result<PathBuf, String> {
-    let path = PathBuf::from(load_settings()?.directory);
-    validate_cache_directory(&path)?;
-    fs::create_dir_all(&path)
-        .map_err(|error| format!("Delight could not create the cache folder: {error}"))?;
-    Ok(path)
+fn save_settings(settings: &ClientCacheSettings) -> Result<(), String> {
+    fs::write(
+        settings_path()?,
+        serde_json::to_vec_pretty(settings).map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| format!("Delight could not save cache settings: {error}"))
 }
 
 pub(super) fn validate_cache_directory(path: &Path) -> Result<(), String> {
@@ -77,6 +102,175 @@ pub(super) fn validate_cache_directory(path: &Path) -> Result<(), String> {
         return Err("Delight's cache must use a dedicated BloomCache folder.".into());
     }
     Ok(())
+}
+
+fn canonical_directory(path: &Path) -> Result<PathBuf, String> {
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|error| format!("Delight could not inspect the cache folder: {error}"))?;
+    if !metadata.is_dir() || super::instance_actions::linked(&metadata) {
+        return Err("Choose an ordinary folder that is not a link or junction.".into());
+    }
+    let canonical = path
+        .canonicalize()
+        .map_err(|error| format!("Delight could not resolve the cache folder: {error}"))?;
+    let canonical_metadata = fs::symlink_metadata(&canonical)
+        .map_err(|error| format!("Delight could not inspect the cache folder: {error}"))?;
+    if !canonical_metadata.is_dir() || super::instance_actions::linked(&canonical_metadata) {
+        return Err("Choose an ordinary folder that is not a link or junction.".into());
+    }
+    Ok(canonical)
+}
+
+fn read_ownership_marker(root: &Path) -> Result<String, String> {
+    let marker = root.join(CACHE_OWNER_FILE);
+    let metadata = fs::symlink_metadata(&marker)
+        .map_err(|_| "Delight cannot verify ownership of this cache folder.".to_string())?;
+    if !metadata.is_file() || super::instance_actions::linked(&metadata) || metadata.len() > 64 {
+        return Err("Delight cannot verify ownership of this cache folder.".into());
+    }
+    let value = fs::read_to_string(marker)
+        .map_err(|_| "Delight cannot verify ownership of this cache folder.".to_string())?;
+    let parsed = uuid::Uuid::parse_str(&value)
+        .map_err(|_| "Delight cannot verify ownership of this cache folder.".to_string())?;
+    if parsed.to_string() != value {
+        return Err("Delight cannot verify ownership of this cache folder.".into());
+    }
+    Ok(value)
+}
+
+fn write_ownership_marker(root: &Path, ownership_id: &str) -> Result<(), String> {
+    let marker = root.join(CACHE_OWNER_FILE);
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&marker)
+        .map_err(|error| format!("Delight could not claim the cache folder: {error}"))?;
+    file.write_all(ownership_id.as_bytes())
+        .and_then(|_| file.sync_all())
+        .map_err(|error| format!("Delight could not claim the cache folder: {error}"))
+}
+
+fn validate_owned_cache_root(root: &OwnedCacheRoot) -> Result<(), String> {
+    validate_cache_directory(&root.path)?;
+    let canonical = canonical_directory(&root.path)?;
+    let parsed_ownership_id = uuid::Uuid::parse_str(&root.ownership_id)
+        .map_err(|_| "Delight cannot verify ownership of this cache folder.".to_string())?;
+    if canonical != root.path
+        || parsed_ownership_id.to_string() != root.ownership_id
+        || read_ownership_marker(&root.path)? != root.ownership_id
+    {
+        return Err("Delight cannot verify ownership of this cache folder.".into());
+    }
+    Ok(())
+}
+
+fn create_owned_cache(path: &Path, capacity_bytes: u64) -> Result<OwnedCacheRoot, String> {
+    validate_cache_directory(path)?;
+    let parent = canonical_directory(
+        path.parent()
+            .ok_or("Delight's cache must have a parent folder.")?,
+    )?;
+    let expected = parent.join(
+        path.file_name()
+            .ok_or("Delight's cache must use a dedicated BloomCache folder.")?,
+    );
+    if expected != path {
+        return Err("Choose the cache folder again before saving it.".into());
+    }
+    fs::create_dir(path)
+        .map_err(|error| format!("Delight needs a new, empty BloomCache folder here: {error}"))?;
+    let ownership_id = uuid::Uuid::new_v4().to_string();
+    if let Err(error) = write_ownership_marker(path, &ownership_id) {
+        let _ = fs::remove_file(path.join(CACHE_OWNER_FILE));
+        let _ = fs::remove_dir(path);
+        return Err(error);
+    }
+    let root = OwnedCacheRoot {
+        path: path.to_owned(),
+        ownership_id,
+        capacity_bytes,
+    };
+    if let Err(error) = validate_owned_cache_root(&root) {
+        let _ = fs::remove_file(path.join(CACHE_OWNER_FILE));
+        let _ = fs::remove_dir(path);
+        return Err(error);
+    }
+    Ok(root)
+}
+
+fn initialize_default_cache(capacity_bytes: u64) -> Result<OwnedCacheRoot, String> {
+    let parent = canonical_directory(&super::bloom_data_dir()?)?;
+    let path = parent.join("cache");
+    validate_cache_directory(&path)?;
+    let ownership_id = match fs::symlink_metadata(&path) {
+        Ok(metadata) => {
+            if !metadata.is_dir() || super::instance_actions::linked(&metadata) {
+                return Err("Delight's default cache folder is not an ordinary directory.".into());
+            }
+            match fs::symlink_metadata(path.join(CACHE_OWNER_FILE)) {
+                Ok(_) => read_ownership_marker(&path)?,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    let ownership_id = uuid::Uuid::new_v4().to_string();
+                    write_ownership_marker(&path, &ownership_id)?;
+                    ownership_id
+                }
+                Err(error) => {
+                    return Err(format!(
+                        "Delight could not inspect the cache ownership marker: {error}"
+                    ))
+                }
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            fs::create_dir(&path)
+                .map_err(|error| format!("Delight could not create the cache folder: {error}"))?;
+            let ownership_id = uuid::Uuid::new_v4().to_string();
+            if let Err(error) = write_ownership_marker(&path, &ownership_id) {
+                let _ = fs::remove_file(path.join(CACHE_OWNER_FILE));
+                let _ = fs::remove_dir(&path);
+                return Err(error);
+            }
+            ownership_id
+        }
+        Err(error) => {
+            return Err(format!(
+                "Delight could not inspect the default cache folder: {error}"
+            ))
+        }
+    };
+    let root = OwnedCacheRoot {
+        path,
+        ownership_id: ownership_id.clone(),
+        capacity_bytes,
+    };
+    validate_owned_cache_root(&root)?;
+    save_settings(&ClientCacheSettings {
+        directory: root.path.to_string_lossy().into_owned(),
+        capacity_bytes,
+        ownership_id: Some(ownership_id),
+    })?;
+    Ok(root)
+}
+
+fn owned_cache_root() -> Result<OwnedCacheRoot, String> {
+    let settings = load_settings()?;
+    if let Some(ownership_id) = settings.ownership_id {
+        let root = OwnedCacheRoot {
+            path: PathBuf::from(settings.directory),
+            ownership_id,
+            capacity_bytes: settings.capacity_bytes,
+        };
+        validate_owned_cache_root(&root)?;
+        return Ok(root);
+    }
+
+    // Legacy settings did not prove that a custom directory belonged to Bloom. Keep that
+    // directory untouched and recover cache service at Bloom's fixed app-data location.
+    initialize_default_cache(settings.capacity_bytes)
+}
+
+pub(super) fn cache_root() -> Result<PathBuf, String> {
+    Ok(owned_cache_root()?.path)
 }
 
 fn cache_file(namespace: &str, key: &str) -> Result<PathBuf, String> {
@@ -295,17 +489,32 @@ pub async fn warm_catalog_artwork(urls: Vec<String>) {
         .await;
 }
 
-fn collect_files(root: &Path, files: &mut Vec<(PathBuf, u64, SystemTime)>) {
-    let Ok(entries) = fs::read_dir(root) else {
-        return;
-    };
-    for entry in entries.flatten() {
+fn collect_files(
+    root: &Path,
+    directory: &Path,
+    files: &mut Vec<(PathBuf, u64, SystemTime)>,
+) -> Result<(), String> {
+    let directory_metadata = fs::symlink_metadata(directory)
+        .map_err(|error| format!("Delight could not inspect a cache folder: {error}"))?;
+    if !directory_metadata.is_dir() || super::instance_actions::linked(&directory_metadata) {
+        return Err("Delight will not inspect a linked cache folder.".into());
+    }
+    for entry in fs::read_dir(directory)
+        .map_err(|error| format!("Delight could not inspect cached files: {error}"))?
+    {
+        let entry =
+            entry.map_err(|error| format!("Delight could not inspect cached files: {error}"))?;
         let path = entry.path();
-        let Ok(metadata) = entry.metadata() else {
+        if path == root.join(CACHE_OWNER_FILE) {
             continue;
-        };
+        }
+        let metadata = fs::symlink_metadata(&path)
+            .map_err(|error| format!("Delight could not inspect cached files: {error}"))?;
+        if super::instance_actions::linked(&metadata) {
+            continue;
+        }
         if metadata.is_dir() {
-            collect_files(&path, files);
+            collect_files(root, &path, files)?;
         } else if metadata.is_file() {
             files.push((
                 path,
@@ -314,113 +523,386 @@ fn collect_files(root: &Path, files: &mut Vec<(PathBuf, u64, SystemTime)>) {
             ));
         }
     }
+    Ok(())
 }
 
-fn cache_inventory() -> Result<Vec<(PathBuf, u64, SystemTime)>, String> {
+fn cache_inventory(root: &OwnedCacheRoot) -> Result<Vec<(PathBuf, u64, SystemTime)>, String> {
+    validate_owned_cache_root(root)?;
     let mut files = Vec::new();
-    collect_files(&cache_root()?, &mut files);
+    collect_files(&root.path, &root.path, &mut files)?;
+    validate_owned_cache_root(root)?;
     Ok(files)
 }
 
+fn remove_regular_file(path: &Path) -> Result<(), String> {
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|error| format!("Delight could not inspect a cached file: {error}"))?;
+    if !metadata.is_file() || super::instance_actions::linked(&metadata) {
+        return Err("Delight stopped because a cached file changed unexpectedly.".into());
+    }
+    fs::remove_file(path)
+        .map_err(|error| format!("Delight could not remove a cached file: {error}"))
+}
+
 fn prune_to_capacity() -> Result<(), String> {
-    let settings = load_settings()?;
-    let mut files = cache_inventory()?;
+    let root = owned_cache_root()?;
+    let mut files = cache_inventory(&root)?;
     let mut total: u64 = files.iter().map(|(_, size, _)| *size).sum();
-    if total <= settings.capacity_bytes {
+    if total <= root.capacity_bytes {
         return Ok(());
     }
     files.sort_by_key(|(_, _, modified)| *modified);
     for (path, size, _) in files {
-        if total <= settings.capacity_bytes {
+        if total <= root.capacity_bytes {
             break;
         }
-        if fs::remove_file(path).is_ok() {
+        validate_owned_cache_root(&root)?;
+        if remove_regular_file(&path).is_ok() {
             total = total.saturating_sub(size);
         }
     }
     Ok(())
 }
 
-fn copy_tree(source: &Path, destination: &Path) -> Result<(), String> {
-    if !source.exists() {
-        return Ok(());
+fn collect_clear_entries(
+    root: &Path,
+    directory: &Path,
+    files: &mut Vec<PathBuf>,
+    directories: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+    let directory_metadata = fs::symlink_metadata(directory)
+        .map_err(|error| format!("Delight could not inspect a cache folder: {error}"))?;
+    if !directory_metadata.is_dir() || super::instance_actions::linked(&directory_metadata) {
+        return Err("Delight will not clear a linked cache folder.".into());
     }
-    fs::create_dir_all(destination).map_err(|error| error.to_string())?;
-    for entry in fs::read_dir(source).map_err(|error| error.to_string())? {
-        let entry = entry.map_err(|error| error.to_string())?;
-        let target = destination.join(entry.file_name());
-        if entry
-            .file_type()
-            .map_err(|error| error.to_string())?
-            .is_dir()
-        {
-            copy_tree(&entry.path(), &target)?;
+    for entry in fs::read_dir(directory)
+        .map_err(|error| format!("Delight could not inspect cached files: {error}"))?
+    {
+        let entry =
+            entry.map_err(|error| format!("Delight could not inspect cached files: {error}"))?;
+        let path = entry.path();
+        if path == root.join(CACHE_OWNER_FILE) {
+            continue;
+        }
+        let metadata = fs::symlink_metadata(&path)
+            .map_err(|error| format!("Delight could not inspect cached files: {error}"))?;
+        if super::instance_actions::linked(&metadata) {
+            return Err(
+                "Delight will not clear a cache containing linked files or folders.".into(),
+            );
+        }
+        if metadata.is_dir() {
+            collect_clear_entries(root, &path, files, directories)?;
+            directories.push(path);
+        } else if metadata.is_file() {
+            files.push(path);
         } else {
-            fs::copy(entry.path(), target).map_err(|error| error.to_string())?;
+            return Err("Delight will not clear an unsupported cache entry.".into());
         }
     }
     Ok(())
 }
 
+fn clear_owned_cache(root: &OwnedCacheRoot) -> Result<(), String> {
+    validate_owned_cache_root(root)?;
+    let mut files = Vec::new();
+    let mut directories = Vec::new();
+    collect_clear_entries(&root.path, &root.path, &mut files, &mut directories)?;
+    validate_owned_cache_root(root)?;
+    for path in files {
+        remove_regular_file(&path)?;
+    }
+    for path in directories {
+        validate_owned_cache_root(root)?;
+        let metadata = fs::symlink_metadata(&path)
+            .map_err(|error| format!("Delight could not inspect a cache folder: {error}"))?;
+        if !metadata.is_dir() || super::instance_actions::linked(&metadata) {
+            return Err("Delight stopped because a cache folder changed unexpectedly.".into());
+        }
+        fs::remove_dir(path)
+            .map_err(|error| format!("Delight could not remove a cache folder: {error}"))?;
+    }
+    Ok(())
+}
+
+fn remove_owned_cache_root(root: &OwnedCacheRoot) -> Result<(), String> {
+    clear_owned_cache(root)?;
+    validate_owned_cache_root(root)?;
+    remove_regular_file(&root.path.join(CACHE_OWNER_FILE))?;
+    let metadata = fs::symlink_metadata(&root.path)
+        .map_err(|error| format!("Delight could not inspect the cache folder: {error}"))?;
+    if !metadata.is_dir() || super::instance_actions::linked(&metadata) {
+        return Err("Delight stopped because the cache folder changed unexpectedly.".into());
+    }
+    fs::remove_dir(&root.path)
+        .map_err(|error| format!("Delight could not remove the old cache folder: {error}"))
+}
+
+fn copy_tree(source_root: &Path, source: &Path, destination: &Path) -> Result<(), String> {
+    let source_metadata = fs::symlink_metadata(source).map_err(|error| error.to_string())?;
+    let destination_metadata =
+        fs::symlink_metadata(destination).map_err(|error| error.to_string())?;
+    if !source_metadata.is_dir()
+        || super::instance_actions::linked(&source_metadata)
+        || !destination_metadata.is_dir()
+        || super::instance_actions::linked(&destination_metadata)
+    {
+        return Err("Cache migration will not follow linked folders.".into());
+    }
+    for entry in fs::read_dir(source).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let path = entry.path();
+        if path == source_root.join(CACHE_OWNER_FILE) {
+            continue;
+        }
+        let metadata = fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
+        if super::instance_actions::linked(&metadata) {
+            return Err("The old cache contains a linked file or folder.".into());
+        }
+        let target = destination.join(entry.file_name());
+        if metadata.is_dir() {
+            fs::create_dir(&target).map_err(|error| error.to_string())?;
+            copy_tree(source_root, &path, &target)?;
+        } else if metadata.is_file() {
+            let mut input = fs::File::open(&path).map_err(|error| error.to_string())?;
+            let mut output = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(target)
+                .map_err(|error| error.to_string())?;
+            io::copy(&mut input, &mut output).map_err(|error| error.to_string())?;
+            output.sync_all().map_err(|error| error.to_string())?;
+        } else {
+            return Err("The old cache contains an unsupported entry.".into());
+        }
+    }
+    Ok(())
+}
+
+fn pending_cache_choice() -> &'static Mutex<Option<PendingCacheChoice>> {
+    static CHOICE: OnceLock<Mutex<Option<PendingCacheChoice>>> = OnceLock::new();
+    CHOICE.get_or_init(|| Mutex::new(None))
+}
+
+fn consume_cache_choice(
+    pending: &Mutex<Option<PendingCacheChoice>>,
+    destination: &Path,
+    token: Option<&str>,
+) -> Result<(), String> {
+    let choice = {
+        let mut pending = pending
+            .lock()
+            .map_err(|_| "The cache folder chooser is busy.".to_string())?;
+        let Some(choice) = pending.as_ref() else {
+            return Err("Choose a new cache folder before saving it.".into());
+        };
+        if Some(choice.token.as_str()) != token || choice.destination.as_path() != destination {
+            return Err("Choose a new cache folder before saving it.".into());
+        }
+        pending
+            .take()
+            .ok_or_else(|| "Choose a new cache folder before saving it.".to_string())?
+    };
+    let parent = canonical_directory(&choice.parent)?;
+    if parent != choice.parent || choice.destination != parent.join("BloomCache") {
+        return Err("Choose the cache folder again before saving it.".into());
+    }
+    match fs::symlink_metadata(&choice.destination) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Ok(_) => Err("Choose a location without an existing BloomCache folder.".into()),
+        Err(error) => Err(format!(
+            "Delight could not inspect the selected cache location: {error}"
+        )),
+    }
+}
+
 #[tauri::command]
 pub fn get_client_cache_status() -> Result<ClientCacheStatus, String> {
-    let settings = load_settings()?;
-    let files = cache_inventory()?;
+    let root = owned_cache_root()?;
+    let files = cache_inventory(&root)?;
     Ok(ClientCacheStatus {
-        directory: settings.directory,
-        capacity_bytes: settings.capacity_bytes,
+        directory: root.path.to_string_lossy().into_owned(),
+        capacity_bytes: root.capacity_bytes,
         used_bytes: files.iter().map(|(_, size, _)| *size).sum(),
         item_count: files.len() as u64,
     })
 }
 
 #[tauri::command]
-pub fn choose_client_cache_directory() -> Option<String> {
-    rfd::FileDialog::new()
-        .pick_folder()
-        .map(|path| path.join("BloomCache").to_string_lossy().into_owned())
+pub fn choose_client_cache_directory() -> Result<Option<ClientCacheDirectoryChoice>, String> {
+    let Some(selected) = rfd::FileDialog::new().pick_folder() else {
+        *pending_cache_choice()
+            .lock()
+            .map_err(|_| "The cache folder chooser is busy.".to_string())? = None;
+        return Ok(None);
+    };
+    let parent = canonical_directory(&selected)?;
+    let destination = parent.join("BloomCache");
+    match fs::symlink_metadata(&destination) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Ok(_) => return Err("Choose a location without an existing BloomCache folder.".into()),
+        Err(error) => {
+            return Err(format!(
+                "Delight could not inspect the selected cache location: {error}"
+            ))
+        }
+    }
+    let token = uuid::Uuid::new_v4().to_string();
+    *pending_cache_choice()
+        .lock()
+        .map_err(|_| "The cache folder chooser is busy.".to_string())? = Some(PendingCacheChoice {
+        parent,
+        destination: destination.clone(),
+        token: token.clone(),
+    });
+    Ok(Some(ClientCacheDirectoryChoice {
+        directory: destination.to_string_lossy().into_owned(),
+        selection_token: token,
+    }))
 }
 
 #[tauri::command]
 pub fn save_client_cache_settings(
     directory: String,
     capacity_bytes: u64,
+    selection_token: Option<String>,
 ) -> Result<ClientCacheStatus, String> {
     let capacity_bytes = capacity_bytes.clamp(MIN_CAPACITY_BYTES, MAX_CAPACITY_BYTES);
-    let destination = PathBuf::from(directory.trim());
+    let destination = PathBuf::from(directory);
     validate_cache_directory(&destination)?;
-    let previous = cache_root()?;
-    if previous != destination {
-        if destination.starts_with(&previous) || previous.starts_with(&destination) {
-            return Err("Choose a cache folder outside the current cache folder.".into());
-        }
-        copy_tree(&previous, &destination)
-            .map_err(|error| format!("Delight could not move the cache: {error}"))?;
+    let previous = owned_cache_root()?;
+    if previous.path == destination {
+        save_settings(&ClientCacheSettings {
+            directory: previous.path.to_string_lossy().into_owned(),
+            capacity_bytes,
+            ownership_id: Some(previous.ownership_id),
+        })?;
+        prune_to_capacity()?;
+        return get_client_cache_status();
     }
-    let settings = ClientCacheSettings {
-        directory: destination.to_string_lossy().into_owned(),
+
+    consume_cache_choice(
+        pending_cache_choice(),
+        &destination,
+        selection_token.as_deref(),
+    )?;
+    if destination.starts_with(&previous.path) || previous.path.starts_with(&destination) {
+        return Err("Choose a cache folder outside the current cache folder.".into());
+    }
+    let next = create_owned_cache(&destination, capacity_bytes)?;
+    if let Err(error) = copy_tree(&previous.path, &previous.path, &next.path) {
+        let _ = remove_owned_cache_root(&next);
+        return Err(format!("Delight could not move the cache: {error}"));
+    }
+    if let Err(error) = save_settings(&ClientCacheSettings {
+        directory: next.path.to_string_lossy().into_owned(),
         capacity_bytes,
-    };
-    fs::write(
-        settings_path()?,
-        serde_json::to_vec_pretty(&settings).map_err(|error| error.to_string())?,
-    )
-    .map_err(|error| format!("Delight could not save cache settings: {error}"))?;
-    if previous != destination {
-        let _ = fs::remove_dir_all(previous);
+        ownership_id: Some(next.ownership_id.clone()),
+    }) {
+        let _ = remove_owned_cache_root(&next);
+        return Err(error);
     }
+    let _ = remove_owned_cache_root(&previous);
     prune_to_capacity()?;
     get_client_cache_status()
 }
 
 #[tauri::command]
 pub fn clear_client_cache() -> Result<ClientCacheStatus, String> {
-    let root = cache_root()?;
-    if root.exists() {
-        fs::remove_dir_all(&root)
-            .map_err(|error| format!("Delight could not clear the cache: {error}"))?;
-    }
-    fs::create_dir_all(root)
-        .map_err(|error| format!("Delight could not recreate the cache folder: {error}"))?;
+    let root = owned_cache_root()?;
+    clear_owned_cache(&root)?;
     get_client_cache_status()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "bloom-cache-security-test-{}",
+                uuid::Uuid::new_v4()
+            ));
+            fs::create_dir(&path).unwrap();
+            Self(path.canonicalize().unwrap())
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn cache_choice_is_exact_and_one_use() {
+        let fixture = Fixture::new();
+        let destination = fixture.0.join("BloomCache");
+        let pending = Mutex::new(Some(PendingCacheChoice {
+            parent: fixture.0.clone(),
+            destination: destination.clone(),
+            token: "chooser-token".into(),
+        }));
+        assert!(consume_cache_choice(&pending, &destination, None).is_err());
+        assert!(consume_cache_choice(&pending, &destination, Some("wrong-token")).is_err());
+        assert!(consume_cache_choice(
+            &pending,
+            &fixture.0.join("other").join("BloomCache"),
+            Some("chooser-token")
+        )
+        .is_err());
+        assert!(consume_cache_choice(&pending, &destination, Some("chooser-token")).is_ok());
+        assert!(consume_cache_choice(&pending, &destination, Some("chooser-token")).is_err());
+    }
+
+    #[test]
+    fn owned_cache_never_adopts_an_existing_directory() {
+        let fixture = Fixture::new();
+        let destination = fixture.0.join("BloomCache");
+        fs::create_dir(&destination).unwrap();
+        fs::write(destination.join("keep.txt"), b"unrelated").unwrap();
+        assert!(create_owned_cache(&destination, DEFAULT_CAPACITY_BYTES).is_err());
+        assert_eq!(
+            fs::read(destination.join("keep.txt")).unwrap(),
+            b"unrelated"
+        );
+        assert!(!destination.join(CACHE_OWNER_FILE).exists());
+    }
+
+    #[test]
+    fn ownership_marker_is_required_before_clearing() {
+        let fixture = Fixture::new();
+        let root =
+            create_owned_cache(&fixture.0.join("BloomCache"), DEFAULT_CAPACITY_BYTES).unwrap();
+        fs::write(root.path.join("cached.json"), b"cache").unwrap();
+        fs::write(root.path.join(CACHE_OWNER_FILE), b"changed").unwrap();
+        assert!(validate_owned_cache_root(&root).is_err());
+        assert!(clear_owned_cache(&root).is_err());
+        assert_eq!(fs::read(root.path.join("cached.json")).unwrap(), b"cache");
+    }
+
+    #[test]
+    fn inventory_never_follows_linked_directories() {
+        let fixture = Fixture::new();
+        let root =
+            create_owned_cache(&fixture.0.join("BloomCache"), DEFAULT_CAPACITY_BYTES).unwrap();
+        let outside = fixture.0.join("outside");
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("keep.txt"), b"outside").unwrap();
+        let link = root.path.join("linked");
+        #[cfg(windows)]
+        junction::create(&outside, &link).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        assert!(cache_inventory(&root).unwrap().is_empty());
+        assert!(clear_owned_cache(&root).is_err());
+        assert_eq!(fs::read(outside.join("keep.txt")).unwrap(), b"outside");
+        #[cfg(windows)]
+        junction::delete(&link).unwrap();
+        #[cfg(unix)]
+        fs::remove_file(&link).unwrap();
+    }
 }

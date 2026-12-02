@@ -430,7 +430,7 @@ async fn plan(instance_id: String, fresh: bool) -> Result<MaintenancePlan, Strin
     instance_actions::validate_id(&instance_id)?;
     let (mut report, protected, pending) = tauri::async_runtime::spawn_blocking(move || {
         let config = crate::load_instance(&instance_id)?;
-        let protected = workspace_install::updates::mod_maintenance_pins(&instance_id)?;
+        let protected = workspace_install::updates::mod_maintenance_pins(&config)?;
         // The commit checks actual file hashes again before touching active mods.
         let report = scan_mods_cached(&config)?;
         let pending = path_exists(&report.directory.join(PENDING))?;
@@ -987,7 +987,7 @@ pub(crate) async fn update_instance_mods(
             let _game = workspace_install::updates::mod_maintenance_game_lease(&instance_id)?;
             let _edit = workspace_install::updates::edit_lease(&instance_id)?;
             let current = crate::load_instance(&instance_id)?;
-            let pins = workspace_install::updates::mod_maintenance_pins(&instance_id)?;
+            let pins = workspace_install::updates::mod_maintenance_pins(&current)?;
             if current.directory != config.directory
                 || pinned_token(&pins) != plan.protection_token
                 || selection.values().any(|entry| {

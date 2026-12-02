@@ -187,7 +187,8 @@ try {
   const shelfHeading = page.locator(".shot-library-heading");
   const firstImage = page.locator('.shelf-thumbnail').first();
   const headingBefore = await shelfHeading.boundingBox();
-  const compareBefore = await compare.boundingBox();
+  const compareLayoutWidth = () => compare.evaluate(button => getComputedStyle(button).width);
+  const compareWidthBefore = await compareLayoutWidth();
   const toolbarShot = async name => { if (shots) await shelfHeading.screenshot({ path: `${shots}/${name}.png` }); };
   await toolbarShot("screenshot-toolbar-before-selection");
   await compare.evaluate(el => { window.comparisonButton = el; });
@@ -197,13 +198,13 @@ try {
   assert.equal(await compare.evaluate(el => el === window.comparisonButton), true);
   assert.equal(await page.locator(".shelf-selection-drawer, .shelf-selection-prompt, .shelf-selected-preview, .shelf-selection-cancel").count(), 0, "Selection has no lower UI or separate cancel button");
   assert.equal((await shelfHeading.boundingBox()).height, headingBefore.height, "Selection does not expand the toolbar");
-  assert.equal((await compare.boundingBox()).width, compareBefore.width, "The count does not move neighboring controls");
+  assert.equal(await compareLayoutWidth(), compareWidthBefore, "The count does not move neighboring controls");
   assert.equal(await compare.isEnabled(), true, "Incomplete selection can still be cancelled");
   await toolbarShot("screenshot-toolbar-empty");
   await page.locator(".shot-library-heading h1").hover();
   await compare.hover();
   assert.equal(await compare.textContent(), "Cancel");
-  assert.equal((await compare.boundingBox()).width, compareBefore.width);
+  assert.equal(await compareLayoutWidth(), compareWidthBefore);
   await settle(); await toolbarShot("screenshot-toolbar-cancel");
   await page.locator(".shot-library-heading h1").hover();
   assert.equal(await compare.textContent(), "Compare (0/2)", "Leaving hover restores the count");
@@ -284,6 +285,7 @@ try {
   }
   await page.setViewportSize({ width: 900, height: 900 });
   await compare.click(); await settle(); await shot("compact-comparison-button");
+  await compare.evaluate(button => Promise.allSettled(button.getAnimations().map(animation => animation.finished)));
   const buttonBounds = await compare.boundingBox();
   const bounds = await shelfHeading.boundingBox();
   assert.ok(buttonBounds.x >= bounds.x && buttonBounds.x + buttonBounds.width <= bounds.x + bounds.width && buttonBounds.y + buttonBounds.height <= bounds.y + bounds.height);
@@ -301,13 +303,13 @@ try {
   await page.getByRole("menuitem", { name: "Locker", exact: true }).click();
   const categories = page.getByRole("navigation", { name: "Locker categories" });
   await page.getByRole("heading", {name:"Equipped look"}).waitFor();
-  await categories.getByRole("button", {name:"Capes",exact:true}).click();
+  await categories.getByRole("button", {name:"Cloaks",exact:true}).click();
   await page.keyboard.press("Tab"); await page.keyboard.press("Enter");
-  assert.equal(await categories.getByRole("button", {name:"Skins",exact:true}).getAttribute("aria-current"),"page");
+  assert.equal(await categories.getByRole("button", {name:"Minecraft capes",exact:true}).getAttribute("aria-current"),"page");
   await page.getByRole("button",{name:"Redeem code"}).click();
-  await page.getByRole("textbox",{name:"Enter cape code"}).waitFor();
+  await page.getByRole("textbox",{name:"Enter cloak code"}).waitFor();
   await page.keyboard.press("Escape");
-  assert.equal(await page.getByRole("textbox",{name:"Enter cape code"}).count(),0);
+  assert.equal(await page.getByRole("textbox",{name:"Enter cloak code"}).count(),0);
   await shot("locker-sidebar");
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.evaluate(() => { document.documentElement.dataset.animations = "on"; document.documentElement.dataset.performance = "normal"; });

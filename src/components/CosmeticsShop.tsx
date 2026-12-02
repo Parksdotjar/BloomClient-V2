@@ -63,7 +63,7 @@ export function CosmeticsShop({ accountId, motion, onAdded, onOpenLocker, onNoti
   const featured = catalog?.items.find(cape => cape.id === catalog.featuredId) || catalog?.items[0];
   const items = catalog?.items.filter(cape => cape.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) || [];
   return <div className="cosmetics-shop" aria-busy={refreshing}>
-    {(error || catalog?.offline) && <div className="shop-service-note" role="status"><span>{catalog ? "Showing saved capes. Reconnect to check availability." : error}</span><button onClick={() => void refresh()} disabled={refreshing}>Retry</button></div>}
+    {(error || catalog?.offline) && <div className="shop-service-note" role="status"><span>{catalog ? "Showing saved cloaks. Reconnect to check availability." : error}</span><button onClick={() => void refresh()} disabled={refreshing}>Retry</button></div>}
     {!catalog && !error ? <div className="locker-state" role="status"><span className="locker-state-mark loading"><Shirt size={36} /></span><h2>Loading Shop…</h2></div> : <>
       {featured && <article className="shop-feature" aria-label={`Featured: ${featured.name}`}>
         <div className="shop-feature-copy"><span className="shop-eyebrow">Featured cloak</span><h1>{featured.name}</h1><div className="shop-feature-actions">{action(featured, true)}<span className="shop-free">Free</span></div></div>

@@ -4,6 +4,8 @@ import { ApiError, requireValue, uuid, validateCape } from './assets.mjs';
 import { SupabaseCosmeticsStore } from './store.mjs';
 import { SqliteCosmeticsStore } from './sqlite-store.mjs';
 import { wingRequest } from './wings.mjs';
+import { createPartnerCapes } from './partner-capes.mjs';
+import { createMinecraftProofs, MinecraftProofError, verifyMinecraftJoin } from '../minecraft-proof.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const assetId = value => { requireValue(typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value), 'invalid_id'); return value; };
@@ -31,10 +33,11 @@ export async function verifyMinecraft(token) {
   return uuid((await response.json()).id);
 }
 
-export function createCosmeticsApi({ store, owners = [], verify = verifyMinecraft, now = Date.now, studioPasswordHash = '' } = {}) {
+export function createCosmeticsApi({ store, owners = [], verify = verifyMinecraft, verifyJoin = verifyMinecraftJoin, now = Date.now, studioPasswordHash = '' } = {}) {
   const enabled = !!store;
+  const partners = store?.db && createPartnerCapes(store);
   const ownerSet = new Set(owners.map(uuid));
-  const rates = new Map(), identities = new Map(), studioSessions = new Map();
+  const rates = new Map(), studioSessions = new Map();
   const json = (res,status,data) => { res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','x-content-type-options':'nosniff'}); res.end(JSON.stringify(data)); };
   const limit = (key, maximum) => {
     const time = now(), item = rates.get(key);
@@ -42,13 +45,21 @@ export function createCosmeticsApi({ store, owners = [], verify = verifyMinecraf
     else if (++item.count > maximum) throw new ApiError(429,'too_many_requests');
     if (rates.size > 10000) { for (const [k,v] of rates) if (v.until <= time) rates.delete(k); if (rates.size > 10000) throw new ApiError(503,'busy'); }
   };
+  const minecraftProofs = enabled ? createMinecraftProofs({
+    audience:'https://api.north.bloomclient.org/minecraft/v1/cosmetics/auth/session',
+    operation:'cosmetics-access',store,verify:verifyJoin,now,
+  }) : null;
   const identity = async request => {
-    const token = bearer(request), key = hash(token), cached = identities.get(key);
-    if (cached && cached.until > now()) return cached.uuid;
-    const player = uuid(await verify(token));
-    if (identities.size >= 1000) identities.delete(identities.keys().next().value);
-    identities.set(key,{uuid:player,until:now()+30000});
-    return player;
+    const token = bearer(request);
+    if (!token.startsWith('bca_')) {
+      // Reserved service tokens never leave this service. Older clients use Minecraft profile verification.
+      if (/^b(?:cs|st)_/.test(token)) throw new ApiError(401,'cosmetics_session_required');
+      return uuid(await verify(token));
+    }
+    if (!/^bca_[\w-]{43}$/.test(token)) throw new ApiError(401,'cosmetics_session_required');
+    const session = await store.session(hash(token)), expiresAt = Date.parse(session?.expires_at);
+    if (!session || !Number.isFinite(expiresAt) || expiresAt <= now()) throw new ApiError(401,'cosmetics_session_expired');
+    return uuid(session.uuid);
   };
   const studioOwner = ownerSet.size === 1 ? ownerSet.values().next().value : null;
   const studioPassword = value => {
@@ -88,14 +99,44 @@ export function createCosmeticsApi({ store, owners = [], verify = verifyMinecraf
       if (!session || !Number.isFinite(expiresAt) || expiresAt <= now()) throw new ApiError(401,'game_session_expired');
       return { uuid:session.uuid, expiresAt, sessionKey };
     },
-    async checkReadiness() { if (enabled) await store.checkReadiness(); }, async handle(request,response,pathname,url) {
+    async checkReadiness() { if (enabled) await store.checkReadiness(); }, async handle(request,response,pathname,url,social) {
+    if (pathname.startsWith('/v1/partner/')) {
+      try {
+        limit(`partner-ip:${clientIp(request)}`,240);
+        if (!social?.partnerIdentity) throw new ApiError(503,'partner_service_unavailable');
+        const player = social.partnerIdentity(request);
+        if (!player) throw new ApiError(401,'minecraft_sign_in_required');
+        if (pathname === '/v1/partner/session' && request.method === 'GET') json(response,200,player);
+        else {
+          if (player.role !== 'Partner' || !player.canOpenStudio) throw new ApiError(403,'partner_access_required');
+          if (!partners) throw new ApiError(503,'partner_service_unavailable');
+          limit(`partner:${request.method === 'GET' ? 'read' : 'write'}:${player.uuid}`,request.method === 'GET' ? 180 : 30);
+          json(response,200,await partners.partnerRequest(request,pathname,player,() => {
+            const current = social.partnerIdentity(request);
+            if (current?.uuid !== player.uuid || current.role !== 'Partner' || !current.canOpenStudio) throw new ApiError(403,'partner_access_required');
+          }));
+        }
+      } catch(e) { json(response,e.status||503,{error:e.status?e.message:'Partner workspace unavailable'}); }
+      return true;
+    }
     if (!/^\/v1\/(capes(?:\/|$)|(?:wings|hats)(?:\/|$)|cosmetics(?:\/|$)|admin\/(?:capes|studio)(?:\/|$))/.test(pathname)) return false;
     try {
       if (!enabled) throw new ApiError(503,'cosmetics_not_configured');
       const method = request.method;
       const scope = pathname.startsWith("/v1/admin/") ? "admin" : method === "GET" ? "public" : "mutation";
       limit(`${scope}:${clientIp(request)}`, scope === "public" ? 240 : 60);
-      if (pathname === '/v1/admin/studio/session' && method === 'POST') {
+      if (pathname === '/v1/cosmetics/auth/challenge' && method === 'POST') {
+        limit(`minecraft-proof:${clientIp(request)}`,20);
+        const body = await readBody(request,1024);
+        json(response,201,await minecraftProofs.issue(body.profileId));
+      } else if (pathname === '/v1/cosmetics/auth/session' && method === 'POST') {
+        limit(`minecraft-proof-exchange:${clientIp(request)}`,20);
+        const body = await readBody(request,1024);
+        const profile = await minecraftProofs.consume(body.serverId,body.profileName);
+        const token = `bca_${randomBytes(32).toString('base64url')}`, expiresAt = new Date(now()+15*60*1000).toISOString();
+        await store.createSession({token_hash:hash(token),uuid:profile.id,last_seen:new Date(0).toISOString(),expires_at:expiresAt});
+        json(response,201,{token,uuid:profile.id,expiresAt});
+      } else if (pathname === '/v1/admin/studio/session' && method === 'POST') {
         limit(`studio-login:${clientIp(request)}`,5);
         const body = await readBody(request,1024);
         requireValue(studioOwner && typeof body.password === 'string' && body.password.length >= 16 && body.password.length <= 256,'studio_password_required');
@@ -205,14 +246,18 @@ export function createCosmeticsApi({ store, owners = [], verify = verifyMinecraf
         if (!record || record.cape_id !== id || record.owner_uuid !== player) throw new ApiError(404,'revision_not_found');
         await store.publish(id,revision,player); json(response,200,{id,revision,published:true});
       } else if (/^\/v1\/admin\/capes\/[^/]+$/.test(pathname) && method === 'DELETE') {
-        await owner(request); const id = assetId(pathname.split('/')[4]); await store.unpublish(id); json(response,200,{id,published:false});
+        const player = await owner(request), id = assetId(pathname.split('/')[4]);
+        await store.unpublish(id,player); json(response,200,{id,published:false});
       } else if (/^\/v1\/capes\/[^/]+\/texture$/.test(pathname) && method === 'GET') {
         const cape = await store.cape(assetId(pathname.split('/')[3]));
         if (!cape?.published) throw new ApiError(404,'cape_unavailable');
         if((store.requiresCode?.(cape.id) || store.shopSettings?.(cape.id).shopListed===false) && !await store.canUseCape(await identity(request),cape.id))throw new ApiError(404,'cape_unavailable');
         const info = await describe(cape); json(response,200,{url:info.textureUrl,revision:info.textureRevision,sha256:info.textureSha256});
       } else throw new ApiError(404,'not_found');
-    } catch (error) { json(response,error instanceof ApiError ? error.status : 503,{error:error instanceof ApiError ? error.message : 'cosmetics_unavailable'}); }
+    } catch (error) {
+      const expected = error instanceof ApiError || error instanceof MinecraftProofError;
+      json(response,expected ? error.status : 503,{error:expected ? error.message : 'cosmetics_unavailable'});
+    }
     return true;
   }};
 }

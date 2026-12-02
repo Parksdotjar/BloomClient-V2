@@ -127,7 +127,7 @@ try {
   await release("me"); await settle(); await shot("cloaks");
   assert.ok((await firstCard.boundingBox()).width >= 128, "Cards adapt to their actual available column width");
 
-  await tab("Capes"); await hold("equip"); await page.getByRole("button", { name: "Wear Official Cape 1", exact: true }).click();
+  await tab("Minecraft capes"); await hold("equip"); await page.getByRole("button", { name: "Wear Official Cape 1", exact: true }).click();
   await hold("wardrobe"); await page.getByRole("button", { name: "Reload wardrobe from Minecraft" }).click(); await waiting("wardrobe");
   assert.equal(await page.getByRole("button", { name: "Reload wardrobe from Minecraft" }).isDisabled(), true);
   await release("wardrobe"); await settle();
@@ -136,7 +136,7 @@ try {
   assert.equal(await page.getByRole("button", { name:"Wear Official Cape 1",exact:true }).getAttribute("aria-pressed"),"true");
   await tab("Equipped look");
   await page.getByRole("button",{name:"Minecraft cape Official Cape 1",exact:true}).waitFor();
-  await tab("Capes");
+  await tab("Minecraft capes");
   await release("equip"); await settle();
   await page.getByRole("button",{name:"Unequip",exact:true}).click();
   await page.waitForFunction(()=>window.lockerTest.wardrobe.capes.every(c => !c.active));
@@ -197,7 +197,7 @@ try {
   await shot("skins");
   for (const theme of ["light", "oled"]) {
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
-    for (const category of ["Cloaks", "Capes", "Skins"]) { await tab(category); await settle(); await shot(`${theme}-${category.toLowerCase()}`); }
+    for (const category of ["Cloaks", "Minecraft capes", "Skins"]) { await tab(category); await settle(); await shot(`${theme}-${category.toLowerCase()}`); }
   }
   await tab("Cloaks"); await settle();
   for (const mode of ["off", "ultra", "reduced"]) {
@@ -208,7 +208,7 @@ try {
     assert.equal(await page.locator(".locker-cape-identity").first().evaluate(el => getComputedStyle(el).opacity),"1");
   }
   await page.setViewportSize({ width: 900, height: 900 });
-  for (const category of ["Cloaks", "Capes", "Skins"]) {
+  for (const category of ["Cloaks", "Minecraft capes", "Skins"]) {
     await tab(category); await settle();
     assert.ok(await page.locator(".locker-workspace").evaluate(el => el.scrollWidth <= el.clientWidth), `${category} fits the compact viewport`);
   }
@@ -233,15 +233,15 @@ try {
   const after = await shell.boundingBox();
   assert.ok(after.width > before.width && Math.abs(after.y-before.y)<1 && Math.abs(after.x+after.width-before.x-before.width)<2);
   await page.keyboard.press("Escape"); await redeem.click();
-  await page.getByRole("textbox",{name:"Enter cape code"}).fill("expired-fixture");
+  await page.getByRole("textbox",{name:"Enter cloak code"}).fill("expired-fixture");
   await page.keyboard.press("Enter");
   await page.getByText("Code expired",{exact:true}).waitFor();
   const celebration = page.locator('.desktop-notification-center[data-face="cosmetic"]');
   const confetti = page.locator(".desktop-island-confetti");
   const claim = async code => {
     await redeem.click();
-    await page.getByRole("textbox", { name: "Enter cape code" }).fill(code);
-    await page.getByRole("button", { name: "Claim cape", exact: true }).click();
+    await page.getByRole("textbox", { name: "Enter cloak code" }).fill(code);
+    await page.getByRole("button", { name: "Claim cloak", exact: true }).click();
   };
   assert.equal(await celebration.count(), 0, "An expired code never celebrates");
   await claim("already-fixture");
@@ -279,7 +279,7 @@ try {
   await confetti.waitFor({ state: "detached", timeout: 3500 });
   const equip = celebration.getByRole("button", { name: "Equip Claimed fixture", exact: true });
   assert.equal(await equip.isVisible(), true, "The Equip shortcut remains available after the burst");
-  assert.equal(await page.getByText("Cape claimed: “Claimed fixture”", { exact: true }).count(), 0, "The island owns the fresh success feedback");
+  assert.equal(await page.getByText("Cloak claimed: “Claimed fixture”", { exact: true }).count(), 0, "The island owns the fresh success feedback");
   await equip.click();
   await page.getByRole("button", {name:"Wear Claimed fixture",exact:true}).waitFor();
   assert.equal(await lockerTab("Cloaks").getAttribute("aria-current"), "page");
@@ -301,10 +301,8 @@ try {
   await page.evaluate(() => { window.lockerTest.cloaks[0].name = "Published cape update"; window.dispatchEvent(new Event("focus")); });
   await page.getByRole("button", { name: "Wear Published cape update", exact: true }).waitFor();
   await settle();
-  await page.clock.install();
   await page.evaluate(() => { window.lockerTest.cloaks[0].name = "Polling cape update"; });
-  await page.clock.runFor(15100);
-  await page.getByRole("button", { name: "Wear Polling cape update", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Wear Polling cape update", exact: true }).waitFor({ timeout: 25000 });
   assert.deepEqual(errors, []);
   console.log("Passed Locker interactions: immediate equipment selection, coalesced saves, imports, redemption, Cosmetic unlocked confetti and Locker handoff, reduced motion, and compact layouts. Native calls simulated.");
 } catch (error) { await shot("failure"); throw error; }

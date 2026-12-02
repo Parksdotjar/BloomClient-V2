@@ -153,6 +153,9 @@ async fn build_plan(
         return Err("Choose a supported Minecraft release.".into());
     }
     let source = crate::load_instance(&instance_id)?;
+    if source.featured_pack.is_some() {
+        return Err("This curated release pins Minecraft. Install a newer Delightfully Optimized release from the catalog.".into());
+    }
     if !source.loader.eq_ignore_ascii_case("fabric") || source.version == target {
         return Err("Choose a different Minecraft version for a Fabric instance.".into());
     }
@@ -520,7 +523,8 @@ fn install_copy(
     regular_directory(parent)?;
     let id = format!("version-copy-{}", uuid::Uuid::new_v4());
     let destination = parent.join(&id);
-    let records = crate::bloom_data_dir()?.join("instances");
+    let data_root = crate::bloom_data_dir()?;
+    let records = data_root.join("instances");
     regular_directory(&records)?;
     let record = records.join(format!("{id}.json"));
     if path_exists(&record)? {
@@ -567,7 +571,7 @@ fn install_copy(
         );
         config.directory = destination.to_string_lossy().into_owned();
         config.shortcut = false;
-        workspace_install::updates::atomic_record(&record, &config)
+        crate::instance_ownership::publish(&data_root, parent, &config)
     })();
     if let Err(error) = result {
         let _ = fs::remove_dir_all(&destination);

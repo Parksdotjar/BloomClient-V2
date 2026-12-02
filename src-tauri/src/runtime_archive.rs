@@ -3,6 +3,21 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+const JAVA_ARCHIVE_ENTRY_LIMIT: usize = 100_000;
+const JAVA_ARCHIVE_EXPANDED_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
+
+fn reserve_archive_entry(entries: &mut usize, expanded: &mut u64, size: u64) -> Result<(), String> {
+    *entries = entries
+        .checked_add(1)
+        .filter(|count| *count <= JAVA_ARCHIVE_ENTRY_LIMIT)
+        .ok_or("The Java archive contains too many entries.")?;
+    *expanded = expanded
+        .checked_add(size)
+        .filter(|bytes| *bytes <= JAVA_ARCHIVE_EXPANDED_LIMIT)
+        .ok_or("The expanded Java archive is too large.")?;
+    Ok(())
+}
+
 fn safe_relative(path: &Path) -> bool {
     !path.as_os_str().is_empty()
         && path
@@ -64,11 +79,14 @@ pub fn extract(
     // Executable bits are retained; setuid/setgid and ownership are not restored.
     tar.set_preserve_permissions(false);
     tar.set_overwrite(false);
+    let mut entries = 0;
+    let mut expanded = 0;
     for entry in tar.entries().map_err(|e| e.to_string())? {
         if cancel.load(Ordering::SeqCst) {
             return Err("__cancelled__".into());
         }
         let mut entry = entry.map_err(|e| e.to_string())?;
+        reserve_archive_entry(&mut entries, &mut expanded, entry.size())?;
         let path = entry.path().map_err(|e| e.to_string())?.into_owned();
         if !safe_relative(&path) {
             return Err("The Java archive contained an unsafe path.".into());
@@ -100,11 +118,14 @@ fn extract_zip(archive: &Path, staging: &Path, cancel: &AtomicBool) -> Result<()
     let file = std::fs::File::open(archive).map_err(|e| e.to_string())?;
     let mut zip =
         zip::ZipArchive::new(file).map_err(|e| format!("Java archive could not be opened: {e}"))?;
+    let mut entries = 0;
+    let mut expanded = 0;
     for index in 0..zip.len() {
         if cancel.load(Ordering::SeqCst) {
             return Err("__cancelled__".into());
         }
         let mut entry = zip.by_index(index).map_err(|e| e.to_string())?;
+        reserve_archive_entry(&mut entries, &mut expanded, entry.size())?;
         let relative = entry
             .enclosed_name()
             .ok_or("The Java archive contained an unsafe path.")?;
@@ -166,6 +187,22 @@ mod tests {
             Path::new("../escape"),
             false
         ));
+    }
+    #[test]
+    fn runtime_archive_budgets_entries_and_expanded_bytes() {
+        let mut entries = 0;
+        let mut expanded = 0;
+        reserve_archive_entry(&mut entries, &mut expanded, 1024).unwrap();
+        assert_eq!((entries, expanded), (1, 1024));
+        assert!(reserve_archive_entry(
+            &mut entries,
+            &mut expanded,
+            JAVA_ARCHIVE_EXPANDED_LIMIT
+        )
+        .is_err());
+        let mut entries = JAVA_ARCHIVE_ENTRY_LIMIT;
+        let mut expanded = 0;
+        assert!(reserve_archive_entry(&mut entries, &mut expanded, 0).is_err());
     }
     #[test]
     fn runtime_archive_windows_zip_still_finds_javaw_and_rejects_traversal() {

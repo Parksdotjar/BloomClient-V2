@@ -13,7 +13,7 @@ function loadImage(source: string) {
     const image = new Image();
     image.crossOrigin = "anonymous";
     image.onload = () => resolve(image);
-    image.onerror = () => reject(new Error("Cape image unavailable"));
+    image.onerror = () => reject(new Error("Cloak image unavailable"));
     image.src = source;
   });
 }

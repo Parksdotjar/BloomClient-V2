@@ -1,3 +1,4 @@
+pub(crate) mod partner;
 use std::{
     collections::HashMap,
     sync::{Mutex, OnceLock},
@@ -769,7 +770,7 @@ pub(crate) async fn ask_delight_request(account: String, body: Option<serde_json
     if !account.starts_with(&format!("{}-", player.replace('-', ""))) {
         return Err("account_changed".into());
     }
-    let session = social_session_state().await?;
+    let session = social_session_state(None).await?;
     if !session.signed_in || session.user.as_ref().map(|u| &u.id) != Some(&player) {
         return Err("account_changed".into());
     }
@@ -1140,6 +1141,45 @@ fn identity_keys() -> Result<(String, String), String> {
     Ok((keys.curve25519.to_base64(), keys.ed25519.to_base64()))
 }
 
+fn device_proof_message(
+    kind: &str,
+    user_id: &str,
+    credential: &str,
+    device_id: &str,
+    curve25519_key: &str,
+    ed25519_key: &str,
+) -> String {
+    let credential_digest = Sha256::digest(credential.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    format!(
+        "bloom.social.device-proof.v1\n{kind}\n{user_id}\n{credential_digest}\n{device_id}\n{curve25519_key}\n{ed25519_key}"
+    )
+}
+
+fn device_proof(
+    kind: &str,
+    user_id: &str,
+    credential: &str,
+    device_id: &str,
+    curve25519_key: &str,
+    ed25519_key: &str,
+) -> Result<String, String> {
+    let vault = load_vault()?;
+    let account = load_account(&vault)?;
+    Ok(account
+        .sign(&device_proof_message(
+            kind,
+            user_id,
+            credential,
+            device_id,
+            curve25519_key,
+            ed25519_key,
+        ))
+        .to_base64())
+}
+
 fn upload_prekeys() -> Result<(), String> {
     let mut vault = load_vault()?;
     let mut account = load_account(&vault)?;
@@ -1216,9 +1256,11 @@ pub async fn social_poll_sign_in() -> Result<Option<SocialSessionState>, String>
         let credential_guard = social_credential_io().lock().map_err(|_| "Delight account restoration is busy.".to_string())?;
         activate_profile(&profile, false)?;
         let (curve, signing) = identity_keys()?;
+        let device = device_id()?;
+        let proof = device_proof("native", &profile, &code, &device, &curve, &signing)?;
         let response = http_client()?.post(format!("{}/native/exchange", social_endpoint())).json(&serde_json::json!({
-            "code": code, "verifier": verifier, "deviceId": device_id()?, "deviceName": crate::platform::DEVICE_NAME,
-            "curve25519Key": curve, "ed25519Key": signing,
+            "code": code, "verifier": verifier, "deviceId": device, "deviceName": crate::platform::DEVICE_NAME,
+            "curve25519Key": curve, "ed25519Key": signing, "deviceProof": proof,
         })).send().map_err(|error| format!("Delight could not finish sign-in: {error}"))?;
         if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
             return Err("Whoa, slow down! Too many attempts. Please try again later.".into());
@@ -1280,8 +1322,53 @@ fn restore_session() -> Result<SocialSessionState, String> {
     }
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PairingRequest {
+    profile: Uuid,
+    device: Uuid,
+    curve: String,
+    signing: String,
+}
+
 #[tauri::command]
-pub async fn social_session_state() -> Result<SocialSessionState, String> {
+pub async fn social_pairing_request() -> Result<String, String> {
+    player_task(|| {
+        let _guard = social_vault_io().lock().map_err(|_| "Friends is busy.")?;
+        let (curve, signing) = identity_keys()?;
+        let profile = active_profile().ok_or("Select a Minecraft account.")?;
+        let request = PairingRequest {
+            profile: Uuid::parse_str(&profile).map_err(|_| "Invalid account.")?,
+            device: Uuid::parse_str(&device_id()?).map_err(|_| "Invalid device.")?,
+            curve, signing,
+        };
+        serde_json::to_string(&request).map_err(|e| e.to_string())
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn social_approve_pairing(request: String) -> Result<String, String> {
+    player_task(move || {
+        if request.len() > 1024 { return Err("Invalid device request.".into()); }
+        let target: PairingRequest = serde_json::from_str(&request).map_err(|_| "Invalid device request.")?;
+        let _guard = social_vault_io().lock().map_err(|_| "Friends is busy.")?;
+        let profile = active_profile().ok_or("Select a Minecraft account.")?;
+        if target.profile.to_string() != profile || target.device.to_string() == device_id()? {
+            return Err("Use a request from another device on this Minecraft account.".into());
+        }
+        for key in [&target.curve, &target.signing] {
+            if base64::engine::general_purpose::STANDARD_NO_PAD.decode(key).map(|k| k.len()).ok() != Some(32) {
+                return Err("Invalid device identity.".into());
+            }
+        }
+        let message = format!("bloom.social.device-approval.v1\n{}\n{}\n{}\n{}", profile, target.device, target.curve, target.signing);
+        let signature = load_account(&load_vault()?)?.sign(&message).to_base64();
+        Ok(serde_json::json!({"signerDeviceId":device_id()?,"signature":signature}).to_string())
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn social_session_state(device_approval: Option<String>) -> Result<SocialSessionState, String> {
     let Some(stored) = super::saved_session() else {
         return Ok(SocialSessionState { signed_in: false, user: None, needs_username: false });
     };
@@ -1301,10 +1388,29 @@ pub async fn social_session_state() -> Result<SocialSessionState, String> {
         let _vault=social_vault_io().lock().map_err(|_| "Friends is busy.")?;
         let _guard=social_credential_io().lock().map_err(|_| "Friends is busy.")?;
         let (curve,signing)=identity_keys()?;
-        let response=http_client()?.post(format!("{}/native/player",social_endpoint())).bearer_auth(&session.access_token)
-            .json(&serde_json::json!({"deviceId":device_id()?,"deviceName":crate::platform::DEVICE_NAME,"curve25519Key":curve,"ed25519Key":signing}))
+        let client=http_client()?;
+        let challenge=client.post(format!("{}/native/player/challenge",social_endpoint()))
+            .json(&serde_json::json!({"profileId":&expected})).send().map_err(|_| "Friends is reconnecting.")?;
+        if !challenge.status().is_success(){return Err(format!("Friends sign-in unavailable ({}).",challenge.status().as_u16()));}
+        let proof:serde_json::Value=challenge.json().map_err(|_| "Invalid Friends identity challenge.")?;
+        let server_id=proof["serverId"].as_str().ok_or("Invalid Friends identity challenge.")?.to_owned();
+        super::join_minecraft_challenge_blocking(&session,&server_id)?;
+        let device=device_id()?;
+        let proof=device_proof("player",&expected,&server_id,&device,&curve,&signing)?;
+        let approval = device_approval.as_deref().map(|input| {
+            if input.len() > 1024 { return Err("Invalid device approval."); }
+            serde_json::from_str::<serde_json::Value>(input).map_err(|_| "Invalid device approval.")
+        }).transpose()?;
+        let response=client.post(format!("{}/native/player",social_endpoint()))
+            .json(&serde_json::json!({"serverId":server_id,"profileName":session.username,"deviceApproval":approval,"deviceProof":proof,"deviceId":device,"deviceName":crate::platform::DEVICE_NAME,"curve25519Key":curve,"ed25519Key":signing}))
             .send().map_err(|_| "Friends is reconnecting.")?;
-        if !response.status().is_success(){return Err(format!("Friends sign-in unavailable ({}).",response.status().as_u16()));}
+        if !response.status().is_success() {
+            let status=response.status();
+            if status.as_u16()==403 && response.json::<serde_json::Value>().ok().and_then(|v| v["error"].as_str().map(str::to_owned)).as_deref()==Some("device_approval_required") {
+                return Err("device_approval_required".into());
+            }
+            return Err(format!("Friends sign-in unavailable ({}).",status.as_u16()));
+        }
         let bundle:TokenBundle=response.json().map_err(|_| "Invalid Friends session.")?;
         if bundle.user.as_ref().map(|u|u.id.as_str()) != Some(expected.as_str()){return Err("Unexpected Minecraft player.".into());}
         save_tokens(&bundle)?;
@@ -2111,9 +2217,10 @@ fn encrypt_for_recipient(
         .filter_map(|key| key.strip_prefix(&outbound_prefix).map(str::to_string))
         .collect::<Vec<_>>();
     let excluded = target_devices.join(",");
+    let claim_id = Uuid::new_v4();
     let bundles: PrekeyResponse = request(
         reqwest::Method::GET,
-        &format!("/users/{recipient_id}/prekey-bundle?exclude={excluded}"),
+        &format!("/users/{recipient_id}/prekey-bundle?exclude={excluded}&claim={claim_id}"),
         None,
     )?;
     vault

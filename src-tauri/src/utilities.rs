@@ -692,6 +692,7 @@ mod tests {
 
     fn test_instance(id: &str, directory: &Path) -> InstanceConfig {
         InstanceConfig {
+            featured_pack: None,
             id: id.to_string(),
             name: id.to_string(),
             engine: crate::InstanceEngine::Java,

@@ -4,7 +4,7 @@ const route = /^\/v1\/workspace-packs\/([23456789A-HJ-NP-Z]{8})\/restore$/;
 
 export function workspaceRestore({
   database, authenticate, byId, byCode, byRevision, roleFor, append, admit, now,
-  reject, send, read, normalizeManifest, resolveManifest, plainText, uuidPattern, receipt,
+  checkCapacity, reject, send, read, normalizeManifest, resolveManifest, plainText, uuidPattern, receipt,
 }) {
   function reviewedRelease(code, owner, input, digest) {
     const head = byCode.get(code);
@@ -47,6 +47,7 @@ export function workspaceRestore({
     const initial = reviewedRelease(code, owner, input, digest);
     if (initial.saved) return send(response, 200, receipt(initial.saved));
 
+    checkCapacity(owner.id, code, initial.source.manifest_json);
     admit(owner.id);
     // Recheck the historical pins with the providers. A restore never accepts
     // a replacement manifest from the caller.

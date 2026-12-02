@@ -1,0 +1,213 @@
+{
+  "version": "2.0.0",
+  "minecraft": "26.3",
+  "loader": "0.20.1",
+  "defaults": {
+    "renderDistance": 16,
+    "simulationDistance": 8
+  },
+  "java": 25,
+  "delightSourceSha256": "7a8ad5aa4fa0f306420128cb1522172483072539b827c7fa8ee7932d42a86a90",
+  "editions": [
+    {
+      "id": "delightfully-optimized",
+      "label": "Delightfully Optimized",
+      "name": "Delightfully Optimized",
+      "summary": "Fabric performance and quality-of-life mods, curated by Delight.",
+      "description": "Sodium terrain rendering, Entity Culling and ImmediatelyFast, with AppleSkin, Mouse Tweaks and Mod Menu for everyday play.",
+      "mods": [
+        {
+          "name": "Delight Optimizations",
+          "id": "delight-optimizations",
+          "version": "0.1.0",
+          "filename": "delight-optimizations-0.1.0.jar",
+          "size": 65997,
+          "license": "All rights reserved",
+          "source": null,
+          "mechanism": "Reuses immutable voxel coordinate ranges. Lithium owns the overlapping save and shape hooks."
+        },
+        {
+          "name": "Sodium",
+          "id": "sodium",
+          "version": "mc26.3-0.9.3-fabric",
+          "filename": "sodium-fabric-0.9.3+mc26.3.jar",
+          "size": 1914989,
+          "license": "LicenseRef-Polyform-Shield-1.0.0",
+          "source": "https://modrinth.com/mod/sodium/version/tFcTKXDx",
+          "mechanism": "Rebuilds and submits terrain in batches and culls invisible geometry."
+        },
+        {
+          "name": "Lithium",
+          "id": "lithium",
+          "version": "mc26.3-0.26.4-fabric",
+          "filename": "lithium-fabric-0.26.4+mc26.3.jar",
+          "size": 921530,
+          "license": "LGPL-3.0-only",
+          "source": "https://modrinth.com/mod/lithium/version/Lal8mJGR",
+          "mechanism": "Optimizes vanilla simulation, including collision queries, entity ticking and chunk access."
+        },
+        {
+          "name": "FerriteCore",
+          "id": "ferritecore",
+          "version": "9.0.0-fabric",
+          "filename": "ferritecore-9.0.0-fabric.jar",
+          "size": 72677,
+          "license": "MIT",
+          "source": "https://modrinth.com/mod/ferrite-core/version/d5ddUdiB",
+          "mechanism": "Deduplicates model, block-state and other repeated data to reduce heap use."
+        },
+        {
+          "name": "AppleSkin",
+          "id": "appleskin",
+          "version": "3.0.10+mc26.3",
+          "filename": "appleskin-fabric-mc26.3-3.0.10.jar",
+          "size": 180194,
+          "license": "Unlicense",
+          "source": "https://modrinth.com/mod/appleskin/version/PHjDtQay",
+          "mechanism": "Food/hunger-related HUD improvements"
+        },
+        {
+          "name": "Architectury API",
+          "id": "architectury",
+          "version": "22.1.7+fabric",
+          "filename": "architectury-fabric-22.1.7.jar",
+          "size": 652866,
+          "license": "LGPL-3.0-only",
+          "source": "https://modrinth.com/mod/architectury-api/version/BqvOgTp1",
+          "mechanism": "An intermediary api aimed to ease developing multiplatform mods."
+        },
+        {
+          "name": "Cloth Config API",
+          "id": "cloth-config",
+          "version": "26.3.161+fabric",
+          "filename": "cloth-config-fabric-26.3.161.jar",
+          "size": 1135028,
+          "license": "LGPL-3.0-only",
+          "source": "https://modrinth.com/mod/cloth-config/version/x10ElkQ0",
+          "mechanism": "Configuration Library for Minecraft Mods"
+        },
+        {
+          "name": "Dynamic FPS",
+          "id": "dynamic_fps",
+          "version": "3.11.10",
+          "filename": "dynamic-fps-3.11.10+minecraft-26.3.0-fabric.jar",
+          "size": 189474,
+          "license": "MIT",
+          "source": "https://modrinth.com/mod/dynamic-fps/version/Jwq069rR",
+          "mechanism": "Reduce resource usage while Minecraft is in the background, idle, or on battery."
+        },
+        {
+          "name": "Entity Culling",
+          "id": "entityculling",
+          "version": "1.12.2",
+          "filename": "entityculling-fabric-1.12.2-mc26.3.jar",
+          "size": 1522839,
+          "license": "LicenseRef-tr7zw-Protective-License",
+          "source": "https://modrinth.com/mod/entityculling/version/42iHT1ru",
+          "mechanism": "Using async path-tracing to hide Block-/Entities that are not visible"
+        },
+        {
+          "name": "Fabric API",
+          "id": "fabric-api",
+          "version": "0.166.2+26.3",
+          "filename": "fabric-api-0.166.2+26.3.jar",
+          "size": 1797523,
+          "license": "Apache-2.0",
+          "source": "https://modrinth.com/mod/fabric-api/version/Zns5SSRA",
+          "mechanism": "Lightweight and modular API providing common hooks and intercompatibility measures utilized by mods using the Fabric toolchain."
+        },
+        {
+          "name": "ImmediatelyFast",
+          "id": "immediatelyfast",
+          "version": "1.17.1+26.3-fabric",
+          "filename": "ImmediatelyFast-Fabric-1.17.1+26.3.jar",
+          "size": 99586,
+          "license": "LGPL-3.0-or-later",
+          "source": "https://modrinth.com/mod/immediatelyfast/version/3MP9UR23",
+          "mechanism": "Speed up immediate mode rendering in Minecraft"
+        },
+        {
+          "name": "Mod Menu",
+          "id": "modmenu",
+          "version": "21.0.1",
+          "filename": "modmenu-21.0.1.jar",
+          "size": 862761,
+          "license": "MIT",
+          "source": "https://modrinth.com/mod/modmenu/version/xckkBHD5",
+          "mechanism": "Adds a mod menu to view the list of mods you have installed."
+        },
+        {
+          "name": "Mouse Tweaks",
+          "id": "mousetweaks",
+          "version": "26.3-2.31-fabric",
+          "filename": "MouseTweaks-fabric-mc26.3-2.31.jar",
+          "size": 74569,
+          "license": "BSD-3-Clause",
+          "source": "https://modrinth.com/mod/mouse-tweaks/version/LeMuMhLv",
+          "mechanism": "Enhances inventory management by adding various functions to the mouse buttons. "
+        },
+        {
+          "name": "Text Placeholder API",
+          "id": "placeholder-api",
+          "version": "3.2.0+26.3",
+          "filename": "placeholder-api-3.2.0+26.3.jar",
+          "size": 254959,
+          "license": "LGPL-3.0-only",
+          "source": "https://modrinth.com/mod/placeholder-api/version/lXytLqWj",
+          "mechanism": "Placeholder and Text manipulation library for your Minecraft mods."
+        },
+        {
+          "name": "Reese's Sodium Options",
+          "id": "reeses-sodium-options",
+          "version": "mc26.3-2.2.6+fabric",
+          "filename": "reeses-sodium-options-fabric-2.2.6+mc26.3.jar",
+          "size": 265955,
+          "license": "MIT",
+          "source": "https://modrinth.com/mod/reeses-sodium-options/version/VqOzCvaS",
+          "mechanism": "Alternative Options Menu for Sodium"
+        },
+        {
+          "name": "Sodium Extra",
+          "id": "sodium-extra",
+          "version": "mc26.3-0.9.6+fabric",
+          "filename": "sodium-extra-fabric-0.9.6+mc26.3.jar",
+          "size": 483057,
+          "license": "LGPL-3.0-only",
+          "source": "https://modrinth.com/mod/sodium-extra/version/OoLJ6law",
+          "mechanism": "A Sodium addon that adds features that shouldn't be in Sodium."
+        }
+      ],
+      "backend": "default",
+      "optimizations": {
+        "uniformPalette": true,
+        "cubePointRanges": true
+      },
+      "archive": {
+        "filename": "delightfully-optimized.mrpack",
+        "size": 75418,
+        "sha512": "c5367dee1fb04a781334b21477ab039a24480c18c17579de2bab73447538d44827a99a6c1a61a26e286301221d2c7e03dd1c2897bbbcd7fd9a38cd1690d4ad84"
+      },
+      "downloadBytes": 10428007,
+      "managedFiles": [
+        "config/delight-optimizations.properties",
+        "mods/ImmediatelyFast-Fabric-1.17.1+26.3.jar",
+        "mods/MouseTweaks-fabric-mc26.3-2.31.jar",
+        "mods/appleskin-fabric-mc26.3-3.0.10.jar",
+        "mods/architectury-fabric-22.1.7.jar",
+        "mods/cloth-config-fabric-26.3.161.jar",
+        "mods/delight-optimizations-0.1.0.jar",
+        "mods/dynamic-fps-3.11.10+minecraft-26.3.0-fabric.jar",
+        "mods/entityculling-fabric-1.12.2-mc26.3.jar",
+        "mods/fabric-api-0.166.2+26.3.jar",
+        "mods/ferritecore-9.0.0-fabric.jar",
+        "mods/lithium-fabric-0.26.4+mc26.3.jar",
+        "mods/modmenu-21.0.1.jar",
+        "mods/placeholder-api-3.2.0+26.3.jar",
+        "mods/reeses-sodium-options-fabric-2.2.6+mc26.3.jar",
+        "mods/sodium-extra-fabric-0.9.6+mc26.3.jar",
+        "mods/sodium-fabric-0.9.3+mc26.3.jar",
+        "options.txt"
+      ]
+    }
+  ]
+}

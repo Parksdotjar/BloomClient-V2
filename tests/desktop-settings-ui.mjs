@@ -52,7 +52,7 @@ await page.addInitScript(() => {
         case "get_content_download_queue": return { revision: 0, tasks: [] };
         case "get_minecraft_launch_status": return { active: false, state: "idle", progress: 0, message: "" };
         case "get_client_cache_status": return {...cache};
-        case "choose_client_cache_directory": return "D:/Delight/Cache";
+        case "choose_client_cache_directory": return {directory:"D:/Delight/BloomCache", selectionToken:"native-choice"};
         case "save_client_cache_settings": return cache = {...cache, ...args};
         case "clear_client_cache": return cache = {...cache, usedBytes: 0, itemCount: 0};
         case "request_microsoft_device_code": return {user_code:"TEST-CODE", verification_uri:"https://example.invalid", device_code:"fixture", interval:5};
@@ -316,9 +316,10 @@ try {
   await storage.getByText("450 cached items").waitFor();
   assert.ok((await storage.locator(".storage-amount strong").evaluate(el => getComputedStyle(el).backgroundImage)).includes("gradient"));
   await photo("storage");
-  await button("Change folder").click(); await button("About Cache folder").focus(); await page.getByRole("tooltip").filter({hasText:"D:/Delight/Cache"}).waitFor(); await page.keyboard.press("Escape");
+  await button("Change folder").click(); await button("About Cache folder").focus(); await page.getByRole("tooltip").filter({hasText:"D:/Delight/BloomCache"}).waitFor(); await page.keyboard.press("Escape");
+  assert.ok(await page.evaluate(() => window.calls.some(c => c.cmd === "save_client_cache_settings" && c.args.directory === "D:/Delight/BloomCache" && c.args.selectionToken === "native-choice")));
   await page.getByRole("slider",{name:"Cache capacity"}).press("ArrowRight");
-  await page.waitForFunction(() => window.calls.some(c => c.cmd === "save_client_cache_settings" && c.args.directory === "D:/Delight/Cache" && c.args.capacityBytes === 2.5 * 1073741824));
+  await page.waitForFunction(() => window.calls.some(c => c.cmd === "save_client_cache_settings" && c.args.directory === "D:/Delight/BloomCache" && c.args.selectionToken === null && c.args.capacityBytes === 2.5 * 1073741824));
   await button("Clear cache", storage).click(); await storage.getByText("Cache cleared.").waitFor();
   assert.ok(await button("Clear cache", storage).isDisabled());
   await selectSection("Accounts");

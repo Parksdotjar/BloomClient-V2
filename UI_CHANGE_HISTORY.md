@@ -1,3 +1,11 @@
+## December 2, 2026 — Cloak terminology and artwork in submission lists
+
+Parks chose **Cloaks** for Delight creations and **Minecraft capes** for the official account collection. Partner Studio and Admin use cloak throughout authoring, reviews and codes. Their lists show the tilted front of each saved design in the existing thumbnail box. Submitting a revised design refreshes its preview in both apps.
+
+## December 2, 2026 — Compact the account flyout header
+
+The account flyout places the existing role badge directly beneath the player name. Parks requested removing the “Microsoft account” line and keeping the portrait and labeled badge at their existing sizes.
+
 ## November 26, 2026 — Show storage in a segmented bar
 
 Parks replaced the plain storage summary with a bar whose colored segments represent each category's share of measured bytes. The legend below pairs circular swatches with category labels and sizes. Launcher cache uses the same color as its capacity meter.

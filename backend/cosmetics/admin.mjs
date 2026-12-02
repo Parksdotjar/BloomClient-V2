@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { validateCape, ApiError, uuid } from './assets.mjs';
 import { SqliteCosmeticsStore } from './sqlite-store.mjs';
+import { createPartnerCapes } from './partner-capes.mjs';
 export function createCapeAdmin({authorize,store,ownerUuid}) {
+  const partners = store?.db && createPartnerCapes(store);
   let queue=Promise.resolve();
   let windowStart=0, mutations=0;
   const locked=fn=>{const result=queue.then(fn);queue=result.catch(()=>{});return result;};
@@ -9,6 +11,14 @@ export function createCapeAdmin({authorize,store,ownerUuid}) {
   const summary=async c=>{const r=await store.revision(c.current_revision);return {id:c.id,name:c.name,revision:r.id,published:!!c.published,width:r.width,animated:!!r.animation,requiresCode:store.requiresCode(c.id),...store.shopSettings(c.id)};};
   const check=async(id,revision)=>{const c=await store.cape(id);if(!c)throw new ApiError(404,'Cape not found');if(c.current_revision!==revision)throw new ApiError(409,'This cape changed. Refresh before publishing.');return c;};
   return {async handle(req,res,path){
+    if (path === '/v1/owner/content/partner-capes' || path.startsWith('/v1/owner/content/partner-capes/')) {
+      try {
+        await authorize(req,req.method !== 'GET');
+        if (!partners || !ownerUuid) throw new ApiError(503,'Cape storage unavailable');
+        json(res,200,await partners.reviewRequest(req,path.slice('/v1/owner/content/partner-capes'.length),ownerUuid));
+      } catch(e) { json(res,e.status||503,{error:e.status?e.message:'Cape review unavailable'}); }
+      return true;
+    }
     if(!path.startsWith('/v1/owner/content/capes'))return false;
     try {
       await authorize(req,req.method!=='GET');
@@ -40,10 +50,11 @@ export function createCapeAdmin({authorize,store,ownerUuid}) {
           const c=await check(match[1],body.expectedRevision);
           if(match[2]==='codes') {
             if(match[3]){store.revokeCode(c.id,match[3]);json(res,200,{ok:true});}
+            else if ('code' in body || 'maxUses' in body) json(res,201,store.createCustomCode(c.id,body.expectedRevision,body.code,body.maxUses));
             else json(res,201,store.generateCode(c.id,body.expectedRevision));
             return;
           }
-          if(match[2]==='remove')await store.unpublish(c.id);
+          if(match[2]==='remove')await store.unpublish(c.id,ownerUuid);
           else {const r=await store.revision(c.current_revision);await store.publish(c.id,r.id,r.owner_uuid);}
           json(res,200,{ok:true});return;
         }
@@ -54,7 +65,12 @@ export function createCapeAdmin({authorize,store,ownerUuid}) {
         if(body.featured && (body.requiresCode || body.shopListed===false))throw new ApiError(400,'Only a public Shop cape can be featured.');
         const cape=validateCape(body),id=randomUUID(),capeId=body.capeId||randomUUID();
         const record={id,cape_id:capeId,name:cape.name,owner_uuid:ownerUuid,texture_path:`${capeId}/${id}/cape.png`,texture_sha256:cape.sha256,width:cape.width,height:cape.height,elytra_path:cape.elytra?`${capeId}/${id}/elytra.png`:null,elytra_sha256:cape.elytraSha256,elytra_width:cape.elytraWidth,elytra_height:cape.elytraHeight,atlas_path:null,animation:null};
-        await store.commitDraft(record,cape.texture,null,cape.elytra);await store.publish(capeId,id,ownerUuid,body.requiresCode,{shopListed:body.shopListed,featured:body.featured});
+        store.transaction(()=>{
+          if(body.capeId && store.db.prepare('SELECT current_revision FROM capes WHERE id=?').get(capeId)?.current_revision!==body.expectedRevision)
+            throw new ApiError(409,'This cape changed. Refresh before publishing.');
+          store.writeRevision(record,cape.texture,null,cape.elytra);
+          store.publishRevision(capeId,id,ownerUuid,body.requiresCode,{shopListed:body.shopListed,featured:body.featured});
+        });
         json(res,201,{id:capeId,revision:id,published:true});
       });
     }catch(e){json(res,e.status||503,{error:e.status?e.message:'Cape operation failed'});}return true;

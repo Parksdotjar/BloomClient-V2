@@ -24,12 +24,22 @@ create table if not exists public.bloom_cape_sessions (
   last_seen timestamptz not null, expires_at timestamptz not null
 );
 create index if not exists bloom_cape_sessions_presence on public.bloom_cape_sessions(uuid, last_seen);
+
+create table if not exists public.bloom_minecraft_proofs (
+  challenge_hash text primary key check (length(challenge_hash) = 64),
+  audience text not null,
+  operation text not null,
+  profile_id text not null check (profile_id ~ '^[a-f0-9]{32}$'),
+  expires_at timestamptz not null
+);
+create index if not exists bloom_minecraft_proofs_expiry on public.bloom_minecraft_proofs(expires_at);
 alter table public.bloom_cape_revisions enable row level security;
 alter table public.bloom_capes enable row level security;
 alter table public.bloom_cape_players enable row level security;
 alter table public.bloom_cape_sessions enable row level security;
-revoke all on public.bloom_cape_revisions, public.bloom_capes, public.bloom_cape_players, public.bloom_cape_sessions from anon, authenticated;
-grant all on public.bloom_cape_revisions, public.bloom_capes, public.bloom_cape_players, public.bloom_cape_sessions to service_role;
+alter table public.bloom_minecraft_proofs enable row level security;
+revoke all on public.bloom_cape_revisions, public.bloom_capes, public.bloom_cape_players, public.bloom_cape_sessions, public.bloom_minecraft_proofs from anon, authenticated;
+grant all on public.bloom_cape_revisions, public.bloom_capes, public.bloom_cape_players, public.bloom_cape_sessions, public.bloom_minecraft_proofs to service_role;
 
 create or replace function public.bloom_publish_cape(p_id uuid, p_revision uuid, p_owner text) returns void
 language plpgsql set search_path = public as $$
@@ -39,6 +49,16 @@ begin
   if not found then raise exception 'revision_not_found'; end if;
   insert into bloom_capes(id,name,current_revision,published) values(p_id,revision.name,p_revision,true)
     on conflict(id) do update set name=excluded.name,current_revision=excluded.current_revision,published=true;
+end $$;
+create or replace function public.bloom_unpublish_cape(p_id uuid, p_owner text) returns void
+language plpgsql set search_path = public as $$
+begin
+  update bloom_capes c set published=false
+    where c.id=p_id and exists(
+      select 1 from bloom_cape_revisions r
+        where r.id=c.current_revision and r.cape_id=c.id and r.owner_uuid=p_owner
+    );
+  if not found then raise exception 'revision_not_found'; end if;
 end $$;
 create or replace function public.bloom_equip_cape(p_uuid text, p_cape uuid) returns void
 language plpgsql set search_path = public as $$
@@ -51,8 +71,8 @@ language plpgsql set search_path = public as $$
 begin
   insert into bloom_cape_players(uuid,badge_visible) values(p_uuid,p_visible) on conflict(uuid) do update set badge_visible=excluded.badge_visible;
 end $$;
-revoke all on function public.bloom_publish_cape(uuid,uuid,text), public.bloom_equip_cape(text,uuid), public.bloom_set_badge(text,boolean) from public, anon, authenticated;
-grant execute on function public.bloom_publish_cape(uuid,uuid,text), public.bloom_equip_cape(text,uuid), public.bloom_set_badge(text,boolean) to service_role;
+revoke all on function public.bloom_publish_cape(uuid,uuid,text), public.bloom_unpublish_cape(uuid,text), public.bloom_equip_cape(text,uuid), public.bloom_set_badge(text,boolean) from public, anon, authenticated;
+grant execute on function public.bloom_publish_cape(uuid,uuid,text), public.bloom_unpublish_cape(uuid,text), public.bloom_equip_cape(text,uuid), public.bloom_set_badge(text,boolean) to service_role;
 insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
   values('bloom-capes','bloom-capes',false,33554432,array['image/png']) on conflict(id) do nothing;
 commit;

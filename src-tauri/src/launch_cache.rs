@@ -116,7 +116,7 @@ pub(super) fn tree(path: &Path, output: &mut Vec<PathBuf>) -> std::io::Result<()
 }
 pub(super) fn key(config: &super::InstanceConfig, root: &Path) -> String {
     format!(
-        "v1:{}:{}:{}:{:?}:{}:{}:{}",
+        "v2:{}:{}:{}:{:?}:{}:{}:{}",
         root.display(),
         config.directory,
         config.version,

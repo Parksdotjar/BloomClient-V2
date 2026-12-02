@@ -163,7 +163,7 @@ function CloakCollection({ profile, motion, onNotify, catalogRevision, claimedId
 }
 
 export const lockerSections = [
-  ["Equipped look", PersonStanding], ["Cloaks", Layers], ["Capes", Flag], ["Wings", FeatherIcon], ["Back", Backpack], ["Hats", BaseballCapIcon], ["Skins", Shirt], ["Shop", Store],
+  ["Equipped look", PersonStanding], ["Cloaks", Layers], ["Minecraft capes", Flag], ["Wings", FeatherIcon], ["Back", Backpack], ["Hats", BaseballCapIcon], ["Skins", Shirt], ["Shop", Store],
 ] as const;
 export type LockerSection = typeof lockerSections[number][0];
 
@@ -219,7 +219,7 @@ function EquippedLook({ accountId, motion, onSection }: { accountId: string; mot
     <div className="look-slots">{([
       ["Skins", "Skin", skin?.name || "Default skin", Shirt],
       ["Cloaks", "Delight cloak", cloak?.name || "None equipped", Layers],
-      ["Capes", "Minecraft cape", cape?.name || "None equipped", Flag],
+      ["Minecraft capes", "Minecraft cape", cape?.name || "None equipped", Flag],
       ["Wings", "Wings", (look.wing?.item.slot !== "back" && look.wing?.item.name) || "None equipped", FeatherIcon],
       ["Back", "Back", (look.wing?.item.slot === "back" && look.wing.item.name) || "None equipped", Backpack],
       ["Hats", "Hat", look.hat?.item.name || "None equipped", BaseballCapIcon],

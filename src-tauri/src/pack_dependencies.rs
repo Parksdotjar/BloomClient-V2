@@ -466,8 +466,10 @@ async fn build_plan(
     instance_id: String,
     excluded_local_files: Option<Vec<ExcludedLocalFile>>,
 ) -> Result<Plan, String> {
-    let (report, versions) = read_assessment(instance_id, excluded_local_files).await?;
-    Ok(plan_dependencies(&report, &versions, &mut Catalog::default()).await)
+    let (report, versions) = read_assessment(instance_id.clone(), excluded_local_files).await?;
+    let config = crate::load_instance(&instance_id)?;
+    let pins = crate::workspace_install::updates::mod_maintenance_pins(&config)?;
+    Ok(plan_dependencies_with_pins(&report, &versions, &mut Catalog::default(), &pins, true).await)
 }
 
 async fn plan_dependencies(

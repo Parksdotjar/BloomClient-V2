@@ -567,12 +567,12 @@ async function checkDevPreviewCommands(target, available) {
         const canvas = document.querySelector('[data-face="cosmetic"] .cape-display canvas');
         return canvas?.getContext("2d").getImageData(5, 5, 1, 1).data[3] > 0;
       });
-      await unlock.getByRole("button", { name: "Equip Christmas Delight cape", exact: true }).click();
+      await unlock.getByRole("button", { name: "Equip Christmas Delight cloak", exact: true }).click();
       const cloaks = page.getByRole("navigation", { name: "Locker categories" })
         .getByRole("button", { name: "Cloaks", exact: true });
       await cloaks.waitFor();
       assert.equal(await cloaks.getAttribute("aria-current"), "page");
-      assert.equal(await page.getByRole("button", { name: "Wear Christmas Delight cape", exact: true }).count(), 0,
+      assert.equal(await page.getByRole("button", { name: "Wear Christmas Delight cloak", exact: true }).count(), 0,
         "Preview Equip leaves the real collection unchanged");
       await unlock.waitFor({ state: "hidden" });
     } else {
@@ -597,7 +597,7 @@ async function checkDevPreviewWithoutArtwork() {
     await runPreviewCommand(page, "/mock redeem");
     const unlock = page.locator('.desktop-notification-center[data-face="cosmetic"]');
     await unlock.locator(".desktop-island-cosmetic-art > svg").waitFor({ state: "attached" });
-    await unlock.getByRole("button", { name: "Equip Christmas Delight cape", exact: true }).click();
+    await unlock.getByRole("button", { name: "Equip Christmas Delight cloak", exact: true }).click();
     await unlock.waitFor({ state: "hidden" });
     assert.deepEqual(errors, []);
   } finally {

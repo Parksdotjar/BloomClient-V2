@@ -28,7 +28,7 @@ function linkedMinecraftAvatarUrl(value) {
 }
 
 export function workspaceDrafts({ database, authenticate, authorProfile, byCode, byRevision, roleFor, append, admit,
-  now, reject, send, read, normalizeManifest, resolveManifest, plainText, uuidPattern, receipt }) {
+  checkCapacity, now, reject, send, read, normalizeManifest, resolveManifest, plainText, uuidPattern, receipt }) {
   database.exec(`
     CREATE TABLE IF NOT EXISTS workspace_pack_drafts (
       code TEXT NOT NULL REFERENCES workspace_packs(code),
@@ -226,6 +226,7 @@ export function workspaceDrafts({ database, authenticate, authorProfile, byCode,
     if (body.termsVersion !== "1") reject(400, "sharing_terms_required");
     const selection = publishSelection(code, owner, body);
     if (selection.published) return {status: 200, value: selection.published};
+    checkCapacity(owner.id, code, selection.row.manifest_json);
     admit(owner.id);
     const manifest = await resolveManifest(JSON.parse(selection.row.manifest_json));
     const current = await authenticate(request);

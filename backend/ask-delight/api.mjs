@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
+import { clientIp } from "../client-ip.mjs";
 import { MODEL, inputLimit, INPUT_LIMIT, OUTPUT_LIMIT, INPUT_PRICE, OUTPUT_PRICE, validateInput, retrieve, validateResult, openAi, mock } from "./provider.mjs";
 
 const prefix = "/v1/social/ask-delight/";
@@ -169,7 +170,7 @@ export function createAskDelight({ authenticate, env = process.env, clock = Date
             } });
             return true;
           }
-          const ip = createHash("sha256").update(request.socket.remoteAddress || "unknown").digest("hex");
+          const ip = createHash("sha256").update(clientIp(request)).digest("hex");
           const ceiling = inputLimit(input.context);
           const reservation = ceiling * INPUT_PRICE + OUTPUT_LIMIT * OUTPUT_PRICE;
           const error = db ? reserve(account, input.id, ip, now, reservation) : "paused";
