@@ -388,7 +388,7 @@ export function WingPreview({ item, colors, motion, accountId, cosmeticOnly = fa
     return () => { active = false; };
   }, [avatar, cosmeticOnly, front, faceFront, hat, hasHat, capeTexture, capeAnimation]);
 
-  return <div className={cosmeticOnly ? "wing-preview wing-card-preview" : "locker-preview wing-preview"}>
+  return <div className={cosmeticOnly ? "wing-preview wing-card-preview" : "locker-preview wing-preview cosmetic-preview-surface"}>
     <canvas ref={canvas} aria-label={hat ? "Live hat preview" : item.slot === "back" ? "Live back cosmetic preview" : "Live wing preview"} data-ready={status === "ready"} data-skin={skinReady}
       title={cosmeticOnly ? undefined : "Drag to rotate, scroll to zoom"}/>
     {!cosmeticOnly && status === "error" && <small role="status">Live preview unavailable</small>}

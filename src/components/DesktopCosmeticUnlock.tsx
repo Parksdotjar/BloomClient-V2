@@ -35,7 +35,7 @@ export function CosmeticConfetti({ motion }: { motion: boolean }) {
 }
 
 export function CosmeticUnlockArtwork({ textureUrl }: { textureUrl?: string }) {
-  return <span className="desktop-island-cosmetic-art" aria-hidden="true">
+  return <span className={textureUrl ? "desktop-island-cosmetic-art cosmetic-preview-surface" : "desktop-island-cosmetic-art"} aria-hidden="true">
     {textureUrl ? <CapeDisplay texture={textureUrl} motion={false} /> : <Layers size={14} />}
   </span>;
 }

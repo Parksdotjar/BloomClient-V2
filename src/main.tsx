@@ -25,6 +25,7 @@ import { PackWorkspaceSidebar, type WorkspacePage } from "./components/PackWorks
 import { useWorkspaceSharing } from "./services/workspace-sharing";
 import { SharedPackOverview } from "./components/SharedPackOverview";
 import { PlayerLinkPage } from "./components/PlayerLinkPage";
+import { parsePartnerLink, type PartnerDestination } from "./services/published-partners";
 import { PlayerInstallBar } from "./components/PlayerInstallBar";
 import { isWorkspaceInvite, WorkspaceInvitation } from "./components/WorkspaceInvitation";
 import { FollowUpdateContext, hasUpdate, useFollowUpdateChecks, type FollowRepair, type FollowUpdate } from "./services/follow-updates";
@@ -143,6 +144,7 @@ import { CheckIcon as Check,
   ArrowLeftIcon as X,
   XIcon as CloseIcon } from "@phosphor-icons/react";
 import "./styles.css";
+import "./components/cosmetic-preview.css";
 import "./components/toggle-feedback.css";
 import "./components/instance-controls.css";
 import { InstanceName } from "./components/InstanceName";
@@ -161,7 +163,8 @@ import { useNotificationCenter, type NotificationItem } from "./services/notific
 import { useTitleBarLaunchProgress } from "./services/use-titlebar-launch-progress";
 import { supportsNowPlaying, useNowPlaying } from "./services/now-playing";
 import { monitorBackend } from "./services/backend";
-import { Locker, lockerSections, type CosmeticUnlock, type LockerSection } from "./components/Locker";
+import { Locker, type CosmeticUnlock } from "./components/Locker";
+import { discoverySections, lockerNavigation, type LockerSection } from "./components/locker-sections";
 import type { DesktopCosmeticUnlock } from "./components/DesktopCosmeticUnlock";
 import { UtilitiesPage } from "./components/UtilitiesPage";
 import { PlayerAccountActions } from "./components/PlayerAccountActions";
@@ -3054,6 +3057,7 @@ export function App() {
   }, [activeWorkspacePage, workspacePage]);
   const [creationEntry, setCreationEntry] = useState({ step: "source" as "source" | "file" | "player-link" | "invite", link: "", revision: 0 });
   const [inboundLink, setInboundLink] = useState("");
+  const [partnerTarget, setPartnerTarget] = useState<PartnerDestination>();
   const [installingPlayerLink, setInstallingPlayerLink] = useState<string | null>(null);
   const playerInstalling = installingPlayerLink !== null;
   const [playAfterReview, setPlayAfterReview] = useState<{id: string; target?: PortalTarget} | null>(null);
@@ -3191,7 +3195,14 @@ export function App() {
   useEffect(() => {
     if (!accountHydrated || onboardingOpen || playerInstalling || !inboundLink) return;
     // Like opening a file, the most recently activated link is the foreground preview.
-    setPage("new-instance", isWorkspaceInvite(inboundLink) ? "invite" : "player-link", inboundLink);
+    const partner = parsePartnerLink(inboundLink);
+    if (partner) {
+      setPartnerTarget(partner);
+      setLockerSection("Partners");
+      setPage("locker");
+    } else {
+      setPage("new-instance", isWorkspaceInvite(inboundLink) ? "invite" : "player-link", inboundLink);
+    }
     setInboundLink("");
   }, [inboundLink, accountHydrated, onboardingOpen, playerInstalling]);
   const accountMenu = useRef<HTMLDivElement>(null);
@@ -4045,6 +4056,7 @@ export function App() {
     catch (error) { setDownload({ active: false, progress: 0, state: "idle", message: "" }); showToolMessage(String(error), "error"); }
   };
   const switchTargets: SwitchTarget[] = [
+    ...discoverySections.map(({ label }) => ({ id: `locker:${label}`, label, detail: "Cosmetics", kind: "page" as const, run: () => { setLockerSection(label); setPage("locker"); } })),
     ...instances.map(instance => ({ id: `instance:${instance.id}`, label: instance.name, detail: `${instance.version} · ${instance.loader}`, kind: "instance" as const, run: () => openInstancePage(instance) })),
     ...([ ["Home", "home"], ["Instances", "instances"], ["Locker", "locker"], ["Social", "social"], ["Alula", "alula"], ["Screenshots", "screenshots"], ["Utilities", "utilities"], ["Portal", "portal"], ["Downloads", "downloads"], ["Logs", "logs"], ["New instance", "new-instance"] ] as const).map(([label, destination]) => ({ id: `page:${destination}`, label, detail: "Page", kind: "page" as const, run: () => setPage(destination) })),
     ...settingTabs.map(([, label]) => ({ id: `setting:${label}`, label: settingsLabel(label), detail: "Settings", keywords: ({ Appearance: "theme accent color animations", Background: "wallpaper image blur frosted tint opacity", General: "right sidebar download queue image friends hide", Performance: "memory ram java arguments", Minecraft: "version loader", "My Profile": "account login avatar", Cache: "storage disk" } as Record<string, string>)[label], kind: "setting" as const, run: () => openSettings(label) })),
@@ -4352,9 +4364,11 @@ export function App() {
             <button key={title} aria-label={title} aria-current={downloadSection === title ? "page" : undefined} onClick={() => setDownloadSection(title)}>
               <Icon size={16} aria-hidden="true"/><span>{title}</span><small>{count}</small>
             </button>)}
-        </nav> : page === "locker" ? <nav className="desktop-context-links utility-navigation" aria-label="Locker categories">
-          <h2>Locker</h2>
-          {lockerSections.map(([label, Icon]) => <button key={label} aria-current={label === lockerSection ? "page" : undefined} onClick={() => setLockerSection(label)}><Icon size={17} weight={label === lockerSection ? "fill" : "regular"} aria-hidden="true"/>{label}</button>)}
+        </nav> : page === "locker" ? <nav className="desktop-context-links locker-navigation" aria-label="Locker categories">
+          {lockerNavigation.map(group => <section key={group.title} className="locker-nav-group" aria-label={group.title}>
+            <h2>{group.title}</h2>
+            {group.entries.map(({ label, icon: Icon }) => <button key={label} aria-current={label === lockerSection ? "page" : undefined} onClick={() => { setPartnerTarget(undefined); setLockerSection(label); }}><Icon size={18} aria-hidden="true"/>{label}</button>)}
+          </section>)}
         </nav> : activeNavPage === "utilities" ? <nav className="desktop-context-links utility-navigation" aria-label="Utility tools">
           <h2>Utilities</h2>
           <button aria-current={page === "utilities" ? "page" : undefined} onClick={() => setPage("utilities")}><RefreshCw size={17}/>Global File Sync</button>
@@ -4412,9 +4426,10 @@ export function App() {
             setCompletedDownloads(remaining);
           }} onCancel={() => void invoke("cancel_minecraft_launch")} onDismissMissing={() => setSharedPackMissingMods([])} />
         ) : page === "locker" ? (
-          <Locker section={lockerSection} onSection={setLockerSection} profile={profile} motion={settings.animations && !settings.ultraPerformance}
-            onCosmeticUnlock={celebrateCosmeticUnlock} cloakSelection={cloakSelection}
-            onNotify={(message, kind) => showToolMessage(message, kind === "error" ? "error" : "notification")} />
+            <Locker section={lockerSection} onSection={setLockerSection} profile={profile} motion={settings.animations && !settings.ultraPerformance}
+              partnerTarget={partnerTarget} onPartnerTarget={setPartnerTarget} onSignIn={() => setSignInOpen(true)}
+              onCosmeticUnlock={celebrateCosmeticUnlock} cloakSelection={cloakSelection}
+              onNotify={(message, kind) => showToolMessage(message, kind === "error" ? "error" : "notification")} />
         ) : page === "settings" ? (
           <SettingsPage resolvedTheme={resolvedTheme} settings={settings} setSettings={setSettings} onSignOut={signOut} profile={profile} sidebarImage={sidebarImage} wallpaper={wallpaper} initialTab={settingsTarget} query={settingsQuery} onNavigate={openSettings} addAccount={addAccount} navigationKey={settingsNavigationKey} currentVersion={currentVersion} availableVersion={displayedUpdateVersion || null} updateChecking={updateChecking} onCheckUpdates={() => void checkForUpdates(true)} onOpenUpdate={openUpdateConfirmation} modMaintenance={<ModMaintenanceSettings maintenance={modMaintenance}
             instances={instances} libraryReady={libraryState === "ready"} followUpdates={followChecks.reviews} onOpenInstance={(id, release) => {

@@ -26,6 +26,7 @@ fn enqueue(app: &AppHandle, urls: Vec<url::Url>) {
     let state = app.state::<PendingLinks>();
     let mut pending = state.0.lock().unwrap_or_else(|e| e.into_inner());
     for url in urls.iter().filter(|url| crate::workspace_player::is_player_uri(url)
+        || crate::published_partners::is_partner_uri(url)
         || crate::workspace_publication::access::is_invite_uri(url)) {
         if !pending.iter().any(|queued| queued == url.as_str()) {
             if pending.len() == 16 {

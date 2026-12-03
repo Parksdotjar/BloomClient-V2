@@ -13,9 +13,12 @@ export function createCapeAdmin({authorize,store,ownerUuid}) {
   return {async handle(req,res,path){
     if (path === '/v1/owner/content/partner-capes' || path.startsWith('/v1/owner/content/partner-capes/')) {
       try {
-        await authorize(req,req.method !== 'GET');
+        const verify=()=>authorize(req,req.method !== 'GET','cosmetic-review');
+        const reviewer=await verify();
+        if(typeof reviewer!=='string' || !reviewer) throw new ApiError(403,'Verified cosmetic reviewer required');
         if (!partners || !ownerUuid) throw new ApiError(503,'Cape storage unavailable');
-        json(res,200,await partners.reviewRequest(req,path.slice('/v1/owner/content/partner-capes'.length),ownerUuid));
+        json(res,200,await partners.reviewRequest(req,path.slice('/v1/owner/content/partner-capes'.length),ownerUuid,reviewer,
+          async()=>{if(await verify()!==reviewer)throw new ApiError(403,'Reviewer access changed');}));
       } catch(e) { json(res,e.status||503,{error:e.status?e.message:'Cape review unavailable'}); }
       return true;
     }

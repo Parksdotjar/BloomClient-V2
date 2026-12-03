@@ -168,6 +168,7 @@
 }
 
 .desktop-island-cosmetic-art {
+  --preview-footer: var(--desktop-canvas, var(--page));
   display: grid;
   place-items: center;
   flex: 0 0 22px;

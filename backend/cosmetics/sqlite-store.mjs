@@ -4,6 +4,7 @@ import { resolve, isAbsolute } from 'node:path';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { ApiError } from './assets.mjs';
 import { WingStorage } from './wings.mjs';
+import { PartnerPages } from './partner-pages.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const objectPath = /^[a-f0-9-]{36}\/[a-f0-9-]{36}\/(cape|elytra|atlas)\.png$/;
@@ -17,7 +18,8 @@ export class SqliteCosmeticsStore {
   constructor({directory, publicUrl, now = Date.now}) {
     if (!directory || !isAbsolute(directory)) throw new Error('Absolute cape storage directory required');
     const url = new URL(publicUrl);
-    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) throw new Error('Public HTTPS API URL required');
+    const local = url.protocol==='http:' && ['127.0.0.1','[::1]'].includes(url.hostname);
+    if ((!local && url.protocol !== 'https:') || url.username || url.password || url.search || url.hash) throw new Error('Public HTTPS API URL required');
     this.publicUrl = publicUrl.replace(/\/$/, ''); this.now = now;
     this.reusableLeases = new Map();
     mkdirSync(directory, {recursive:true,mode:0o700});
@@ -52,10 +54,12 @@ export class SqliteCosmeticsStore {
         SELECT cape_id,claimed_by AS player_uuid FROM cape_codes WHERE claimed_by IS NOT NULL AND revoked_at IS NULL
         UNION ALL SELECT cape_id,player_uuid FROM custom_cape_redemptions;
       CREATE TABLE IF NOT EXISTS cape_shop(cape_id TEXT PRIMARY KEY REFERENCES capes(id),listed INTEGER NOT NULL DEFAULT 1);
+      CREATE TABLE IF NOT EXISTS cape_partner_credits(revision_id TEXT PRIMARY KEY REFERENCES revisions(id),partner_id TEXT NOT NULL,partner_name TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS cape_shop_settings(id INTEGER PRIMARY KEY CHECK(id=1),featured_id TEXT REFERENCES capes(id));
       CREATE TABLE IF NOT EXISTS cape_migrations(id TEXT PRIMARY KEY);`);
     this.wings = new WingStorage(this.db, work => this.transaction(work));
     this.hats = new WingStorage(this.db, work => this.transaction(work), true);
+    this.partnerPages = new PartnerPages(this);
     this.transaction(() => {
       if(this.db.prepare('SELECT 1 FROM cape_migrations WHERE id=?').get('owned-locker-v1'))return;
       // Preserve legitimately equipped public capes; never grant an unclaimed code-only cape.
@@ -66,8 +70,8 @@ export class SqliteCosmeticsStore {
     });
   }
   close() { this.reusableLeases.clear(); this.db.close(); }
-  transaction(work) {
-    this.db.exec('BEGIN IMMEDIATE');
+  transaction(work,readOnly=false) {
+    this.db.exec(readOnly?'BEGIN':'BEGIN IMMEDIATE');
     try { const result = work(); this.db.exec('COMMIT'); return result; }
     catch (error) { this.db.exec('ROLLBACK'); throw error; }
   }
@@ -75,37 +79,61 @@ export class SqliteCosmeticsStore {
     if (this.db.prepare('PRAGMA quick_check').get().quick_check !== 'ok') throw new ApiError(503,'storage_check_failed');
   }
   async catalog(player = null) {
-    return this.db.prepare(`SELECT c.* FROM capes c LEFT JOIN cape_access a ON a.cape_id=c.id LEFT JOIN cape_shop s ON s.cape_id=c.id
-      WHERE c.published=1 AND ((COALESCE(a.requires_code,0)=0 AND COALESCE(s.listed,1)=1) OR EXISTS(SELECT 1 FROM cape_claims o WHERE o.cape_id=c.id AND o.player_uuid=? AND (COALESCE(a.requires_code,0)=0 OR EXISTS(SELECT 1 FROM permanent_code_owners k WHERE k.cape_id=c.id AND k.player_uuid=o.player_uuid)))) ORDER BY c.name`).all(player);
+    return this.db.prepare(`SELECT c.* FROM capes c WHERE c.id IN(SELECT cape_id FROM shop_capes_v2
+      UNION SELECT cape_id FROM owned_capes_v2 WHERE player_uuid=?) ORDER BY c.name`).all(player);
   }
   async locker(player) {
-    return this.db.prepare(`SELECT c.* FROM capes c JOIN cape_claims o ON o.cape_id=c.id LEFT JOIN cape_access a ON a.cape_id=c.id WHERE c.published=1 AND o.player_uuid=? AND (COALESCE(a.requires_code,0)=0 OR EXISTS(SELECT 1 FROM permanent_code_owners k WHERE k.cape_id=c.id AND k.player_uuid=o.player_uuid)) ORDER BY c.name`).all(player);
+    return this.db.prepare(`SELECT c.*,pc.partner_id,pc.partner_name FROM capes c JOIN owned_capes_v2 o ON o.cape_id=c.id
+      LEFT JOIN cape_partner_credits pc ON pc.revision_id=c.current_revision
+      WHERE o.player_uuid=? ORDER BY c.name`).all(player);
   }
   async shop(player=null) {
-    return this.db.prepare(`SELECT c.*,EXISTS(SELECT 1 FROM cape_claims WHERE cape_id=c.id AND player_uuid=?) AS owned
-      FROM capes c LEFT JOIN cape_access a ON a.cape_id=c.id LEFT JOIN cape_shop s ON s.cape_id=c.id
-      WHERE c.published=1 AND COALESCE(a.requires_code,0)=0 AND COALESCE(s.listed,1)=1 ORDER BY c.name`).all(player);
+    return this.db.prepare(`SELECT c.*,pc.partner_id,pc.partner_name,EXISTS(SELECT 1 FROM owned_capes_v2 WHERE cape_id=c.id AND player_uuid=?) AS owned
+      FROM capes c JOIN shop_capes_v2 s ON s.cape_id=c.id
+      LEFT JOIN cape_partner_credits pc ON pc.revision_id=c.current_revision
+      ORDER BY c.name`).all(player);
   }
   shopSettings(id) {
     return {shopListed:this.db.prepare('SELECT listed FROM cape_shop WHERE cape_id=?').get(id)?.listed!==0,
       featured:this.db.prepare('SELECT featured_id FROM cape_shop_settings WHERE id=1').get()?.featured_id===id};
   }
   async featuredCape() { return this.db.prepare('SELECT featured_id FROM cape_shop_settings WHERE id=1').get()?.featured_id || null; }
-  claimCape(player,id) {
+  assertLinkedPlayer(player,account) {
+    if(account!=null && !this.db.prepare("SELECT 1 FROM partner_links_view WHERE website_id=? AND replace(player_id,'-','')=?").get(account,player))throw new ApiError(403,'player_link_required');
+  }
+  claimCape(player,id,account) {
     return this.transaction(()=>{
+      this.assertLinkedPlayer(player,account);
       const cape=this.db.prepare('SELECT * FROM capes WHERE id=?').get(id);
       if(!cape?.published)throw new ApiError(404,'cape_unavailable');
-      if(this.db.prepare('SELECT 1 FROM cape_claims WHERE player_uuid=? AND cape_id=?').get(player,id) && this.canUseCape(player,id))return {id,name:cape.name,alreadyClaimed:true};
-      if(this.requiresCode(id)||!this.shopSettings(id).shopListed)throw new ApiError(404,'cape_unavailable');
-      this.db.prepare('INSERT INTO cape_claims VALUES(?,?,?)').run(player,id,this.now());
+      if(this.db.prepare('SELECT 1 FROM owned_capes_v2 WHERE player_uuid=? AND cape_id=?').get(player,id))return {id,name:cape.name,alreadyClaimed:true};
+      this.grantListed(player,id);
       return {id,name:cape.name,alreadyClaimed:false};
     });
   }
   requiresCode(id) { return !!this.db.prepare('SELECT requires_code FROM cape_access WHERE cape_id=?').get(id)?.requires_code; }
   // Public collection history is not a grant for a code-only cape.
   canUseCape(player, id) {
-    return !!this.db.prepare(`SELECT 1 FROM capes c LEFT JOIN cape_access a ON a.cape_id=c.id LEFT JOIN cape_shop s ON s.cape_id=c.id WHERE c.id=? AND c.published=1
-      AND ((COALESCE(a.requires_code,0)=0 AND COALESCE(s.listed,1)=1) OR EXISTS(SELECT 1 FROM cape_claims o WHERE o.cape_id=c.id AND o.player_uuid=? AND (COALESCE(a.requires_code,0)=0 OR EXISTS(SELECT 1 FROM permanent_code_owners k WHERE k.cape_id=c.id AND k.player_uuid=o.player_uuid))))`).get(id,player);
+    return !!this.db.prepare(`SELECT 1 FROM shop_capes_v2 WHERE cape_id=? UNION ALL
+      SELECT 1 FROM owned_capes_v2 WHERE cape_id=? AND player_uuid=? LIMIT 1`).get(id,id,player);
+  }
+  grantListed(player,id) {
+    if (!this.db.prepare('SELECT 1 FROM shop_capes_v2 WHERE cape_id=?').get(id))throw new ApiError(404,'cape_unavailable');
+    if (this.db.prepare('SELECT 1 FROM listed_partner_capes WHERE cape_id=?').get(id)) {
+      const link=this.db.prepare("SELECT website_id FROM partner_links_view WHERE replace(player_id,'-','')=?").get(player);
+      if (!link) throw new ApiError(403,'account_link_required');
+      this.db.prepare('INSERT OR IGNORE INTO partner_account_entitlements VALUES(?,?,?)').run(link.website_id,id,this.now());
+      this.db.prepare('INSERT OR IGNORE INTO partner_bound_claims VALUES(?,?,?)').run(player,id,link.website_id);
+    }
+    this.db.prepare('INSERT OR IGNORE INTO cape_claims VALUES(?,?,?)').run(player,id,this.now());
+  }
+  bindRedeemedEntitlement(player,id) {
+    this.db.prepare(`INSERT OR IGNORE INTO partner_account_entitlements(account_id,cape_id,granted_at)
+      SELECT l.website_id,c.id,? FROM partner_links_view l JOIN capes c ON c.id=?
+      JOIN partner_approved_revisions r ON r.revision_id=c.current_revision WHERE replace(l.player_id,'-','')=?`).run(this.now(),id,player);
+    this.db.prepare(`INSERT OR IGNORE INTO partner_bound_claims(player_uuid,cape_id,account_id)
+      SELECT ?,e.cape_id,e.account_id FROM partner_account_entitlements e JOIN partner_links_view l ON l.website_id=e.account_id
+      WHERE e.cape_id=? AND replace(l.player_id,'-','')=?`).run(player,id,player);
   }
   codes(id) {
     return this.db.prepare(`SELECT * FROM (
@@ -156,29 +184,33 @@ export class SqliteCosmeticsStore {
       this.db.prepare('UPDATE cape_codes SET revoked_at=COALESCE(revoked_at,?) WHERE id=?').run(this.now(),codeId);
     });
   }
-  redeemCode(player, value) {
+  redeemCode(player, value, account) {
     if(typeof value!=='string'||value.length>80)throw new ApiError(400,'invalid_code');
     const code=value.toUpperCase().replace(/[\s-]/g,'');
     if(!/^BLM[A-F0-9]{24}$/.test(code)){
       if(!/^[a-z0-9]{1,32}$/i.test(value))throw new ApiError(400,'invalid_code');
       return this.transaction(()=>{
+        this.assertLinkedPlayer(player,account);
         const entry=this.db.prepare(`SELECT k.*,c.name,c.published FROM custom_cape_codes k
           JOIN capes c ON c.id=k.cape_id WHERE k.code_hash=?`).get(digest(code));
         if(!entry?.published)throw new ApiError(400,'code_unavailable');
         const previous=this.db.prepare('SELECT code_id FROM custom_cape_redemptions WHERE cape_id=? AND player_uuid=?').get(entry.cape_id,player);
-        if(previous?.code_id===entry.id)return {id:entry.cape_id,name:entry.name,alreadyClaimed:true};
+        const owns=this.db.prepare('SELECT 1 FROM owned_capes_v2 WHERE cape_id=? AND player_uuid=?').get(entry.cape_id,player);
+        if(previous?.code_id===entry.id && owns)return {id:entry.cape_id,name:entry.name,alreadyClaimed:true};
         if(entry.revoked_at)throw new ApiError(400,'code_unavailable');
-        if(previous || (this.db.prepare('SELECT 1 FROM cape_claims WHERE cape_id=? AND player_uuid=?').get(entry.cape_id,player) && this.canUseCape(player,entry.cape_id)))
+        if(previous || owns)
           throw new ApiError(409,'cape_already_claimed');
         if(entry.used_count>=entry.max_uses)throw new ApiError(409,'code_exhausted');
         const time=this.now();
         this.db.prepare('INSERT INTO custom_cape_redemptions VALUES(?,?,?,?)').run(entry.id,entry.cape_id,player,time);
         this.db.prepare('INSERT OR IGNORE INTO cape_claims VALUES(?,?,?)').run(player,entry.cape_id,time);
+        this.bindRedeemedEntitlement(player,entry.cape_id);
         this.db.prepare('UPDATE custom_cape_codes SET used_count=used_count+1 WHERE id=?').run(entry.id);
         return {id:entry.cape_id,name:entry.name,alreadyClaimed:false};
       });
     }
     return this.transaction(() => {
+      this.assertLinkedPlayer(player,account);
       const row=this.db.prepare(`SELECT k.*,c.name,c.published FROM cape_codes k JOIN capes c ON c.id=k.cape_id WHERE k.code_hash=?`).get(digest(code));
       if(!row || row.revoked_at || !row.published || !this.requiresCode(row.cape_id))throw new ApiError(400,'code_unavailable');
       // Retrying after a lost response succeeds for the original claimant only.
@@ -187,10 +219,11 @@ export class SqliteCosmeticsStore {
         return {id:row.cape_id,name:row.name,alreadyClaimed:true};
       }
       if(row.claimed_by)throw new ApiError(409,'code_already_used');
-      if(this.db.prepare('SELECT 1 FROM cape_claims WHERE player_uuid=? AND cape_id=?').get(player,row.cape_id) && this.canUseCape(player,row.cape_id))throw new ApiError(409,'cape_already_claimed');
+      if(this.db.prepare('SELECT 1 FROM owned_capes_v2 WHERE cape_id=? AND player_uuid=?').get(row.cape_id,player))throw new ApiError(409,'cape_already_claimed');
       const time=this.now();
       this.db.prepare('UPDATE cape_codes SET claimed_by=?,claimed_at=? WHERE id=?').run(player,time,row.id);
       this.db.prepare('INSERT INTO cape_claims VALUES(?,?,?) ON CONFLICT(player_uuid,cape_id) DO UPDATE SET claimed_at=excluded.claimed_at').run(player,row.cape_id,time);
+      this.bindRedeemedEntitlement(player,row.cape_id);
       return {id:row.cape_id,name:row.name,alreadyClaimed:false};
     });
   }
@@ -234,11 +267,10 @@ export class SqliteCosmeticsStore {
       this.db.prepare('UPDATE capes SET published=0 WHERE id=?').run(id);
     });
   }
-  async equip(player, cape) {
+  async equip(player, cape, account) {
     this.transaction(() => {
-      if (cape && !this.canUseCape(player,cape)) throw new ApiError(404,'cape_unavailable');
-      // Released launchers equip public capes directly. That action also saves ownership.
-      if(cape)this.db.prepare('INSERT OR IGNORE INTO cape_claims VALUES(?,?,?)').run(player,cape,this.now());
+      this.assertLinkedPlayer(player,account);
+      if (cape && !this.db.prepare('SELECT 1 FROM owned_capes_v2 WHERE cape_id=? AND player_uuid=?').get(cape,player)) this.grantListed(player,cape);
       this.db.prepare('INSERT INTO players(uuid,cape_id) VALUES(?,?) ON CONFLICT(uuid) DO UPDATE SET cape_id=excluded.cape_id').run(player,cape);
     });
   }

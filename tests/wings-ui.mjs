@@ -64,6 +64,7 @@ try {
   await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Locker',exact:true}).click();
   await tab('Shop');
   await page.getByRole('group',{name:'Shop categories'}).getByRole('button',{name:category,exact:true}).click();
+  await page.getByRole('button',{name:'Preview '+offer.name,exact:true}).click();
   await page.getByRole('button',{name:'Add to Locker',exact:true}).click();
   const openLocker = page.getByRole('button', { name: 'In Locker', exact: true });
   assert.ok(await openLocker.evaluate(button => {

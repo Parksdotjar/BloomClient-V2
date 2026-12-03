@@ -20,6 +20,9 @@
 .desktop-redesign .shelf-heading-shell .shelf-comparison-toolbar { margin-left: auto; }
 .desktop-redesign :is(.portal-group-title,.shop-collection-heading h2) { color: var(--text); text-transform: none; letter-spacing: normal; }
 .desktop-redesign .portal-tools-row .toolbar-segments > i { background: var(--desktop-selection); box-shadow: none; }
+.locker-nav-group { display: grid; gap: 3px; }
+.locker-nav-group + .locker-nav-group { margin-top: 16px; }
+.locker-nav-group h2 { margin: 5px 8px; font-size: 12px; font-weight: 650; color: var(--muted); }
 .desktop-redesign .locker-platform { justify-content: flex-start; }
 .desktop-redesign .cosmetics-main-tabs { width: fit-content; background: transparent; border: 0; }
 .desktop-redesign .cosmetics-main-tabs > i { display: none; }

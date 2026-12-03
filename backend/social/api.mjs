@@ -763,7 +763,7 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
     });
   };
 
-  const bearerSession = (request) => {
+  const bearerSession = (request,touch=true) => {
     const authorization = request.headers.authorization || "";
     if (!authorization.startsWith("Bearer ")) return null;
     const row = database.prepare(`
@@ -771,7 +771,7 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
       FROM social_sessions s JOIN social_users u ON u.id = s.user_id
       WHERE s.access_hash = ? AND s.revoked_at IS NULL AND s.access_expires_at > ?
     `).get(hash(authorization.slice(7)), now());
-    if (row) {
+    if (row && touch) {
       const timestamp = now();
       database.prepare("UPDATE social_sessions SET last_used_at = ? WHERE access_hash = ?").run(timestamp, row.access_hash);
       if (row.minecraft_uuid) playerDirectory.used(row.user_id, timestamp);
@@ -862,10 +862,33 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
     database,
     purgeExpiredData,
     playerDirectory,
-    partnerIdentity(request) {
-      const session = bearerSession(request);
+    partnerIdentity(request,touch=true) {
+      const session = bearerSession(request,touch);
       if (!session?.minecraft_uuid) return null;
-      return playerDirectory.identity(session.user_id);
+      const player=playerDirectory.identity(session.user_id);
+      if (!player) return null;
+      const linked=database.prepare('SELECT website_id FROM player_links WHERE player_id=?').get(player.uuid);
+      return {...player,accountId:linked?.website_id??null};
+    },
+    async partnerBrowserIdentity(request,url) {
+      const session=await sessionForBrowser(request);
+      if (!session?.user?.id) return null;
+      if (!['GET','HEAD'].includes(request.method) && !siteOrigins.includes(request.headers.origin)) {
+        throw Object.assign(new Error('invalid_origin'),{status:403});
+      }
+      const accountId=session.user.id;
+      const players=database.prepare('SELECT player_id FROM player_links WHERE website_id=? ORDER BY player_id').all(accountId)
+        .map(link=>playerDirectory.identity(link.player_id)).filter(Boolean);
+      const wanted=request.headers['x-delight-player']||url.searchParams.get('player');
+      const selected=wanted ? players.find(player=>player.uuid===wanted) : players.length===1 ? players[0] : null;
+      if(wanted && !selected) throw Object.assign(new Error('player_link_required'),{status:403});
+      return {uuid:null,name:'',role:'User',canOpenStudio:false,...selected,accountId,players,
+        requiresPlayerSelection:!selected && players.length>1};
+    },
+    checkPartnerBrowserGrant(player) {
+      const link=database.prepare('SELECT website_id FROM player_links WHERE player_id=?').get(player.uuid);
+      const current=player.uuid && playerDirectory.identity(player.uuid);
+      return !!current?.canOpenStudio && current.role==='Partner' && link?.website_id===player.accountId;
     },
     authorizePackClaim(request, code, claimToken) {
       const session = bearerSession(request);
