@@ -154,6 +154,30 @@ test('published partner pages, private media, live grants, website actions and r
   const attempts=await Promise.all(['another','late'].map(name=>call('/v1/capes/redeem?player='+identities.get(name),'POST',{code:'PARTNERLIMIT'},name)));
   assert.deepEqual(attempts.map(x=>x.status).sort(),[200,409]);
   assert.equal(store.db.prepare('SELECT used_count FROM custom_cape_codes WHERE id=?').get(codes.data.id).used_count,1);
+
+  await t.test('incomplete social links survive private autosave and are checked on publish',async()=>{
+    const editor='another', publicPath='/v1/partners/draft-links';
+    const original={...(await get(path,editor)).data.profile, handle:'draft-links'};
+    const blank={label:'',url:''};
+    const write=(expectedVersion,socials)=>call(path,'PUT',{expectedVersion,profile:{...original,socials}},editor);
+    const publish=expectedVersion=>call(path+'/publish','POST',{expectedVersion},editor);
+    assert.equal((await write(0,[blank])).data.version,1);
+    assert.equal((await publish(1)).data.publishedVersion,2);
+    assert.deepEqual((await get(publicPath)).data.socials,[]);
+    const incomplete=[blank,{label:'Channel',url:'https://'}];
+    assert.equal((await write(2,incomplete)).data.version,3);
+    assert.deepEqual((await get(path,editor)).data.profile.socials,incomplete);
+    const rejected=await publish(3);
+    assert.equal(rejected.status,400);assert.match(rejected.data.error,/social link 2/);
+    assert.deepEqual((await get(publicPath)).data.socials,[]);
+    assert.equal((await write(3,[{label:'Channel',url:'https://user:pass@example.org'}])).status,400);
+    const complete={label:'Channel',url:'https://example.org'};
+    assert.equal((await write(3,[{label:'',url:complete.url}])).data.version,4);
+    assert.equal((await publish(4)).status,400);
+    assert.equal((await write(4,[blank,complete])).data.version,5);
+    assert.equal((await publish(5)).data.publishedVersion,6);
+    assert.deepEqual((await get(publicPath)).data.socials,[{...complete,url:'https://example.org/'}]);
+  });
 });
 
 test('legacy partner migration preserves public claimants, equipped users and code holders across restart',async t=>{

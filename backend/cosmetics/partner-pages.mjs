@@ -14,6 +14,17 @@ function crop(value) {
       value.x < 0 || value.x > 100 || value.y < 0 || value.y > 100 || value.zoom < 1 || value.zoom > 3) fail(400,'Invalid image crop');
   return {x:value.x,y:value.y,zoom:value.zoom};
 }
+function socialLink(link, index, publishing) {
+  const label = text(link?.label, 32, 'link label');
+  const raw = text(link?.url, 300, 'social URL');
+  const error = 'Enter a label and a complete https:// address for social link '+(index+1)+'.';
+  if (/^[a-z][a-z0-9+.-]*:/i.test(raw) && !/^https:/i.test(raw)) fail(400,error);
+  let url;
+  try { url = new URL(raw); } catch { /* The partner may still be typing a private draft. */ }
+  if (url && (url.protocol !== 'https:' || url.username || url.password)) fail(400,error);
+  if (publishing && (!label || !url)) fail(400,error);
+  return {label,url:publishing ? url.href : raw};
+}
 function profileInput(input) {
   if (!input || typeof input !== 'object') fail(400,'Profile required');
   const handle = text(input.handle,32,'handle').toLowerCase();
@@ -21,13 +32,7 @@ function profileInput(input) {
   const displayName=text(input.displayName,48,'display name'), bio=text(input.bio,280,'bio');
   if (!/^#[a-f0-9]{6}$/i.test(input.accent)) fail(400,'Invalid accent color');
   if (!Array.isArray(input.socials) || input.socials.length > 6) fail(400,'Up to six social links are supported');
-  const socials=input.socials.map(link=>{
-    const label=text(link?.label,32,'link label'), raw=text(link?.url,300,'social URL');
-    let url;
-    try { url=new URL(raw); } catch { fail(400,'Invalid social URL'); }
-    if (!label || url.protocol!=='https:' || url.username || url.password) fail(400,'Enter a labelled HTTPS link');
-    return {label,url:url.href};
-  });
+  const socials=input.socials.map((link,index)=>socialLink(link,index,false));
   for (const mediaId of [input.avatarId, input.coverId]) if (mediaId!=null && !/^[a-f0-9]{64}$/.test(mediaId)) fail(400,'Invalid artwork');
   if (!Array.isArray(input.catalog) || input.catalog.length>48 || input.catalog.some(id=>!idPattern.test(id)) ||
       new Set(input.catalog).size!==input.catalog.length) fail(400,'Invalid catalog or duplicate cosmetic');
@@ -183,11 +188,13 @@ export class PartnerPages {
       const next=current.version+1;
       if (active) {
         if (!profile.handle || !profile.displayName) fail(400,'A handle and display name are required to publish');
+        const socials=profile.socials.flatMap((link,index)=>
+          link.label || link.url ? [socialLink(link,index,true)] : []);
         this.validateMedia(player.accountId,profile); this.validateEligible(player.accountId,profile.catalog);
         const conflict=this.db.prepare('SELECT account_id FROM partner_handles WHERE handle=?').get(profile.handle);
         if (conflict && conflict.account_id!==player.accountId) fail(409,'This handle is already taken');
         this.db.prepare('INSERT OR IGNORE INTO partner_handles VALUES(?,?)').run(profile.handle,player.accountId);
-        this.db.prepare('INSERT INTO partner_profile_snapshots VALUES(?,?,?,?)').run(player.accountId,next,JSON.stringify(profile),this.store.now());
+        this.db.prepare('INSERT INTO partner_profile_snapshots VALUES(?,?,?,?)').run(player.accountId,next,JSON.stringify({...profile,socials}),this.store.now());
       }
       this.db.prepare('UPDATE partner_profiles SET version=?,published_version=? WHERE account_id=?').run(next,active?next:null,player.accountId);
       return this.draft(player);
