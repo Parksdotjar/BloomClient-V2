@@ -1,0 +1,22 @@
+/* Shared by the launcher, Delight Admin / Partner Studio, and the public website. */
+.cosmetic-preview-surface {
+  position: relative;
+  isolation: isolate;
+}
+
+.cosmetic-preview-surface::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  --preview-art: var(--cosmetic-art, color-mix(in srgb, var(--preview-footer, #0e0e0e) 95%, var(--text, white)));
+  --preview-streak: var(--gallery-streak, color-mix(in srgb, var(--preview-art) 93%, var(--text, white)));
+  background-color: var(--gallery-art-ink, var(--preview-art));
+  background-image: linear-gradient(110deg,
+    transparent 3%, var(--preview-streak) 13%, transparent 22% 37%,
+    var(--preview-streak) 42%, transparent 48% 69%, var(--preview-streak) 78%, transparent 94%);
+  mask-image: linear-gradient(to bottom, black, rgb(0 0 0 / .95) 20%,
+    rgb(0 0 0 / .72) 44%, rgb(0 0 0 / .39) 68%, rgb(0 0 0 / .13) 86%, transparent);
+}

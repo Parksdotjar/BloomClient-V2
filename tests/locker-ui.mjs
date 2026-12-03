@@ -10,6 +10,8 @@ const url = process.env.BLOOM_TEST_URL || "http://localhost:1420";
 await page.route("**/*", route => route.request().url().startsWith(url) || route.request().url().startsWith("data:") ? route.continue() : route.abort());
 await page.addInitScript(() => {
   const profile = { id: "fixture-account", name: "Wardrobe Test" };
+  const otherProfile = { id: "other-account", name: "Other player" };
+  let activeProfile = profile;
   localStorage.setItem("bloom-profile", JSON.stringify(profile));
   localStorage.setItem("bloom-onboarding-complete-v1", "complete");
   localStorage.setItem("bloom-settings", JSON.stringify({ theme: "oled", accent: "#f24f54", animations: true, buttonPressDuration: 0 }));
@@ -22,6 +24,8 @@ await page.addInitScript(() => {
   capeCanvas.getContext("2d").drawImage(canvas, 0, 0);
   const capeTexture = capeCanvas.toDataURL();
   const cloaks = Array.from({ length: 3 }, (_, i) => ({ id: `cloak-${i}`, name: i === 0 ? "Beta Cape" : `Cloak ${i}`, textureUrl: capeTexture, textureRevision: "1" }));
+  cloaks[0].partner = { id: "00000000000000000000000000000001", name: "Juniper" };
+  cloaks[1].partner = { id: "00000000000000000000000000000002", name: "PrivatePartner" };
   const wardrobe = {
     capes: Array.from({ length: 10 }, (_, i) => ({ id: `cape-${i}`, name: `Official Cape ${i}`, texture: capeTexture, active: i === 0 })),
     currentSkin: { id: "current", name: "Current skin", texture, variant: "slim" },
@@ -37,9 +41,17 @@ await page.addInitScript(() => {
     transformCallback() { return next++; }, unregisterCallback() {}, convertFileSrc(path) { return path; },
     async invoke(command, args) {
       control.calls.push({ command, args });
+      if (command === "published_partners") {
+        const items = [cloaks[0], cloaks[2]].map(item => ({ ...item, capeId: item.id, type: "cloak" }));
+        const partner = { partnerId: cloaks[0].partner.id, handle: "juniper", displayName: "Juniper", bio: "Fixture partner",
+          accent: "#909090", socials: [], coverUrl: null, avatarUrl: null, items, catalog: items.map(item => item.id), featuredId: items[0].id };
+        if (args.lookup === "directory") return { items: "juniper".includes(args.query?.toLowerCase() ?? "") ? [partner] : [], nextCursor: null };
+        if (args.value === partner.handle || args.value === partner.partnerId) return partner;
+        throw new Error("This partner page is unavailable.");
+      }
       if (command === "cosmetics_request") {
-        if (args.path === "/v1/wings/locker") return { items: [], equipped: null };
-        if (args.path === "/v1/capes/shop") return { items: structuredClone(cloaks).map(cape => ({...cape, owned:cape.id !== "cloak-2" || control.claimed})), featuredId:cloaks[0]?.id };
+        if (/^\/v1\/(wings|hats)\/(shop|locker)$/.test(args.path)) return { items: [], equipped: null };
+        if (args.path === "/v1/capes/shop") return { items: structuredClone(cloaks).filter(cape => cape.id !== "cloak-1").map(cape => ({...cape, owned:cape.id !== "cloak-2" || control.claimed})), featuredId:cloaks[0]?.id };
         if (args.path === "/v1/capes/claim") {control.claimed=true;return null;}
         if (args.path === "/v1/capes/redeem") {
           await gate("redeem");
@@ -52,7 +64,10 @@ await page.addInitScript(() => {
           return { ...claimed, alreadyClaimed: false };
         }
         if (["/v1/capes", "/v1/capes/locker"].includes(args.path)) { await gate("catalog"); return { items: structuredClone(cloaks) }; }
-        if (args.path === "/v1/cosmetics/me") { await gate("me"); return { ...control.me }; }
+        if (args.path === "/v1/cosmetics/me") {
+          if (args.accountId === otherProfile.id) return { capeId: null };
+          await gate("me"); return { ...control.me };
+        }
         if (args.path === "/v1/capes/equipped") { await gate("equip"); control.me.capeId = args.body.capeId; return null; }
       }
       if (command === "get_minecraft_wardrobe") { await gate("wardrobe"); return structuredClone(wardrobe); }
@@ -65,8 +80,9 @@ await page.addInitScript(() => {
         return null;
       }
       if (command === "get_minecraft_skin") return texture;
-      if (command === "list_minecraft_accounts") return { activeId: profile.id, accounts: [profile] };
-      if (command === "get_saved_minecraft_profile") return profile;
+      if (command === "list_minecraft_accounts") return { activeId: activeProfile.id, accounts: [profile, otherProfile] };
+      if (command === "get_saved_minecraft_profile") return activeProfile;
+      if (command === "switch_minecraft_account") return activeProfile = args.accountId === otherProfile.id ? otherProfile : profile;
       if (["list_instances", "reconcile_cosmetics", "list_pack_channel_memberships"].includes(command)) return [];
       if (command === "plugin:event|listen") return next++;
       if (command === "plugin:app|version") return "1.1.8";
@@ -90,35 +106,123 @@ try {
   await page.getByRole("heading",{name:"Equipped look"}).waitFor();
   await page.getByRole("button",{name:"Delight cloak Cloak 1"}).waitFor();
   await shot("equipped-look");
+  await tab("Partners");
+  const directory = page.getByRole("region", { name: "Partner directory" });
+  await directory.getByRole("button", { name: "View Juniper's partner page" }).waitFor();
+  assert.ok(await directory.locator(".published-entry-sample img").evaluate(el => el.naturalWidth > 0), "Directory card displays published cloak artwork");
+  assert.equal(await directory.getByText("PrivatePartner").count(), 0, "Only publicly listed creations populate the directory");
+  await directory.getByRole("textbox", { name: "Search partners" }).fill("Jun");
+  await directory.getByRole("button", { name: "View Juniper's partner page" }).click();
+  await page.getByRole("heading", { name: "Juniper" }).waitFor();
+  await shot("partner-collection");
+  const published = page.getByRole("region", { name: "Partner collection" });
+  assert.equal(await published.locator(".published-selection,canvas").count(),0,"Landing shows a lightweight gallery");
+  assert.ok(await published.locator(".published-catalog button").first().evaluate(card => card.clientWidth >= 215));
+  await published.getByRole("button", { name: "Beta Cape", exact: true }).click();
+  for (const width of [900, 1440]) {
+    await page.setViewportSize({ width, height: 1000 });
+    assert.ok(await published.locator(".published-stage").evaluate(stage => {
+      const frame = stage.getBoundingClientRect();
+      const art = stage.querySelector(".cape-display-object").getBoundingClientRect();
+      return art.top >= frame.top && art.bottom <= frame.bottom && art.left >= frame.left && art.right <= frame.right;
+    }), "The tilted item fits inside its stage at " + width + "px");
+  }
+  const beforeTryOn = await page.evaluate(() => window.lockerTest.calls.filter(call => call.args?.method === "PUT").length);
+  await published.getByRole("button", { name: "Try on", exact: true }).click();
+  await published.locator(".cape-preview canvas").waitFor();
+  await published.getByRole("button", { name: "End try on" }).click();
+  await published.getByRole("button", { name: "Back to collection" }).click();
+  assert.ok(await published.getByRole("button", { name: "Beta Cape", exact: true }).evaluate(el => el === document.activeElement));
+  await published.getByRole("button", { name: "Cloak 2", exact: true }).click();
+  await published.getByRole("heading", { name: "Cloak 2", exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.lockerTest.calls.filter(call => call.args?.method === "PUT").length), beforeTryOn);
+  await published.getByRole("button", { name: "Equip", exact: true }).click();
+  await published.getByRole("button", { name: "Unequip" }).waitFor();
+  assert.equal(await page.evaluate(() => window.lockerTest.me.capeId), "cloak-2");
+  await published.getByRole("button", { name: "Unequip" }).click();
+  await page.waitForFunction(() => window.lockerTest.me.capeId === null);
+  await page.evaluate(() => { window.lockerTest.me.capeId="cloak-2"; window.dispatchEvent(new Event("focus")); });
+  await published.getByRole("button", { name: "Unequip" }).waitFor();
+  await published.getByRole("button",{name:"Try on",exact:true}).click();
+  await hold("me"); await page.evaluate(() => window.dispatchEvent(new Event("focus"))); await waiting("me");
+  const switchAccount = async (from,to) => {
+    await page.getByRole("button",{name:"Account: "+from,exact:true}).click();
+    await page.getByRole("menuitem",{name:"Switch account",exact:true}).click();
+    await page.getByRole("menuitemradio",{name:to,exact:true}).click();
+  };
+  await switchAccount("Wardrobe Test","Other player"); await release("me");
+  await published.getByRole("button",{name:"Equip",exact:true}).waitFor();
+  assert.equal(await published.locator(".cape-preview canvas").count(),0,"Account switch clears temporary preview");
+  await switchAccount("Other player","Wardrobe Test");
+  await published.getByRole("button",{name:"Unequip",exact:true}).click();
+  await page.waitForFunction(() => window.lockerTest.me.capeId === null);
+  await page.getByRole("button", { name: "Back to partners" }).click();
+  assert.equal(await directory.getByRole("textbox", { name: "Search partners" }).inputValue(), "Jun");
   await tab("Shop");
-  await page.getByRole("button",{name:"Add Cloak 2 to Locker"}).click();
+  await page.getByRole("button", { name: "Preview Beta Cape", exact: true }).click();
+  const inspector = page.getByRole("article", { name: "Beta Cape" });
+  await inspector.getByRole("button", { name: "On player", exact: true }).waitFor();
+  await inspector.getByRole("button", { name: "Cloak only", exact: true }).click();
+  assert.equal(await inspector.locator(".cape-display.detail canvas").count(), 1);
+  await inspector.getByRole("button", { name: "On player", exact: true }).click();
+  assert.ok(await inspector.locator(".cape-preview canvas").evaluate(canvas =>
+    canvas.getBoundingClientRect().height <= canvas.parentElement.getBoundingClientRect().height + 1),
+    "High-resolution player previews fit the visible stage");
+  await settle();
+  await shot("cloak-inspector");
+  await inspector.getByRole("button", { name: "Back to catalog" }).click();
+  await page.getByRole("textbox", { name: "Search Shop" }).fill("Juniper");
+  await page.getByRole("button", { name: "Preview Beta Cape", exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Preview Cloak 2", exact: true }).count(), 0);
+  await page.getByRole("textbox", { name: "Search Shop" }).fill("");
+  await shot("shop-catalog");
+  const claimCloak = page.getByRole("button", { name: "Add Cloak 2 to Locker" });
+  const cloakCard = page.locator(".store-card").filter({ has: claimCloak });
+  const cardFill = () => cloakCard.evaluate(node => getComputedStyle(node).backgroundColor);
+  await page.mouse.move(0, 0);
+  const restingFill = await cardFill();
+  await cloakCard.getByRole("button", { name: "Preview Cloak 2" }).hover();
+  const hoveredFill = await cardFill();
+  assert.notEqual(hoveredFill, restingFill, "Preview hover highlights the card frame");
+  await claimCloak.hover();
+  assert.equal(await cardFill(), hoveredFill, "The same highlight reaches the footer action");
+  await page.mouse.move(0, 0);
+  assert.equal(await cardFill(), restingFill, "Leaving the card clears its highlight");
+  await claimCloak.click();
   await page.getByRole("button",{name:"Open Cloak 2 in Locker"}).waitFor();
-  assert.equal(await page.evaluate(()=>window.lockerTest.me.capeId),"cloak-1");
+  assert.equal(await page.evaluate(()=>window.lockerTest.me.capeId),null);
   await page.getByRole("textbox",{name:"Search Shop"}).fill("Beta");
   await page.getByRole("button",{name:"Open Beta Cape in Locker"}).first().click();
+  await page.getByRole("button",{name:"Back to cloaks",exact:true}).click();
   await page.getByRole("button", { name: "Wear Beta Cape", exact: true }).waitFor();
+  const inventorySearch = page.getByRole("searchbox", { name: "Search owned cloaks" });
+  await inventorySearch.fill("PrivatePartner");
+  await page.getByRole("button", { name: "Wear Cloak 1", exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Wear Beta Cape", exact: true }).count(), 0);
+  await page.getByRole("button", { name: "Wear Cloak 1", exact: true }).click();
+  await page.waitForFunction(() => window.lockerTest.me.capeId === "cloak-1");
+  await inventorySearch.fill("");
   await settle();
   await nav("Home"); await hold("me"); await nav("Locker"); await tab("Cloaks"); await waiting("me");
   await shot("before-account-ready");
 
-  assert.equal(await page.locator(".locker-detail-copy h2").textContent(), "Cloak 1", "Cached cloaks show the equipped preview immediately");
+  assert.equal(await page.getByRole("button",{name:"Wear Cloak 1",exact:true}).getAttribute("aria-pressed"),"true","Cached gallery restores equipped state");
+  assert.equal(await page.locator(".cloak-inspector").count(),0,"Opening the wardrobe starts at the gallery");
   await release("me"); await settle();
   await settle();
 
   const firstCard = page.locator(".locker-cape").first();
+  const previousWrites = await page.evaluate(() => window.lockerTest.calls.filter(c => c.args?.path === "/v1/capes/equipped").length);
   await hold("equip");
-  await firstCard.getByRole("button").click();
-  await page.locator(".locker-detail canvas").evaluate(el => {
-    window.previewContextLosses = 0;
-    el.addEventListener("webglcontextlost", () => window.previewContextLosses++);
-  });
+  const wearFirst = firstCard.getByRole("button", { name: "Wear Beta Cape", exact: true });
+  await wearFirst.click();
+  assert.equal(await page.locator(".cloak-gallery canvas").count(),0,"Quick Wear does not allocate a player renderer");
   await page.getByRole("button",{name:"Wear Cloak 2",exact:true}).click();
-  await firstCard.getByRole("button").click();
-  assert.equal(await firstCard.getByRole("button").getAttribute("aria-pressed"),"true");
+  await wearFirst.click();
+  assert.equal(await wearFirst.getAttribute("aria-pressed"),"true");
   await waiting("equip");
-  assert.equal(await page.evaluate(()=>window.lockerTest.calls.filter(c=>c.args?.path==="/v1/capes/equipped").length),1);
+  assert.equal(await page.evaluate(()=>window.lockerTest.calls.filter(c=>c.args?.path==="/v1/capes/equipped").length),previousWrites + 1);
   await release("equip"); await settle();
-  assert.equal(await page.evaluate(() => window.previewContextLosses),0);
   await page.locator(".look-heading").click({position:{x:10,y:10}}); await settle();
   await hold("me"); await page.getByRole("button", { name: "Refresh cloaks" }).click(); await waiting("me");
 
@@ -158,7 +262,7 @@ try {
   await hold("equip");
   await first.click();
   assert.equal(await first.getAttribute("aria-pressed"), "true");
-  const surface = el => getComputedStyle(el).backgroundColor;
+  const surface = el => getComputedStyle(el, "::before").backgroundColor;
   assert.notEqual(await first.evaluate(surface), await tile("Current skin").evaluate(surface));
   await tile("Saved skin 1").click();
   assert.equal(await first.getAttribute("aria-pressed"), "false");
@@ -221,7 +325,7 @@ try {
   // Claiming during an equip refresh must settle, reveal its page, and retain confirmed equipment.
   await page.evaluate(() => { for (let i=3;i<12;i++) window.lockerTest.cloaks.push({...window.lockerTest.cloaks[0],id:`extra-${i}`,name:`Extra ${i}`}); });
   await page.getByRole("button", { name: "Refresh cloaks" }).click(); await settle();
-  await hold("equip"); await page.locator(".locker-detail .locker-equip").click(); await waiting("equip");
+  await hold("equip"); await page.getByRole("button",{name:"Wear Beta Cape",exact:true}).click(); await waiting("equip");
   const redeem = page.getByRole("button",{name:"Redeem code",exact:true});
   const shell = page.getByRole("form",{name:"Redeem code",exact:true});
   const gray = await shell.evaluate(el => getComputedStyle(el).backgroundColor);
@@ -281,13 +385,14 @@ try {
   assert.equal(await equip.isVisible(), true, "The Equip shortcut remains available after the burst");
   assert.equal(await page.getByText("Cloak claimed: “Claimed fixture”", { exact: true }).count(), 0, "The island owns the fresh success feedback");
   await equip.click();
-  await page.getByRole("button", {name:"Wear Claimed fixture",exact:true}).waitFor();
+  await page.getByRole("heading", {name:"Claimed fixture",exact:true}).waitFor();
   assert.equal(await lockerTab("Cloaks").getAttribute("aria-current"), "page");
   assert.equal(await wearWrites(), beforeEquip, "The island opens the cape without equipping it");
-  assert.equal(await page.locator(".locker-pagination span").textContent(),"2 / 2");
   await release("equip");
   await settle();
   assert.equal(await page.locator(".locker-detail-copy h2").textContent(),"Claimed fixture");
+  await page.getByRole("button",{name:"Back to cloaks",exact:true}).click();
+  assert.equal(await page.locator(".locker-pagination span").textContent(),"2 / 2");
   await page.emulateMedia({ reducedMotion: "reduce" });
   await tab("Shop");
   await claim("reduced-fixture");

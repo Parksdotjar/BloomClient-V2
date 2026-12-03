@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRightIcon as ArrowRight, ArrowClockwiseIcon as RotateCw } from "@phosphor-icons/react";
+import { ArrowRightIcon as ArrowRight, ArrowClockwiseIcon as RotateCw, XIcon } from "@phosphor-icons/react";
 import { installedWings, cosmeticColorLabels, wingRequest,
   type CosmeticCategory, type EquippedWing, type Tint, type WingCatalog, type WingColors, type WingOffer } from "../services/delight-wings";
 import { CustomAccentPicker } from "./CustomAccentPicker";
 import { WingPreview } from "./WingPreview";
+import { filterLockerItems, LockerSearch } from "./LockerSearch";
 import "./wings-shelf.css";
+import "./wardrobe-gallery.css";
 
 type Props = {
   mode: "shop" | "locker";
@@ -24,11 +26,13 @@ export function WingsShelf({ mode, category = "wings", accountId, motion, initia
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [query, setQuery] = useState("");
   const alive = useRef(true);
   const equipmentWrites = useRef(Promise.resolve());
   const latestWrite = useRef(0);
   const confirmed = useRef<EquippedWing | null>(null);
   const shop = mode === "shop";
+  const detailOnly = shop && !!initialId;
   const hats = category === "hats";
   const label = category === "back" ? "back cosmetics" : category;
   useEffect(() => {
@@ -48,7 +52,7 @@ export function WingsShelf({ mode, category = "wings", accountId, motion, initia
       confirmed.current = data.equipped ?? null;
       setCatalog({ ...data, items });
       setSelected(previous => items.some(item => item.revision === previous) ? previous :
-        items.find(item => item.id === initialId || item.revision === data.equipped?.revision)?.revision ?? items[0]?.revision);
+        items.find(item => item.id === initialId)?.revision);
       setDraft(undefined);
     }).catch(reason => { if (current) setError(String(reason)); });
     return () => { current = false; };
@@ -61,7 +65,7 @@ export function WingsShelf({ mode, category = "wings", accountId, motion, initia
     finally { if (alive.current) setPending(false); }
   }
 
-  const item = catalog?.items.find(item => item.revision === selected);
+  const item = catalog?.items.find(offer => detailOnly ? offer.id === initialId : offer.revision === selected);
   const labels = item?.id === "mushroom-cap"
     ? { left: "Crown", right: "Spores", trim: "Brim", rightOuter: "Stem" }
     : item?.id === "miners-helmet"
@@ -121,14 +125,18 @@ export function WingsShelf({ mode, category = "wings", accountId, motion, initia
     {error}<button onClick={() => setRefresh(value => value + 1)}>Try again</button>
   </div>;
   if (!catalog) return <div className="locker-inline-state" role="status"><RotateCw size={16} className="shop-spinner"/> Loading {label}…</div>;
-  return <div className={"locker-content wings-layout" + (item ? " has-selection" : "")}>
-    <section className="locker-collection wings-collection">
-      <header className="locker-collection-heading"><div><h2>{shop ? "Available " + label : "Collection"}</h2>
-        {catalog.localPreview && <span>Local preview</span>}</div>
+  if (detailOnly && !item) return <div className="locker-inline-state" role="status">This item is no longer available.</div>;
+  const visible = filterLockerItems(catalog.items, query);
+  return <div className={detailOnly ? "locker-model-product" : "locker-content wings-layout wardrobe-gallery" + (item ? " has-selection inspecting" : "")}>
+    {!detailOnly && <section className="locker-collection wings-collection">
+      <header className="locker-collection-heading">
+        {!shop && catalog.items.length > 0 ? <LockerSearch label={"Search owned " + label} placeholder={"Find " + label} count={visible.length} query={query} onChange={setQuery}/> :
+          <div><h2>{shop ? "Available " + label : "Collection"}</h2></div>}
+        {catalog.localPreview && <span>Local preview</span>}
         <button className="locker-refresh" onClick={() => setRefresh(value => value + 1)} disabled={pending} aria-label={"Refresh " + label}><RotateCw size={16}/></button>
       </header>
-      {catalog.items.length ? <div className="locker-grid">
-        {catalog.items.map(offer => {
+      {catalog.items.length && !visible.length ? <div className="locker-inline-state" role="status">No matching items</div> : visible.length ? <div className="locker-grid">
+        {visible.map(offer => {
           const active = selected === offer.revision, worn = equipped?.revision === offer.revision;
           return <article key={offer.revision} className={"locker-cape wing-card" + ((shop ? active : worn) ? " selected" : "")} onClick={() => {
                 if (pending || (!shop && worn && active)) return;
@@ -137,7 +145,7 @@ export function WingsShelf({ mode, category = "wings", accountId, motion, initia
                 setPreview(undefined);
                 if (!shop && !worn) equip({ id: offer.id, revision: offer.revision, colors: offer.configured ?? offer.defaults });
               }}>
-            <button className="locker-art" type="button" aria-label={(shop ? "Preview " : "Wear ") + offer.name} aria-pressed={shop ? active : worn}
+            <button className="locker-art cosmetic-preview-surface" type="button" aria-label={(shop ? "Preview " : "Wear ") + offer.name} aria-pressed={shop ? active : worn}
               aria-description={worn ? "Equipped" : undefined} disabled={pending}>
               <WingPreview item={offer} colors={offer.configured ?? offer.defaults} motion={motion} cosmeticOnly/>
             </button>
@@ -146,8 +154,9 @@ export function WingsShelf({ mode, category = "wings", accountId, motion, initia
           </article>;
         })}
       </div> : <div className="locker-inline-state">{shop ? "No " + label + " are available for this build." : hats ? "Hats you add from Shop appear here." : category === "back" ? "Back cosmetics you add from Shop appear here." : "Wings you add from Shop appear here."}</div>}
-    </section>
+    </section>}
     {item && finish && <aside className="locker-detail wing-detail" aria-label={item.name + " preview"}>
+      {!detailOnly && <button type="button" className="wardrobe-close" aria-label="Close preview" title="Close preview" onClick={()=>setSelected(undefined)}><XIcon size={16}/></button>}
       <WingPreview item={item} motion={motion} accountId={accountId}
         colors={preview ? { ...finish, [preview.key]: preview.color } : finish}/>
       <div className="locker-detail-copy"><h2>{item.name}</h2></div>

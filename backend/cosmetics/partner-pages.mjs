@@ -1,0 +1,273 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { ApiError, decodeAsset, validatePng } from './assets.mjs';
+
+const fail = (status, message) => { throw new ApiError(status, message); };
+const idPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const reserved = new Set(['account','admin','api','assets','auth','connect','dashboard','download','help','login','logout','partner','partners','profile','settings','shop','studio','support','www']);
+const defaultCrop = {x:50, y:50, zoom:1};
+function text(value, max, key) {
+  if (typeof value !== 'string' || value.length > max || /[\u0000-\u001f\u007f]/.test(value)) fail(400, 'Invalid '+key);
+  return value.trim();
+}
+function crop(value) {
+  if (!value || ![value.x, value.y, value.zoom].every(Number.isFinite) ||
+      value.x < 0 || value.x > 100 || value.y < 0 || value.y > 100 || value.zoom < 1 || value.zoom > 3) fail(400,'Invalid image crop');
+  return {x:value.x,y:value.y,zoom:value.zoom};
+}
+function profileInput(input) {
+  if (!input || typeof input !== 'object') fail(400,'Profile required');
+  const handle = text(input.handle,32,'handle').toLowerCase();
+  if (handle && (!/^[a-z0-9][a-z0-9_-]{1,30}[a-z0-9]$/.test(handle) || reserved.has(handle))) fail(400,'Choose a different handle');
+  const displayName=text(input.displayName,48,'display name'), bio=text(input.bio,280,'bio');
+  if (!/^#[a-f0-9]{6}$/i.test(input.accent)) fail(400,'Invalid accent color');
+  if (!Array.isArray(input.socials) || input.socials.length > 6) fail(400,'Up to six social links are supported');
+  const socials=input.socials.map(link=>{
+    const label=text(link?.label,32,'link label'), raw=text(link?.url,300,'social URL');
+    let url;
+    try { url=new URL(raw); } catch { fail(400,'Invalid social URL'); }
+    if (!label || url.protocol!=='https:' || url.username || url.password) fail(400,'Enter a labelled HTTPS link');
+    return {label,url:url.href};
+  });
+  for (const mediaId of [input.avatarId, input.coverId]) if (mediaId!=null && !/^[a-f0-9]{64}$/.test(mediaId)) fail(400,'Invalid artwork');
+  if (!Array.isArray(input.catalog) || input.catalog.length>48 || input.catalog.some(id=>!idPattern.test(id)) ||
+      new Set(input.catalog).size!==input.catalog.length) fail(400,'Invalid catalog or duplicate cosmetic');
+  if (input.catalog.length ? !input.catalog.includes(input.featuredId) : input.featuredId!=null) fail(400,'Choose a featured cosmetic in the catalog');
+  return {handle,displayName,bio,accent:input.accent.toLowerCase(),avatarId:input.avatarId??null,coverId:input.coverId??null,
+    avatarCrop:crop(input.avatarCrop),coverCrop:crop(input.coverCrop),socials,catalog:input.catalog,featuredId:input.featuredId??null};
+}
+
+export class PartnerPages {
+  constructor(store) {
+    this.store=store;
+    this.db=store.db;
+    store.transaction(()=>{
+      this.db.exec(`CREATE TABLE IF NOT EXISTS partner_approved_revisions (
+          revision_id TEXT PRIMARY KEY, cape_id TEXT NOT NULL, account_id TEXT, availability TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS partner_profiles (
+          account_id TEXT PRIMARY KEY, public_id TEXT UNIQUE NOT NULL, version INTEGER NOT NULL DEFAULT 0,
+          draft TEXT NOT NULL, published_version INTEGER);
+        CREATE TABLE IF NOT EXISTS partner_profile_snapshots (
+          account_id TEXT NOT NULL REFERENCES partner_profiles(account_id), version INTEGER NOT NULL,
+          profile TEXT NOT NULL, published_at INTEGER NOT NULL, PRIMARY KEY(account_id,version));
+        CREATE TABLE IF NOT EXISTS partner_handles (
+          handle TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES partner_profiles(account_id));
+        CREATE INDEX IF NOT EXISTS partner_handle_owner ON partner_handles(account_id);
+        CREATE TABLE IF NOT EXISTS partner_profile_media (
+          id TEXT PRIMARY KEY, account_id TEXT NOT NULL, kind TEXT NOT NULL, bytes BLOB NOT NULL, created_at INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS partner_media_owner ON partner_profile_media(account_id);
+        CREATE TABLE IF NOT EXISTS partner_account_entitlements (
+          account_id TEXT NOT NULL, cape_id TEXT NOT NULL REFERENCES capes(id), granted_at INTEGER NOT NULL, PRIMARY KEY(account_id,cape_id));
+        CREATE TABLE IF NOT EXISTS partner_legacy_entitlements (
+          player_uuid TEXT NOT NULL, cape_id TEXT NOT NULL REFERENCES capes(id), PRIMARY KEY(player_uuid,cape_id));
+        CREATE TABLE IF NOT EXISTS partner_bound_claims (
+          player_uuid TEXT NOT NULL,cape_id TEXT NOT NULL,account_id TEXT NOT NULL,PRIMARY KEY(player_uuid,cape_id));
+        CREATE TABLE IF NOT EXISTS partner_legacy_migrations(cape_id TEXT PRIMARY KEY);
+        INSERT OR IGNORE INTO cape_migrations VALUES ('partner-pages-v1');`);
+    });
+    // An unopened account service cannot authorize public listings or new acquisition.
+    this.db.exec(`CREATE TEMP VIEW partner_links_view AS SELECT NULL AS player_id,NULL AS website_id WHERE 0;
+      CREATE TEMP VIEW granted_partner_links AS SELECT NULL AS player_id,NULL AS account_id WHERE 0;
+      CREATE TEMP VIEW active_partner_accounts AS SELECT DISTINCT account_id FROM granted_partner_links;
+      CREATE TEMP VIEW live_partner_profiles AS
+        SELECT p.*,s.profile FROM partner_profiles p JOIN partner_profile_snapshots s
+          ON s.account_id=p.account_id AND s.version=p.published_version
+          WHERE EXISTS(SELECT 1 FROM active_partner_accounts a WHERE a.account_id=p.account_id);
+      CREATE TEMP VIEW listed_partner_capes AS
+        SELECT c.id AS cape_id,p.account_id,p.public_id FROM live_partner_profiles p,json_each(p.profile,'$.catalog') entry
+        JOIN capes c ON c.id=entry.value AND c.published=1
+        JOIN partner_approved_revisions a ON a.revision_id=c.current_revision AND a.cape_id=c.id
+          AND a.account_id=p.account_id AND a.availability='public_catalog';
+      CREATE TEMP VIEW shop_capes_v2 AS
+        SELECT c.id AS cape_id FROM capes c LEFT JOIN cape_access a ON a.cape_id=c.id LEFT JOIN cape_shop s ON s.cape_id=c.id
+        WHERE c.published=1 AND COALESCE(a.requires_code,0)=0 AND COALESCE(s.listed,1)=1
+          AND NOT EXISTS(SELECT 1 FROM partner_approved_revisions r WHERE r.revision_id=c.current_revision)
+        UNION SELECT cape_id FROM listed_partner_capes;
+      CREATE TEMP VIEW owned_capes_v2 AS
+        SELECT o.player_uuid,o.cape_id FROM cape_claims o JOIN capes c ON c.id=o.cape_id
+        LEFT JOIN cape_access a ON a.cape_id=c.id WHERE c.published=1
+        AND NOT EXISTS(SELECT 1 FROM partner_bound_claims b WHERE b.player_uuid=o.player_uuid AND b.cape_id=o.cape_id)
+        AND (COALESCE(a.requires_code,0)=0 OR EXISTS
+          (SELECT 1 FROM permanent_code_owners k WHERE k.cape_id=c.id AND k.player_uuid=o.player_uuid))
+        UNION SELECT replace(l.player_id,'-',''),e.cape_id FROM partner_links_view l JOIN partner_account_entitlements e ON e.account_id=l.website_id
+          JOIN capes c ON c.id=e.cape_id AND c.published=1
+        UNION SELECT e.player_uuid,e.cape_id FROM partner_legacy_entitlements e JOIN capes c ON c.id=e.cape_id AND c.published=1;`);
+  }
+  bindIdentity(database) {
+    if (!database || this.bound) return;
+    const file=database.prepare('PRAGMA database_list').all().find(row=>row.name==='main')?.file;
+    if (!file) return;
+    const attached=this.db.prepare('PRAGMA database_list').all().some(row=>row.name==='partner_identity');
+    if(!attached)this.db.prepare('ATTACH DATABASE ? AS partner_identity').run(file);
+    // Claim legacy management records once through the same proven player/account
+    // binding that authorizes Studio. A later relink cannot move account-owned data.
+    this.store.transaction(()=>{
+      this.db.exec(`DROP VIEW temp.partner_links_view; DROP VIEW temp.granted_partner_links;
+        CREATE TEMP VIEW partner_links_view AS SELECT player_id,website_id FROM partner_identity.player_links;
+        CREATE TEMP VIEW granted_partner_links AS SELECT l.player_id,l.website_id AS account_id
+          FROM partner_identity.player_links l JOIN partner_identity.partner_role_grants g ON g.uuid=l.player_id
+          JOIN partner_identity.player_role_styles s ON s.name='Partner' AND s.studio=1;`);
+      this.db.exec(`UPDATE partner_cape_drafts AS d SET account_id=(
+        SELECT g.account_id FROM granted_partner_links g WHERE g.player_id=d.partner_uuid)
+        WHERE account_id IS NULL AND EXISTS(SELECT 1 FROM granted_partner_links g WHERE g.player_id=d.partner_uuid);
+        UPDATE partner_approved_revisions AS r SET account_id=(SELECT d.account_id FROM partner_cape_drafts d WHERE d.id=r.cape_id)
+        WHERE account_id IS NULL AND EXISTS(SELECT 1 FROM partner_cape_drafts d WHERE d.id=r.cape_id AND d.account_id IS NOT NULL);`);
+    });
+    this.bound=true;
+  }
+  migrateLegacyApprovals() {
+    this.store.transaction(()=>{
+      const pending=this.db.prepare(`SELECT c.id FROM capes c JOIN partner_approved_revisions r ON r.revision_id=c.current_revision
+        WHERE r.account_id IS NULL AND r.availability='code_only' AND c.id NOT IN(SELECT cape_id FROM partner_legacy_migrations)`).all();
+      for(const {id} of pending){
+        if(!this.store.requiresCode(id)){
+          this.db.prepare('INSERT OR IGNORE INTO partner_legacy_entitlements SELECT player_uuid,cape_id FROM cape_claims WHERE cape_id=?').run(id);
+          this.db.prepare('INSERT OR IGNORE INTO partner_legacy_entitlements SELECT uuid,cape_id FROM players WHERE cape_id=?').run(id);
+        }
+        this.db.prepare('INSERT INTO cape_access VALUES(?,1) ON CONFLICT(cape_id) DO UPDATE SET requires_code=1').run(id);
+        this.db.prepare('INSERT INTO cape_shop VALUES(?,0) ON CONFLICT(cape_id) DO UPDATE SET listed=0').run(id);
+        this.db.prepare('UPDATE cape_shop_settings SET featured_id=NULL WHERE featured_id=?').run(id);
+        this.store.revokeCapeLeases(id);
+        this.db.prepare('INSERT INTO partner_legacy_migrations VALUES(?)').run(id);
+      }
+    });
+  }
+  assertManager(player) {
+    if (!player.accountId) fail(403,'account_link_required');
+    if (!this.db.prepare('SELECT 1 FROM granted_partner_links WHERE player_id=? AND account_id=?').get(player.uuid,player.accountId)) fail(403,'partner_access_required');
+  }
+  draft(player) {
+    this.assertManager(player);
+    const row=this.db.prepare('SELECT * FROM partner_profiles WHERE account_id=?').get(player.accountId);
+    const profile=row ? JSON.parse(row.draft) : {handle:'',displayName:player.name,bio:'',accent:'#888888',avatarId:null,coverId:null,
+      avatarCrop:defaultCrop,coverCrop:defaultCrop,socials:[],catalog:[],featuredId:null};
+    return {version:row?.version??0,publishedVersion:row?.published_version??null,profile};
+  }
+  checkVersion(current, expected) {
+    if (!Number.isSafeInteger(expected) || expected<0) fail(400,'Expected profile version required');
+    if (current.version!==expected) fail(409,'This draft changed in another editor. Reload or recover your edits.');
+  }
+  validateEligible(account, ids) {
+    const lookup=this.db.prepare(`SELECT 1 FROM capes c JOIN partner_approved_revisions a ON a.revision_id=c.current_revision
+      WHERE c.id=? AND c.published=1 AND a.account_id=? AND a.availability='public_catalog'`);
+    const invalid=ids.filter(id=>!lookup.get(id,account));
+    if (invalid.length) fail(409,'These cosmetics are unavailable for publication: '+invalid.join(', '));
+  }
+  validateMedia(account,profile) {
+    const find=this.db.prepare('SELECT 1 FROM partner_profile_media WHERE id=? AND account_id=? AND kind=?');
+    for (const kind of ['cover','avatar']) if (profile[kind+'Id'] && !find.get(profile[kind+'Id'],account,kind)) fail(400,'Choose your own '+kind+' artwork');
+  }
+  save(player,input,checkAccess) {
+    const profile=profileInput(input.profile);
+    return this.store.transaction(()=>{
+      checkAccess(); const current=this.draft(player);
+      const row=this.db.prepare('SELECT account_id FROM partner_handles WHERE handle=?').get(profile.handle);
+      if(row && row.account_id!==player.accountId) fail(409,'This handle is already taken');
+      this.validateMedia(player.accountId,profile);
+      if (current.version===input.expectedVersion+1 && JSON.stringify(profile)===JSON.stringify(current.profile)) return current;
+      this.checkVersion(current,input.expectedVersion);
+      // Keep previously selected entries in recoverable drafts when a newer approval changes eligibility.
+      this.validateEligible(player.accountId,profile.catalog.filter(id=>!current.profile.catalog.includes(id)));
+      this.db.prepare(`INSERT INTO partner_profiles(account_id,public_id,version,draft) VALUES(?,?,1,?)
+        ON CONFLICT(account_id) DO UPDATE SET version=version+1,draft=excluded.draft`).run(player.accountId,randomUUID(),JSON.stringify(profile));
+      return this.draft(player);
+    });
+  }
+  publish(player,input,active,checkAccess) {
+    return this.store.transaction(()=>{
+      checkAccess(); const current=this.draft(player);
+      if (current.version===input.expectedVersion+1 &&
+          (active ? current.publishedVersion===current.version : current.publishedVersion===null)) return current;
+      this.checkVersion(current,input.expectedVersion);
+      const profile=current.profile;
+      if (!current.version) fail(409,'Save your draft first');
+      const next=current.version+1;
+      if (active) {
+        if (!profile.handle || !profile.displayName) fail(400,'A handle and display name are required to publish');
+        this.validateMedia(player.accountId,profile); this.validateEligible(player.accountId,profile.catalog);
+        const conflict=this.db.prepare('SELECT account_id FROM partner_handles WHERE handle=?').get(profile.handle);
+        if (conflict && conflict.account_id!==player.accountId) fail(409,'This handle is already taken');
+        this.db.prepare('INSERT OR IGNORE INTO partner_handles VALUES(?,?)').run(profile.handle,player.accountId);
+        this.db.prepare('INSERT INTO partner_profile_snapshots VALUES(?,?,?,?)').run(player.accountId,next,JSON.stringify(profile),this.store.now());
+      }
+      this.db.prepare('UPDATE partner_profiles SET version=?,published_version=? WHERE account_id=?').run(next,active?next:null,player.accountId);
+      return this.draft(player);
+    });
+  }
+  upload(player,input,checkAccess) {
+    if (!['avatar','cover'].includes(input.kind)) fail(400,'Invalid artwork type');
+    const bytes=decodeAsset(input.data,4*1024*1024), info=validatePng(bytes,4*1024*1024);
+    const id=createHash('sha256').update(JSON.stringify([player.accountId,input.kind,info.sha256])).digest('hex');
+    return this.store.transaction(()=>{
+      checkAccess(); this.assertManager(player);
+      if (!this.db.prepare('SELECT 1 FROM partner_profile_media WHERE id=?').get(id)) {
+        this.db.prepare(`DELETE FROM partner_profile_media WHERE account_id=? AND created_at<?
+          AND NOT EXISTS(SELECT 1 FROM partner_profiles p WHERE p.account_id=partner_profile_media.account_id
+            AND partner_profile_media.id IN(json_extract(p.draft,'$.avatarId'),json_extract(p.draft,'$.coverId')))
+          AND NOT EXISTS(SELECT 1 FROM partner_profile_snapshots s WHERE s.account_id=partner_profile_media.account_id
+            AND partner_profile_media.id IN(json_extract(s.profile,'$.avatarId'),json_extract(s.profile,'$.coverId')))`).run(player.accountId,this.store.now()-86400000);
+        const size=this.db.prepare('SELECT COALESCE(sum(length(bytes)),0) n FROM partner_profile_media WHERE account_id=?').get(player.accountId).n;
+        if(size+bytes.length>64*1024*1024) fail(409,'Partner artwork storage limit reached');
+        this.db.prepare('INSERT INTO partner_profile_media VALUES(?,?,?,?,?)').run(id,player.accountId,input.kind,bytes,this.store.now());
+      }
+      return this.privateMedia(player,id);
+    });
+  }
+  privateMedia(player,id) {
+    this.assertManager(player);
+    const row=this.db.prepare('SELECT bytes FROM partner_profile_media WHERE id=? AND account_id=?').get(id,player.accountId);
+    if(!row) fail(404,'Artwork not found');
+    return {id,url:'/v1/partner/media/'+id,dataUrl:'data:image/png;base64,'+Buffer.from(row.bytes).toString('base64')};
+  }
+  publicMedia(id) {
+    const row=this.db.prepare(`SELECT m.bytes FROM partner_profile_media m JOIN live_partner_profiles p ON p.account_id=m.account_id
+      WHERE m.id=? AND m.id IN(json_extract(p.profile,'$.avatarId'),json_extract(p.profile,'$.coverId'))`).get(id);
+    if(!row) fail(404,'Artwork not found');
+    return Buffer.from(row.bytes);
+  }
+  library(player) {
+    this.assertManager(player);
+    return this.db.prepare(`SELECT c.*,a.availability FROM capes c JOIN partner_approved_revisions a ON a.revision_id=c.current_revision
+      WHERE c.published=1 AND a.account_id=? ORDER BY c.name,c.id`).all(player.accountId);
+  }
+  list(query,cursor) {
+    if (query.length>100 || cursor.length>32) fail(400,'Invalid partner search');
+    return this.db.prepare(`SELECT * FROM live_partner_profiles
+      WHERE json_extract(profile,'$.handle')>? AND (instr(lower(json_extract(profile,'$.displayName')),?) OR instr(json_extract(profile,'$.handle'),?))
+      ORDER BY json_extract(profile,'$.handle') LIMIT 25`).all(cursor,query.toLowerCase(),query.toLowerCase());
+  }
+  resolve(key,byId) {
+    if(byId) {
+      const rows=this.db.prepare(`SELECT p.* FROM live_partner_profiles p WHERE p.public_id=? OR EXISTS(
+        SELECT 1 FROM cape_partner_credits credit JOIN partner_approved_revisions a ON a.revision_id=credit.revision_id
+        WHERE a.account_id=p.account_id AND credit.partner_id=?) ORDER BY (p.public_id=?) DESC LIMIT 2`).all(key,key.replaceAll('-',''),key);
+      if (!rows.length || (rows.length>1 && rows[0].public_id!==key)) fail(404,'Partner page unavailable');
+      return rows[0];
+    }
+    const row=this.db.prepare('SELECT p.* FROM live_partner_profiles p JOIN partner_handles h ON h.account_id=p.account_id WHERE h.handle=?').get(key.toLowerCase());
+    if(!row) fail(404,'Partner page unavailable');
+    return row;
+  }
+  publicProfile(row,describe,summary=false) {
+    const data=JSON.parse(row.profile), approved=this.db.prepare(`SELECT c.* FROM capes c JOIN listed_partner_capes l ON l.cape_id=c.id WHERE l.public_id=?`).all(row.public_id);
+    const byId=new Map(approved.map(item=>[item.id,item]));
+    const catalog=data.catalog.filter(id=>byId.has(id)),featuredId=catalog.includes(data.featuredId)?data.featuredId:catalog[0]??null;
+    const media=id=>id?this.store.publicUrl+'/v1/partners/media/'+id:null;
+    const contentRevision=createHash('sha256').update(JSON.stringify([row.published_version,...catalog.map(id=>byId.get(id).current_revision)])).digest('hex');
+    return {...data,partnerId:row.public_id,contentRevision,avatarUrl:media(data.avatarId),coverUrl:media(data.coverId),catalog,featuredId,
+      items:(summary ? (featuredId?[featuredId]:[]) : catalog).map(id=>describe(byId.get(id)))};
+  }
+  asset(capeId,revision,kind) {
+    const row=this.db.prepare(`SELECT o.bytes FROM listed_partner_capes l JOIN capes c ON c.id=l.cape_id
+      JOIN objects o ON o.revision=c.current_revision WHERE c.id=? AND c.current_revision=? AND o.path=?`).get(capeId,revision,capeId+'/'+revision+'/'+kind+'.png');
+    if(!row) fail(404,'Asset unavailable');
+    return Buffer.from(row.bytes);
+  }
+  description(cape) {
+    const row=this.db.prepare('SELECT record FROM revisions WHERE id=? AND cape_id=?').get(cape.current_revision,cape.id);
+    if(!row) fail(404,'Revision unavailable');
+    const r=JSON.parse(row.record), base=this.store.publicUrl+'/v1/partners/assets/'+cape.id+'/'+r.id+'/';
+    return {id:cape.id,capeId:cape.id,type:'cloak',name:r.name,revision:r.id,textureRevision:r.id,textureUrl:base+'cape',
+      textureSha256:r.texture_sha256,width:r.width,height:r.height,elytraUrl:r.elytra_path?base+'elytra':null,
+      elytraSha256:r.elytra_sha256,elytraWidth:r.elytra_width,elytraHeight:r.elytra_height,animation:null};
+  }
+}

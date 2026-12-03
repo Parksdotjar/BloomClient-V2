@@ -36,6 +36,7 @@ export async function verifyMinecraft(token) {
 export function createCosmeticsApi({ store, owners = [], verify = verifyMinecraft, verifyJoin = verifyMinecraftJoin, now = Date.now, studioPasswordHash = '' } = {}) {
   const enabled = !!store;
   const partners = store?.db && createPartnerCapes(store);
+  store?.partnerPages?.migrateLegacyApprovals();
   const ownerSet = new Set(owners.map(uuid));
   const rates = new Map(), studioSessions = new Map();
   const json = (res,status,data) => { res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','x-content-type-options':'nosniff'}); res.end(JSON.stringify(data)); };
@@ -84,10 +85,15 @@ export function createCosmeticsApi({ store, owners = [], verify = verifyMinecraf
     const r = await store.revision(cape.current_revision);
     if (!r) throw new ApiError(503,'revision_unavailable');
     return { id:cape.id, capeId:cape.id, name:cape.name, textureRevision:r.id, textureUrl:await store.lease(r.texture_path),
+      ...(cape.partner_id ? {partner:{id:cape.partner_id,name:cape.partner_name}} : {}),
       textureSha256:r.texture_sha256, width:r.width,height:r.height,
       elytraUrl:r.elytra_path ? await store.lease(r.elytra_path) : null, elytraSha256:r.elytra_sha256 || null,
       elytraWidth:r.elytra_width || null, elytraHeight:r.elytra_height || null,
       animation:r.animation ? {...r.animation,revision:r.id,atlasUrl:await store.lease(r.atlas_path)} : null };
+  };
+  const describePublic=async cape=>{
+    if (!store.partnerPages || !store.db.prepare('SELECT 1 FROM listed_partner_capes WHERE cape_id=?').get(cape.id))return describe(cape);
+    return {...store.partnerPages.description(cape),...(cape.partner_id?{partner:{id:cape.partner_id,name:cape.partner_name}}:{})};
   };
   return { enabled,
     async authenticateGameSession(request) {
@@ -100,21 +106,77 @@ export function createCosmeticsApi({ store, owners = [], verify = verifyMinecraf
       return { uuid:session.uuid, expiresAt, sessionKey };
     },
     async checkReadiness() { if (enabled) await store.checkReadiness(); }, async handle(request,response,pathname,url,social) {
+    if (store?.partnerPages && /^\/v1\/(?:partners?(?:\/|$)|capes(?:\/|$)|cosmetics\/me$)/.test(pathname)) {
+      try {store.partnerPages.bindIdentity(social?.database);}
+      catch {json(response,503,{error:'partner_identity_unavailable'});return true;}
+    }
+    if (pathname==='/v1/partners' || pathname.startsWith('/v1/partners/')) {
+      try {
+        if (request.method!=='GET') throw new ApiError(405,'method_not_allowed');
+        limit('public-partners:'+clientIp(request),300);
+        const pages=store?.partnerPages;
+        if(!pages) throw new ApiError(503,'partner_service_unavailable');
+        const parts=pathname.split('/').slice(3);
+        if (parts[0]==='media' || parts[0]==='assets') {
+          const bytes=parts[0]==='media' && parts.length===2 ? pages.publicMedia(parts[1]) :
+            parts[0]==='assets' && parts.length===4 && ['cape','elytra'].includes(parts[3]) ? pages.asset(...parts.slice(1)) : null;
+          if(!bytes) throw new ApiError(404,'asset_unavailable');
+          response.writeHead(200,{'content-type':'image/png','content-length':bytes.length,'cache-control':'no-store','x-content-type-options':'nosniff','access-control-allow-origin':'*'});response.end(bytes);
+        } else {
+          const result=store.transaction(()=>{
+            const describe=entry=>pages.description(entry);
+            if (!parts.length) {
+              const rows=pages.list(url.searchParams.get('q')?.trim()??'',url.searchParams.get('cursor')??'');
+              const items=rows.slice(0,24).map(row=>pages.publicProfile(row,describe,true));
+              return {items,nextCursor:rows.length>items.length?items.at(-1).handle:null};
+            }
+            const byId=parts[0]==='by-id' && parts.length===2;
+            if (!byId && parts.length!==1) throw new ApiError(404,'partner_not_found');
+            return pages.publicProfile(pages.resolve(parts.at(-1),byId),describe);
+          },true);
+          json(response,200,result);
+        }
+      } catch(e) { json(response,e.status||503,{error:e.status?e.message:'Partner pages unavailable'}); }
+      return true;
+    }
     if (pathname.startsWith('/v1/partner/')) {
       try {
         limit(`partner-ip:${clientIp(request)}`,240);
         if (!social?.partnerIdentity) throw new ApiError(503,'partner_service_unavailable');
-        const player = social.partnerIdentity(request);
+        const native=!!request.headers.authorization;
+        const player = native ? social.partnerIdentity(request) : await social.partnerBrowserIdentity?.(request,url);
         if (!player) throw new ApiError(401,'minecraft_sign_in_required');
-        if (pathname === '/v1/partner/session' && request.method === 'GET') json(response,200,player);
+        if (pathname === '/v1/partner/session' && request.method === 'GET') json(response,200,{...player,partnerSystemVersion:1});
         else {
           if (player.role !== 'Partner' || !player.canOpenStudio) throw new ApiError(403,'partner_access_required');
           if (!partners) throw new ApiError(503,'partner_service_unavailable');
           limit(`partner:${request.method === 'GET' ? 'read' : 'write'}:${player.uuid}`,request.method === 'GET' ? 180 : 30);
-          json(response,200,await partners.partnerRequest(request,pathname,player,() => {
-            const current = social.partnerIdentity(request);
-            if (current?.uuid !== player.uuid || current.role !== 'Partner' || !current.canOpenStudio) throw new ApiError(403,'partner_access_required');
-          }));
+          const checkAccess=()=>{
+            if(!native && social.checkPartnerBrowserGrant(player)) return;
+            // Recheck the same grant under the catalog transaction without writing
+            // session activity through a second connection to the attached database.
+            const current = native && social.partnerIdentity(request,false);
+            if (!current || current.uuid!==player.uuid || current.accountId!==player.accountId || current.role!=='Partner' || !current.canOpenStudio) throw new ApiError(403,'partner_access_required');
+          };
+          const input=async limit=>{
+            const body=await readBody(request,limit);
+            if(body.expectedAccountId!==undefined && body.expectedAccountId!==player.accountId)throw new ApiError(409,'active_account_changed');
+            return body;
+          };
+          const pages=store.partnerPages;
+          const method=request.method;
+          let result;
+          if(pathname==='/v1/partner/profile' && method==='GET') result=pages.draft(player);
+          else if(pathname==='/v1/partner/profile' && method==='PUT') result=pages.save(player,await input(24000),checkAccess);
+          else if(['/v1/partner/profile/publish','/v1/partner/profile/unpublish'].includes(pathname) && method==='POST') {
+            result=pages.publish(player,await input(1024),pathname.endsWith('/publish'),checkAccess);
+          } else if(pathname==='/v1/partner/media' && method==='POST') result=pages.upload(player,await input(6*1024*1024),checkAccess);
+          else if(/^\/v1\/partner\/media\/[a-f0-9]{64}$/.test(pathname) && method==='GET') result=pages.privateMedia(player,pathname.split('/').at(-1));
+          else if(pathname==='/v1/partner/library' && method==='GET') {
+            const items=pages.library(player);
+            result={items:await Promise.all(items.map(async row=>({...await describe(row),type:'cloak',revision:row.current_revision,availability:row.availability})))};
+          } else result=await partners.partnerRequest(request,pathname,player,checkAccess);
+          json(response,200,result);
         }
       } catch(e) { json(response,e.status||503,{error:e.status?e.message:'Partner workspace unavailable'}); }
       return true;
@@ -123,6 +185,16 @@ export function createCosmeticsApi({ store, owners = [], verify = verifyMinecraf
     try {
       if (!enabled) throw new ApiError(503,'cosmetics_not_configured');
       const method = request.method;
+      let browserAccount;
+      const playerFor=async(expectedAccount)=>{
+        if(request.headers.authorization || !social?.partnerBrowserIdentity) return identity(request);
+        const browser=await social.partnerBrowserIdentity(request,url);
+        if(!browser) throw new ApiError(401,'sign_in_required');
+        if(!browser.uuid) throw new ApiError(403,browser.requiresPlayerSelection?'choose_linked_player':'player_link_required');
+        if(expectedAccount!==undefined && expectedAccount!==browser.accountId)throw new ApiError(409,'active_account_changed');
+        browserAccount=browser.accountId;
+        return uuid(browser.uuid);
+      };
       const scope = pathname.startsWith("/v1/admin/") ? "admin" : method === "GET" ? "public" : "mutation";
       limit(`${scope}:${clientIp(request)}`, scope === "public" ? 240 : 60);
       if (pathname === '/v1/cosmetics/auth/challenge' && method === 'POST') {
@@ -159,9 +231,9 @@ export function createCosmeticsApi({ store, owners = [], verify = verifyMinecraf
         response.end(bytes);
       } else if (pathname === '/v1/capes' && method === 'GET') {
         const capes = await store.catalog();
-        json(response,200,{items:await Promise.all(capes.map(describe))});
+        json(response,200,{items:await Promise.all(capes.map(describePublic))});
       } else if (pathname === '/v1/capes/locker' && method === 'GET') {
-        const player = await identity(request);
+        const player = await playerFor();
         if(!store.locker)throw new ApiError(503,'locker_unavailable');
         const capes = await store.locker(player);
         json(response,200,{items:await Promise.all(capes.map(describe))});
@@ -169,17 +241,15 @@ export function createCosmeticsApi({ store, owners = [], verify = verifyMinecraf
         if(!store.shop)throw new ApiError(503,'shop_unavailable');
         const player=request.headers.authorization ? await identity(request) : null;
         const capes=await store.shop(player),featured=await store.featuredCape();
-        json(response,200,{items:await Promise.all(capes.map(async cape=>({...await describe(cape),owned:!!cape.owned}))),featuredId:capes.some(c=>c.id===featured)?featured:null});
+        json(response,200,{items:await Promise.all(capes.map(async cape=>({...await describePublic(cape),owned:!!cape.owned}))),featuredId:capes.some(c=>c.id===featured)?featured:null});
       } else if (pathname === '/v1/capes/claim' && method === 'POST') {
-        const player=await identity(request);limit(`claim:${player}`,30);
+        const body=await readBody(request,1024),player=await playerFor(body.expectedAccountId);limit(`claim:${player}`,30);
         if(!store.claimCape)throw new ApiError(503,'shop_unavailable');
-        const body=await readBody(request,1024);
-        json(response,200,await store.claimCape(player,assetId(body?.capeId)));
+        json(response,200,await store.claimCape(player,assetId(body?.capeId),browserAccount));
       } else if (pathname === '/v1/capes/redeem' && method === 'POST') {
-        const player = await identity(request); limit(`redeem:${player}`,10);
+        const body=await readBody(request,1024), player = await playerFor(body.expectedAccountId); limit(`redeem:${player}`,10);
         if(!store.redeemCode)throw new ApiError(503,'redemption_unavailable');
-        const body=await readBody(request,1024);
-        json(response,200,await store.redeemCode(player,body?.code));
+        json(response,200,await store.redeemCode(player,body?.code,browserAccount));
       } else if (pathname === '/v1/capes/equipped' && method === 'GET') {
         const ids = [...new Set((url.searchParams.get('uuids') || '').split(',').map(uuid))];
         requireValue(ids.length > 0 && ids.length <= 100,'invalid_batch');
@@ -199,12 +269,12 @@ export function createCosmeticsApi({ store, owners = [], verify = verifyMinecraf
         }
         json(response,200,{items});
       } else if (pathname === '/v1/capes/equipped' && method === 'PUT') {
-        const player = await identity(request), body = await readBody(request);
+        const body = await readBody(request), player = await playerFor(body.expectedAccountId);
         const id = body.capeId === null ? null : assetId(body.capeId);
         if (id && !(await store.cape(id))?.published) throw new ApiError(404,'cape_unavailable');
-        await store.equip(player,id); json(response,200,{uuid:player,capeId:id});
+        await store.equip(player,id,browserAccount); json(response,200,{uuid:player,capeId:id});
       } else if (pathname === '/v1/cosmetics/me' && method === 'GET') {
-        const player = await identity(request), p = (await store.players([player]))[0];
+        const player = await playerFor(), p = (await store.players([player]))[0];
         json(response,200,{uuid:player,capeId:p?.cape_id && (!store.canUseCape || await store.canUseCape(player,p.cape_id)) ? p.cape_id : null,badgeVisible:p?.badge_visible !== false,canPublish:ownerSet.has(player)});
       } else if (pathname === '/v1/cosmetics/badge' && method === 'PUT') {
         const player = await identity(request), body = await readBody(request);
@@ -255,7 +325,7 @@ export function createCosmeticsApi({ store, owners = [], verify = verifyMinecraf
         const info = await describe(cape); json(response,200,{url:info.textureUrl,revision:info.textureRevision,sha256:info.textureSha256});
       } else throw new ApiError(404,'not_found');
     } catch (error) {
-      const expected = error instanceof ApiError || error instanceof MinecraftProofError;
+      const expected = error instanceof ApiError || error instanceof MinecraftProofError || [401,403].includes(error.status);
       json(response,expected ? error.status : 503,{error:expected ? error.message : 'cosmetics_unavailable'});
     }
     return true;

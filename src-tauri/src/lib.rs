@@ -36,6 +36,7 @@ mod workspace_publication;
 mod workspace_player;
 mod workspace_install;
 mod player_links;
+mod published_partners;
 mod social;
 mod ask_delight;
 
@@ -5560,6 +5561,7 @@ pub fn run() {
             workspace_publication::publish_workspace_release,
             workspace_publication::restore::restore_workspace_release,
             player_links::take_workspace_player_links,
+            published_partners::published_partners,
             workspace_player::preview_player_pack,
             workspace_install::install_followed_pack,
             workspace_install::get_followed_pack,

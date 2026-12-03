@@ -30,13 +30,15 @@ test('Partner drafts stay scoped and private until the owner approves the submit
  const owner='a'.repeat(32), player='00000000-0000-0000-0000-000000000001',other='00000000-0000-0000-0000-000000000002';
  const admin=createCapeAdmin({store,ownerUuid:owner,authorize:async req=>{
    if(req.headers.authorization!=='Bearer owner')throw Object.assign(new Error('owner only'),{status:403});
+   return 'verified-owner-account';
  }});
- let allowed=true;
- const publicApi=createCosmeticsApi({store});
+ let allowed=true,playerName='Player';
+ const viewer=other.replaceAll('-','');
+ const publicApi=createCosmeticsApi({store,verifyJoin:async()=>({id:viewer,name:'Viewer'})});
  const social={partnerIdentity(req){
    const token=req.headers.authorization;
    if(!['Bearer partner','Bearer other','Bearer member'].includes(token))return null;
-   return {uuid:token==='Bearer other'?other:player,name:'Player',role:token==='Bearer member'?'User':'Partner',canOpenStudio:token!=='Bearer member'&&allowed};
+   return {uuid:token==='Bearer other'?other:player,accountId:token==='Bearer other'?'another-website-account':'verified-partner-account',name:playerName,role:token==='Bearer member'?'User':'Partner',canOpenStudio:token!=='Bearer member'&&allowed};
  }};
  const server=http.createServer(async(req,res)=>{
    const url=new URL(req.url,'http://localhost');
@@ -47,7 +49,8 @@ test('Partner drafts stay scoped and private until the owner approves the submit
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  t.after(()=>{server.close();store.close();rmSync(directory,{recursive:true,force:true});});
  const call=async(route,method='GET',body,token='partner')=>{
-   const r=await fetch('http://127.0.0.1:'+server.address().port+route,{method,headers:{'content-type':'application/json',authorization:'Bearer '+token},body:body&&JSON.stringify(body)});
+   const headers={'content-type':'application/json',...(token ? {authorization:'Bearer '+token} : {})};
+   const r=await fetch('http://127.0.0.1:'+server.address().port+route,{method,headers,body:body&&JSON.stringify(body)});
    return {status:r.status,data:await r.json()};
  };
  const id='10000000-0000-4000-8000-000000000001', route='/v1/partner/capes/'+id,queue='/v1/owner/content/partner-capes';
@@ -81,11 +84,62 @@ test('Partner drafts stay scoped and private until the owner approves the submit
  assert.equal((await call(route+'/codes','POST',code,'other')).status,404);
  assert.equal((await call(route+'/codes','POST',code)).data.maxUses,50);
  assert.equal((await call(route+'/codes','GET')).data.items.length,1);
+ const shop=async()=>(await call('/v1/capes/shop','GET',null,null)).data.items;
+ const viewerAccess=await cosmeticsAccess(call,viewer,'Viewer');
+ const locker=async()=>(await call('/v1/capes/locker','GET',null,viewerAccess)).data.items;
+ assert.deepEqual(await shop(),[],'An approved code-only cloak has no public listing or partner credit');
+ assert.deepEqual(await locker(),[]);
+ assert.equal((await call('/v1/capes/redeem','POST',{code:code.code},viewerAccess)).status,200);
+ const credit={id:player.replaceAll('-',''),name:'Player'};
+ assert.deepEqual((await locker())[0].partner,credit);
+ // A release predating credits retains enough history to recover this approved revision.
+ store.db.prepare('DELETE FROM cape_partner_credits').run();
+ store.db.prepare("DELETE FROM cape_migrations WHERE id='approved-partner-credits-v1'").run();
+ createCosmeticsApi({store});
+ assert.deepEqual((await locker())[0].partner,credit);
  allowed=false;assert.equal((await call(route+'/codes','POST',code)).status,403);
  assert.equal((await call('/v1/partner/session')).data.canOpenStudio,false);
  allowed=true;
- assert.equal((await call(route,'PUT',{...body,expectedVersion:6,name:'Private update'})).data.status,'draft');
+ playerName='Renamed';
+ const publicDraft={...body,expectedVersion:6,name:'Private update',requiresCode:false,shopListed:true,partner:{id:other,name:'Spoofed'}};
+ assert.equal((await call(route,'PUT',publicDraft)).data.status,'draft');
  assert.equal((await store.cape(id)).name,'Revised');
+ assert.deepEqual((await locker())[0].partner,credit,'New draft identity cannot change an approved credit');
+ assert.deepEqual(await shop(),[]);
+ await call(route+'/submit','POST',{expectedVersion:7});
+ await call(queue+'/'+id+'/request-changes','POST',{expectedVersion:8,feedback:'Try a new hem'},'owner');
+ assert.deepEqual(await shop(),[]);
+ assert.deepEqual((await locker())[0].partner,credit);
+ await call(route,'PUT',{...publicDraft,expectedVersion:9,name:'Cloud'});
+ const requested=await call(route+'/submit','POST',{expectedVersion:10,availability:'public_catalog'});
+ assert.equal(requested.data.availability,'public_catalog');
+ assert.equal((await call(route+'/submit','POST',{expectedVersion:10,availability:'code_only'})).status,409);
+ // An interrupted recovery of the mutable draft must not change the bytes the reviewer sees.
+ store.db.prepare('UPDATE partner_cape_drafts SET texture=? WHERE id=?').run(png(64,32,true),id);
+ const reviewed=(await call(queue+'/'+id,'GET',null,'owner')).data;
+ assert.equal(reviewed.texture,publicDraft.texture);
+ assert.equal(reviewed.live.name,'Revised');
+ assert.equal(reviewed.live.availability,'code_only');
+ const decision=queue+'/'+id+'/approve';
+ assert.equal((await call(decision,'POST',{expectedVersion:11},'owner')).status,409);
+ assert.equal((await call(decision,'POST',{expectedVersion:11,manifestHash:'wrong'},'owner')).status,409);
+ const approvedPublic=await call(decision,'POST',{expectedVersion:11,manifestHash:reviewed.manifestHash},'owner');
+ assert.equal(approvedPublic.status,200);
+ assert.equal(approvedPublic.data.approvedAvailability,'public_catalog');
+ assert.deepEqual(await shop(),[],'Approval alone does not list the cosmetic');
+ const owned=(await locker())[0];
+ assert.equal(owned.name,'Cloud');
+ assert.deepEqual(owned.partner,{...credit,name:'Renamed'});
+ assert.ok(!('partnerUuid' in owned) && !('feedback' in owned) && !('codes' in owned));
+ const audit=(await call(queue+'/'+id,'GET',null,'owner')).data.history;
+ assert.equal(audit[0].reviewerId,'verified-owner-account');
+ assert.equal(audit[0].manifestHash,reviewed.manifestHash);
+ const ownerEdit=await call('/v1/owner/content/capes/publish','POST',{...publicDraft,name:'Cloud',capeId:id,expectedRevision:approvedPublic.data.revision},'owner');
+ assert.equal(ownerEdit.status,201);
+ assert.equal((await shop())[0].partner,undefined,'An independent owner revision does not inherit credit');
+ store.db.prepare("DELETE FROM cape_migrations WHERE id='approved-partner-credits-v1'").run();
+ createCosmeticsApi({store});
+ assert.equal((await shop())[0].partner,undefined,'Legacy inference cannot credit identical owner artwork');
 });
 test('admin publishes into the existing live catalog and equipped-player flow',async t=>{
  const directory=mkdtempSync(join(tmpdir(),'bloom-admin-capes-'));

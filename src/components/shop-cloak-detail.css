@@ -1,0 +1,43 @@
+.cloak-inspector {
+  min-width: 0; container-type: inline-size; color: var(--text);
+  padding: clamp(12px,1.7cqw,20px); border: 1px solid var(--cosmetic-line); border-radius: 14px;
+  background: var(--cosmetic-panel); backdrop-filter: var(--cosmetic-glass);
+}
+.cloak-inspector button { font-family: inherit; }
+.cloak-inspector-back, .cloak-inspector-credit {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 32px;
+  border: 0; background: transparent; color: var(--muted); padding: 0 4px;
+  font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.cloak-inspector :is(.cloak-inspector-back,.cloak-inspector-credit):hover { color: var(--text); }
+.cloak-inspector button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.cloak-inspector-layout {
+  display: grid; grid-template-columns: minmax(170px,.8fr) minmax(240px,1.4fr);
+  gap: clamp(20px,4cqw,54px); align-items: start; padding-top: 14px;
+}
+.cloak-inspector-info { padding: 16px 0; min-width: 0; }
+.cloak-inspector-type { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; }
+.cloak-inspector-info h2 { margin: 8px 0 0; color: var(--text); font-size: clamp(22px,3cqw,32px); line-height: 1.12; overflow-wrap: anywhere; }
+.cloak-inspector-credit { padding-inline: 0; max-width: 100%; overflow-wrap: anywhere; }
+.cloak-inspector-specs { margin: 24px 0 18px; font-size: 12px; }
+.cloak-inspector-specs div { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.cloak-inspector-specs dt, .cloak-inspector-hint { color: var(--muted); }
+.cloak-inspector-specs dd { margin: 0; font-weight: 600; }
+.cloak-inspector-info .shop-claim { min-height: 34px; padding: 6px 12px; font-size: 13px; font-weight: 650; cursor: pointer; }
+.cloak-inspector-info .shop-claim:disabled { cursor: default; }
+.cloak-inspector-stage {
+  position: relative; isolation: isolate; min-width: 0; overflow: hidden;
+  display: grid; place-items: center; background: var(--cosmetic-art); border: 1px solid var(--cosmetic-line); border-radius: 10px;
+}
+.cloak-preview-modes { display: flex; gap: 2px; margin: 12px 0 0; z-index: 1; padding: 3px; background: var(--cosmetic-card); border: 1px solid var(--cosmetic-line); border-radius: 8px; }
+.cloak-preview-modes button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; font-size: 12px; }
+.cloak-preview-modes button[aria-pressed=true] { background: var(--control); color: var(--text); }
+.cloak-inspector-object { display: grid; place-items: center; width: 100%; height: clamp(270px,48vh,430px); margin: 4px 0 28px; }
+.cloak-inspector-object .cape-preview { min-height: 0; grid-template: minmax(0,1fr) / minmax(0,1fr); }
+.cloak-inspector-object .cape-preview canvas { max-width: 100%; width: auto !important; height: 100% !important; aspect-ratio: 32 / 43; }
+.cloak-inspector-hint { position: absolute; bottom: 8px; margin: 0; font-size: 11px; }
+@container (max-width: 520px) {
+  .cloak-inspector-layout { grid-template-columns: 1fr; gap: 12px; }
+  .cloak-inspector-info { padding: 0; }
+  .cloak-inspector-specs { margin: 10px 0; }
+}

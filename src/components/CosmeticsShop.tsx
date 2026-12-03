@@ -1,81 +1,172 @@
-import { useEffect, useRef, useState } from "react";
-import { ArrowRightIcon as ArrowRight, CircleNotchIcon as LoaderCircle, PlusIcon as Plus, ArrowClockwiseIcon as RotateCw, MagnifyingGlassIcon as Search, TShirtIcon as Shirt } from "@phosphor-icons/react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  ArrowLeftIcon, ArrowRightIcon, ArrowClockwiseIcon, CircleNotchIcon, MagnifyingGlassIcon,
+  PlusIcon, StackIcon, XIcon,
+} from "@phosphor-icons/react";
 import { invoke } from "../services/invoke";
-import { CapeDisplay } from "./CapeDisplay";
-import type { CapeAnimation } from "./CapePreview";
+import { WingPreview } from "./WingPreview";
+import { CloakThumbnail } from "./CloakThumbnail";
+import { rememberGalleryPosition } from "./gallery-position";
+import { ShopCloakDetail } from "./ShopCloakDetail";
+import { shopCategories, type ModelCategory, type ShopCategory } from "./locker-sections";
+import { useShopCatalog, type ShopOffer, type ShopCloak } from "./shop-catalog";
 import "./cosmetics-shop.css";
 
-type ShopCape = { id: string; name: string; textureUrl: string; textureRevision: string; animation?: CapeAnimation | null; owned: boolean };
-type Catalog = { items: ShopCape[]; featuredId: string | null; offline?: boolean };
-const cache = new Map<string, Catalog>();
-window.addEventListener("bloom-clear-transient-caches", () => cache.clear());
-
-export function CosmeticsShop({ accountId, motion, onAdded, onOpenLocker, onNotify }: {
-  accountId?: string; motion: boolean; onAdded: (id: string) => void; onOpenLocker: (id: string) => void;
+type Props = {
+  accountId?: string; modelAccountId?: string; motion: boolean; onPartner: (id: string) => void;
+  browse: { query: string; category: ShopCategory | "All"; page: number };
+  onAdded: (id: string) => void; onOpenLocker: (id: string) => void;
   onNotify: (message: string, kind?: "success" | "error") => void;
-}) {
-  const key = accountId || "public";
-  const [catalog, setCatalog] = useState<Catalog | null>(() => cache.get(key) || null);
-  const [error, setError] = useState("");
-  const [refreshing, setRefreshing] = useState(false), [pending, setPending] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const alive = useRef(true), fetching = useRef(false), claiming = useRef(false), generation = useRef(0);
-  const refresh = async () => {
-    if (fetching.current || claiming.current) return;
-    const current = ++generation.current;
-    fetching.current = true; setRefreshing(true);
-    try {
-      const result = await invoke<Catalog>("cosmetics_request", { method: "GET", path: "/v1/capes/shop", accountId: accountId ?? null, body: null });
-      if (alive.current && generation.current === current) { cache.set(key, result); setCatalog(result); setError(""); }
-    } catch (reason) { if (alive.current && generation.current === current) setError(String(reason)); }
-    finally { if (generation.current === current) { fetching.current = false; if (alive.current) setRefreshing(false); } }
-  };
+  renderModelShelf: (category: ModelCategory, id: string) => ReactNode;
+};
+type Route = { type: "catalog" } | { type: "item"; id: string; category: ShopCategory };
+function ModelArtwork({ item, motion }: { item: Exclude<ShopOffer, ShopCloak>; motion: boolean }) {
+  const host = useRef<HTMLSpanElement>(null);
+  const [visible, setVisible] = useState(false);
   useEffect(() => {
-    alive.current = true; fetching.current = false; void refresh();
-    const update = () => { if (!document.hidden) void refresh(); };
-    const timer = window.setInterval(update, 15000);
-    window.addEventListener("focus", update);
-    return () => { alive.current = false; ++generation.current; window.clearInterval(timer); window.removeEventListener("focus", update); };
-  }, [accountId]);
-  const add = async (cape: ShopCape) => {
-    if (!accountId || claiming.current || catalog?.offline) return;
-    claiming.current = true; ++generation.current; fetching.current = false; setRefreshing(false); setPending(cape.id);
+    if (!host.current) return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        setVisible(true);
+        observer.disconnect();
+      }
+    }, { rootMargin: "120px" });
+    observer.observe(host.current);
+    return () => observer.disconnect();
+  }, []);
+  return <span className="store-model-art" ref={host}>
+    {visible && <WingPreview item={item} colors={item.configured ?? item.defaults} motion={motion} cosmeticOnly/>}
+  </span>;
+}
+
+function Artwork({ item, motion }: { item: ShopOffer; motion: boolean }) {
+  if (item.category === "Cloaks") return <CloakThumbnail texture={item.textureUrl}/>;
+  return <ModelArtwork item={item} motion={motion}/>;
+}
+
+function Store({ accountId, modelAccountId, motion, onAdded, onOpenLocker, onNotify, renderModelShelf, onPartner, browse }: Props) {
+  const [history, setHistory] = useState<Route[]>([{ type: "catalog" }]);
+  const route = history[history.length - 1];
+  const [category, setCategory] = useState<ShopCategory | "All">(browse.category);
+  const [query, setQuery] = useState(browse.query);
+  const [requestedPage, setPage] = useState(browse.page);
+  useEffect(() => { Object.assign(browse, { query, category, page: requestedPage }); }, [browse, query, category, requestedPage]);
+  const [pending, setPending] = useState<string | null>(null);
+  const claimLock = useRef(false);
+  const alive = useRef(true);
+  const surface = useRef<HTMLDivElement>(null);
+  const returnFocus = useRef<(string | undefined)[]>([]);
+  const changedRoute = useRef(false);
+  const restorePosition = useRef<(() => void) | undefined>(undefined);
+  const nextFocus = useRef<string | undefined>(undefined);
+  const { pages, errors, busy, refresh, markOwned } = useShopCatalog(accountId, modelAccountId);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  useEffect(() => {
+    if (!changedRoute.current) return;
+    changedRoute.current = false;
+    const target = nextFocus.current && surface.current?.querySelector<HTMLElement>('[data-store-link="' + CSS.escape(nextFocus.current) + '"]');
+    if (target) { target.focus({ preventScroll: true }); restorePosition.current?.(); restorePosition.current = undefined; }
+    else if (surface.current) {
+      surface.current.focus({ preventScroll: true });
+      surface.current.scrollIntoView({ block: "nearest" });
+    }
+  }, [history]);
+  function navigate(next: Route) {
+    if (document.activeElement instanceof HTMLElement) restorePosition.current = rememberGalleryPosition(document.activeElement);
+    returnFocus.current.push(document.activeElement instanceof HTMLElement ? document.activeElement.dataset.storeLink : undefined);
+    nextFocus.current = undefined;
+    changedRoute.current = true;
+    setHistory(old => [...old, next]);
+  }
+  function back() {
+    if (history.length <= 1) return;
+    nextFocus.current = returnFocus.current.pop();
+    changedRoute.current = true;
+    if (route.type === "item" && route.category !== "Cloaks") refresh();
+    setHistory(old => old.slice(0, -1));
+  }
+
+  async function add(item: ShopCloak) {
+    if (!accountId || claimLock.current || pages.cloaks?.offline || errors.cloaks) return;
+    claimLock.current = true;
+    setPending(item.id);
     try {
-      await invoke("cosmetics_request", { method: "POST", path: "/v1/capes/claim", accountId, body: { capeId: cape.id } });
-      if (!alive.current) return;
-      setCatalog(old => {
-        if (!old) return old;
-        const next = { ...old, items: old.items.map(item => item.id === cape.id ? { ...item, owned: true } : item) };
-        cache.set(key, next); return next;
-      });
-      onAdded(cape.id);
-    } catch (reason) { if (alive.current) onNotify(String(reason), "error"); }
-    finally { claiming.current = false; if (alive.current) setPending(null); }
-  };
-  const action = (cape: ShopCape, featured = false) => <button className={`shop-claim ${cape.owned ? "owned" : ""} ${featured ? "featured-action" : ""}`}
-    aria-label={cape.owned ? `Open ${cape.name} in Locker` : `Add ${cape.name} to Locker`}
-    disabled={!!pending || (!cape.owned && (!accountId || !!catalog?.offline))}
-    onClick={() => cape.owned ? onOpenLocker(cape.id) : void add(cape)}>
-    {pending === cape.id ? <LoaderCircle size={17} className="shop-spinner" /> : cape.owned ? null : <Plus size={17} />}
-    <span>{pending === cape.id ? "Adding…" : cape.owned ? "In Locker" : !accountId ? "Sign in to add" : "Add to Locker"}</span>
-    {featured && cape.owned && <ArrowRight size={16} />}
+      await invoke("cosmetics_request", { method: "POST", path: "/v1/capes/claim", accountId, body: { capeId: item.id } });
+      if (alive.current) { markOwned(item.id); onAdded(item.id); }
+    } catch (error) { if (alive.current) onNotify(String(error), "error"); }
+    finally { claimLock.current = false; if (alive.current) setPending(null); }
+  }
+  const action = (item: ShopCloak) => <button type="button" className="shop-claim" aria-label={item.owned ? "Open " + item.name + " in Locker" : "Add " + item.name + " to Locker"}
+    disabled={!!pending || (!item.owned && (!accountId || !!pages.cloaks?.offline || errors.cloaks))}
+    onClick={() => item.owned ? onOpenLocker(item.id) : void add(item)}>
+    {pending === item.id ? <CircleNotchIcon className="shop-spinner" size={14}/> : item.owned ? null : <PlusIcon size={14}/>}
+    {pending === item.id ? "Adding…" : item.owned ? "In Locker" : !accountId ? "Sign in to add" : "Add to Locker"}
+    {item.owned && <ArrowRightIcon size={13}/>}
   </button>;
-  const featured = catalog?.items.find(cape => cape.id === catalog.featuredId) || catalog?.items[0];
-  const items = catalog?.items.filter(cape => cape.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) || [];
-  return <div className="cosmetics-shop" aria-busy={refreshing}>
-    {(error || catalog?.offline) && <div className="shop-service-note" role="status"><span>{catalog ? "Showing saved cloaks. Reconnect to check availability." : error}</span><button onClick={() => void refresh()} disabled={refreshing}>Retry</button></div>}
-    {!catalog && !error ? <div className="locker-state" role="status"><span className="locker-state-mark loading"><Shirt size={36} /></span><h2>Loading Shop…</h2></div> : <>
-      {featured && <article className="shop-feature" aria-label={`Featured: ${featured.name}`}>
-        <div className="shop-feature-copy"><span className="shop-eyebrow">Featured cloak</span><h1>{featured.name}</h1><div className="shop-feature-actions">{action(featured, true)}<span className="shop-free">Free</span></div></div>
-        <div className="shop-feature-art"><CapeDisplay texture={featured.textureUrl} animation={featured.animation} motion={motion} size="detail" /></div>
-      </article>}
-      <section className="shop-collection" aria-label="Available cloaks">
-        <header className="shop-collection-heading"><div><h2>All cloaks</h2></div><div className="shop-collection-tools"><label className="shop-search"><Search size={16} /><input aria-label="Search Shop" placeholder="Find a cloak…" value={query} onChange={event => setQuery(event.target.value)} /></label><button className="locker-refresh" aria-label="Refresh Shop" disabled={refreshing || !!pending} onClick={() => void refresh()}><RotateCw size={16} className={refreshing ? "shop-spinner" : ""} /></button></div></header>
-        {items.length ? <div className="shop-grid">{items.map(cape => <article key={cape.id} className="shop-card">
-          <div className="shop-card-art"><CapeDisplay texture={cape.textureUrl} animation={cape.animation} motion={motion} /></div>
-          <div className="shop-card-details"><h3 title={cape.name}>{cape.name}</h3>{action(cape)}</div>
-        </article>)}</div> : <div className="shop-empty"><Shirt size={32} /><h3>{query ? "No matching cloaks" : error ? "Shop unavailable" : "No drops right now"}</h3><p>{query ? "Try a different name." : error ? "Retry when you’re back online." : "New cloaks will appear here when they’re available."}</p></div>}
+
+  const items = [...(pages.cloaks?.items ?? []), ...(pages.wings?.items ?? []), ...(pages.hats?.items ?? [])];
+  const text = query.trim().toLocaleLowerCase();
+  const filtered = items.filter(item => (category === "All" || item.category === category) &&
+    [item.name, item.category, item.partner?.name].some(value => value?.toLocaleLowerCase().includes(text)));
+  const detail = route.type === "item" ? items.find(item => item.category === route.category && item.id === route.id) : undefined;
+  const backLabel = "Back to catalog";
+  const listCount = filtered.length;
+  const pageSize = 24;
+  const pageCount = Math.ceil(listCount / pageSize);
+  const pageNumber = Math.min(requestedPage, Math.max(1, pageCount));
+  const first = (pageNumber - 1) * pageSize;
+  function changeQuery(value: string) { setQuery(value); setPage(1); }
+  const pagination = pageCount > 1 && <nav className="store-pagination" aria-label="Catalog pages">
+    <button type="button" aria-label="Previous page" title="Previous page" disabled={pageNumber === 1} onClick={() => setPage(pageNumber - 1)}><ArrowLeftIcon size={15}/></button>
+    <span aria-live="polite">{pageNumber} / {pageCount}</span>
+    <button type="button" aria-label="Next page" title="Next page" disabled={pageNumber === pageCount} onClick={() => setPage(pageNumber + 1)}><ArrowRightIcon size={15}/></button>
+  </nav>;
+  const backButton = <button type="button" className="store-back" onClick={back}><ArrowLeftIcon size={15}/>{backLabel}</button>;
+  const openItem = (item: ShopOffer) => navigate({ type: "item", id: item.id, category: item.category });
+  const sourceNames = { cloaks: "Cloaks", wings: "Wings and back items", hats: "Hats" };
+  const stale = (Object.keys(sourceNames) as (keyof typeof sourceNames)[]).filter(k => errors[k] || pages[k]?.offline);
+  const loading = !Object.keys(pages).length && !stale.length;
+  const toolbar = <div className="store-toolbar">
+    <label className="shop-search"><MagnifyingGlassIcon size={16}/><input aria-label="Search Shop"
+      placeholder="Search cosmetics or partners" value={query} onChange={event => changeQuery(event.target.value)}/>
+      {query && <button type="button" aria-label="Clear search" onClick={event => { changeQuery(""); event.currentTarget.parentElement?.querySelector("input")?.focus(); }}><XIcon size={14}/></button>}</label>
+    <button type="button" className="locker-refresh" aria-label="Refresh Shop" title="Refresh" disabled={!!busy || !!pending} onClick={refresh}><ArrowClockwiseIcon size={16} className={busy ? "shop-spinner" : ""}/></button>
+  </div>;
+
+  function grid(offers: ShopOffer[]) {
+    return <><div className="store-grid">{offers.slice(first, first + pageSize).map(item => {
+      const key = item.category + ":" + item.id;
+      return <article className="store-card" key={key}>
+        <button type="button" className="store-card-open" aria-label={"Preview " + item.name} data-store-link={key} onClick={() => openItem(item)}>
+          <span className="store-card-art cosmetic-preview-surface"><Artwork item={item} motion={motion}/></span>
+          <span className="store-card-type">{item.category}</span><strong>{item.name}</strong>
+        </button>
+        {item.partner && <button className="store-byline" type="button" aria-label={"View " + item.partner.name + "'s partner page"} data-store-link={"by:" + key} onClick={() => onPartner(item.partner!.id)}>{item.partner.name}<ArrowRightIcon size={12}/></button>}
+        {item.category === "Cloaks" ? action(item) : <button type="button" className="shop-claim" data-store-link={"inspect:" + key} onClick={() => openItem(item)}>View item<ArrowRightIcon size={13}/></button>}
+      </article>;
+    })}</div>{pagination}</>;
+  }
+
+  const empty = (title: string) => <p className="store-empty" role="status">{title}</p>;
+  return <div className="cosmetics-shop delight-store" ref={surface} tabIndex={-1} onKeyDown={event => {
+    if (event.key === "Escape" && !event.defaultPrevented && history.length > 1 && !(event.target instanceof HTMLInputElement)) { event.preventDefault(); back(); }
+  }}>
+    {stale.length > 0 && <div className="shop-service-note" role="status"><span>Couldn't refresh {stale.map(k => sourceNames[k].toLocaleLowerCase()).join(", ")}.</span>
+      <button type="button" disabled={!!busy || !!pending} onClick={refresh}>Retry</button></div>}
+    {route.type === "catalog" && <>
+      <section className="store-section" aria-label="Cosmetics catalog">
+        <header className="store-section-head"><h2>Catalog</h2>{toolbar}</header>
+        <div className="store-filters" role="group" aria-label="Shop categories">{[{ label: "All", icon: StackIcon } as const, ...shopCategories].map(({ label, icon: Icon }) =>
+          <button type="button" key={label} aria-pressed={label === category} onClick={() => { setCategory(label); setPage(1); }}><Icon size={15}/>{label}</button>)}</div>
+        {filtered.length ? grid(filtered) : empty(loading || busy ? "Loading cosmetics…" : text ? "No matching cosmetics." : stale.length ? "Catalog items are unavailable." : "No cosmetics are available here yet.")}
       </section>
     </>}
+    {route.type === "item" && (detail?.category === "Cloaks" ? <ShopCloakDetail item={detail} accountId={accountId} motion={motion} action={action(detail)}
+      onBack={back} backLabel={backLabel} onPartner={onPartner}/> : <section className="store-section">{backButton}{detail ?
+      renderModelShelf(detail.category as ModelCategory, detail.id) : empty(loading || busy ? "Loading cosmetic…" : "This cosmetic is unavailable.")}</section>)}
   </div>;
+}
+
+export function CosmeticsShop(props: Props) {
+  return <Store key={[props.accountId, props.modelAccountId].join("/")} {...props}/>;
 }

@@ -18,7 +18,10 @@ fn allowed(method: &str, path: &str) -> bool {
     };
     let parts: Vec<_> = tail.split('/').collect();
     match (method, parts.as_slice()) {
-        ("GET", ["session"] | ["capes"]) => true,
+        ("GET", ["session"] | ["capes"] | ["profile"] | ["library"]) => true,
+        ("PUT", ["profile"]) | ("POST", ["media"] | ["profile", "publish" | "unpublish"]) => true,
+        ("GET", ["media", hash]) => hash.len() == 64
+            && hash.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
         ("GET" | "PUT", ["capes", id]) => valid_id(id),
         ("POST", ["capes", id, "submit"]) => valid_id(id),
         ("GET" | "POST", ["capes", id, "codes"]) => valid_id(id),
@@ -63,6 +66,9 @@ async fn request(
         )?;
         let status = response.status();
         let data: Value = response.json().unwrap_or(Value::Null);
+        if active_profile().as_ref() != Some(&player) || selected_player().as_ref() != Some(&player) {
+            return Err("The selected Minecraft account changed.".into());
+        }
         if status.is_success() && !data.is_null() {
             return Ok(data);
         }
@@ -190,6 +196,11 @@ mod tests {
     fn window_can_only_call_partner_routes() {
         let id = "033eae38-cdc8-432b-954b-77b59edd72e5";
         assert!(allowed("GET", "/v1/partner/session"));
+        assert!(allowed("POST", "/v1/partner/profile/publish"));
+        assert!(allowed("GET", &format!("/v1/partner/media/{}", "af".repeat(32))));
+        assert!(!allowed("GET", &format!("/v1/partner/media/{id}")));
+        assert!(!allowed("GET", &format!("/v1/partner/media/{}", "g".repeat(64))));
+        assert!(!allowed("PUT", "/v1/partner/library"));
         assert!(allowed("PUT", &format!("/v1/partner/capes/{id}")));
         assert!(!allowed("POST", "/v1/owner/content/entries"));
         assert!(!allowed("POST", &format!("/v1/partner/capes/{id}/approve")));
