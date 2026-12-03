@@ -20,6 +20,7 @@ await page.addInitScript(() => {
     groups: [{ id: "crew", name: "Build crew", updatedAt: 5, ownerId: self.id, canManage: true, members: [self, friend] }],
     invites: [{ id: "invite", recipient: self, sender: friend, instanceName: "Meadow", minecraftVersion: "1.21", loader: "Fabric", status: "pending", createdAt: 1 }],
     messages: [], syncWarning: null };
+  let needsPairing = true;
   let party;
   let callback = 0;
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
@@ -38,7 +39,16 @@ await page.addInitScript(() => {
         if (args.change?.action === "leave") party = undefined;
         return structuredClone({party, invites:[],currentServer:{server:"shared.example.net",visit:"fixture"}});
       }
-      if (command === "social_session_state") return session;
+      if (command === "social_pairing_request") return "fixture-device-request";
+      if (command === "social_approve_pairing") {
+        if (args.request !== "fixture-device-request") throw Error("Wrong test device");
+        return "fixture-approval";
+      }
+      if (command === "social_session_state") {
+        if (args?.deviceApproval === "fixture-approval") needsPairing = false;
+        if (needsPairing) throw "device_approval_required";
+        return session;
+      }
       if (command === "social_wait_for_updates") return new Promise(() => {});
       if (command === "social_encryption_details") return {
         friendId: args.friendId, status: "not_verified", firstSeenAt: Date.now(), friendDeviceCount: 1,
@@ -80,6 +90,11 @@ try {
   await social.hover();
   const panel = page.locator("#social-dock-panel");
   const main = panel.locator(".social-main");
+  const enroll = panel.locator("details").filter({hasText:"Connect this device to Friends"});
+  await enroll.getByRole("button",{name:"Get device request"}).click();
+  assert.equal(await enroll.getByLabel("Copy this request to your trusted device").inputValue(),"fixture-device-request");
+  await enroll.getByLabel("Signed approval").fill("fixture-approval");
+  await enroll.getByRole("button",{name:"Connect device"}).click();
   await main.getByRole("button",{name:"Create party"}).waitFor();
   await page.mouse.move(4,100);
   await page.waitForTimeout(320);
@@ -108,6 +123,12 @@ try {
     await main.getByRole("button",{name:"End party"}).waitFor();
   }
   await views.getByRole("button",{name:"Friends",exact:true}).click();
+  const approve = main.locator("details").filter({hasText:"Approve another device"});
+  await approve.locator("summary").click();
+  await approve.getByLabel("Device request",{exact:true}).fill("fixture-device-request");
+  await approve.getByRole("button",{name:"Approve device",exact:true}).click();
+  assert.equal(await approve.getByLabel("Copy this approval to your new device").inputValue(),"fixture-approval");
+  await approve.locator("summary").click();
   await verifyPendingRoster(()=>views.getByRole("button",{name:"Party",exact:true}).click());
   await workspace.click({position:{x:15,y:120}});
   await panel.locator(".social-page").waitFor({state:"detached"});

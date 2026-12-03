@@ -350,7 +350,7 @@
         "minecraft cape",
         "equip cape"
       ],
-      "steps": "Open Locker and choose Skins or Capes. For a skin use Add skin and enter a Java username or choose a PNG. Click a saved skin to wear it. Classic and Slim changes apply immediately. Click an owned cape or cloak to wear it. Choose Unequip to take it off.",
+      "steps": "Open Locker and choose Skins or Minecraft capes. For a skin use Add skin and enter a Java username or choose a PNG. Click a saved skin to wear it. Classic and Slim changes apply immediately. Select a Minecraft cape there, or choose Cloaks to wear a Delight cloak. Choose Unequip to take it off.",
       "source": "src/components/MinecraftWardrobe.tsx"
     },
     {
@@ -360,8 +360,10 @@
         "cloaks",
         "cosmetics shop",
         "cape code",
+        "cloak code",
         "redeem code",
         "claim cape",
+        "claim cloak",
         "locker"
       ],
       "steps": "Open Locker. Cloaks are Delight cosmetics tied to the Minecraft account. Browse Shop for available cloaks or use Redeem code to claim one. Use the Locker view to choose owned cosmetics.",

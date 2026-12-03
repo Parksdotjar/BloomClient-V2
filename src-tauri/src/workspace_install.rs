@@ -264,6 +264,7 @@ fn config_for(root: &Path, receipt: &FollowReceipt, existing: &[InstanceConfig])
     };
     InstanceConfig {
         id: receipt.instance_id.clone(),
+        featured_pack: None,
         name: library_name(&name, existing),
         engine: InstanceEngine::Java,
         icon: None,
@@ -309,7 +310,13 @@ fn make_directory(path: &Path) -> Result<(), String> {
     }
 }
 
-struct Pending(PathBuf);
+pub(super) struct Pending(PathBuf);
+impl Pending {
+    pub(super) fn create(path: PathBuf) -> Result<Self, String> {
+        fs::create_dir(&path).map_err(|e| format!("Could not stage pack files: {e}"))?;
+        Ok(Self(path))
+    }
+}
 impl Drop for Pending {
     fn drop(&mut self) {
         if check_real_directory(&self.0).is_ok() {
@@ -342,7 +349,7 @@ impl Drop for Active {
     }
 }
 
-fn commit_record(root: &Path, stage: Option<&Path>, config: &InstanceConfig) -> Result<(), String> {
+pub(super) fn commit_record(root: &Path, stage: Option<&Path>, config: &InstanceConfig) -> Result<(), String> {
     let record = root.join("instances").join(format!("{}.json", config.id));
     if record.try_exists().map_err(|e| e.to_string())? {
         return Err(
@@ -350,22 +357,21 @@ fn commit_record(root: &Path, stage: Option<&Path>, config: &InstanceConfig) -> 
                 .into(),
         );
     }
-    // The temp and library records are in the same directory so this rename is atomic.
-    let temp = record.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-    let result = (|| {
-        write_new(&temp, config)?;
-        if let Some(stage) = stage {
-            fs::rename(stage, &config.directory)
-                .map_err(|e| format!("Could not activate the downloaded pack: {e}"))?;
-        }
-        fs::rename(&temp, &record).map_err(|e| {
-            format!("The verified files are ready. Retry to finish adding the instance: {e}")
-        })
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temp);
+    if let Some(stage) = stage {
+        fs::rename(stage, &config.directory)
+            .map_err(|e| format!("Could not activate the downloaded pack: {e}"))?;
     }
-    result
+    let target = Path::new(&config.directory);
+    let parent = target
+        .parent()
+        .ok_or("The verified instance folder has no parent directory.")?;
+    if let Err(error) = crate::instance_ownership::publish(root, parent, config) {
+        if let Some(path) = stage.filter(|_| config.featured_pack.is_some()) {
+            fs::rename(target, path).map_err(|rollback| format!("Could not register the pack ({error}). Its files remain at {} ({rollback}).", config.directory))?;
+        }
+        return Err(format!("Could not register the verified pack: {error}"));
+    }
+    Ok(())
 }
 
 fn publish_progress(app: &tauri::AppHandle, link: &str, progress: u8, message: &str) {

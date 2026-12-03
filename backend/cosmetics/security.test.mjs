@@ -7,6 +7,7 @@ import {randomUUID,createHash} from 'node:crypto';
 import http from 'node:http';
 import {SqliteCosmeticsStore} from './sqlite-store.mjs';
 import {createCosmeticsApi} from './api.mjs';
+import {cosmeticsAccess} from './test-auth.mjs';
 
 function fixture(t){
  const directory=mkdtempSync(join(tmpdir(),'bloom-access-security-'));
@@ -21,7 +22,7 @@ async function cape(store,restricted=false){
 test('old asset links never revive after archive/restore, delist/relist or access changes',async t=>{
  const store=fixture(t),c=await cape(store);
  const lease=async()=> (await store.lease(c.path)).split('/').pop();
- const archived=await lease();await store.unpublish(c.id);await store.publish(c.id,c.revision,c.owner);
+ const archived=await lease();await store.unpublish(c.id,c.owner);await store.publish(c.id,c.revision,c.owner);
  await assert.rejects(store.leasedAsset(archived),/asset_unavailable/);
  const listed=await lease();await store.publish(c.id,c.revision,c.owner,undefined,{shopListed:false});
  await assert.rejects(store.leasedAsset(listed),/asset_unavailable/);
@@ -50,15 +51,16 @@ test('every restricted cape requires its own valid redemption, including after r
  assert.throws(()=>store.redeemCode(player,code.code),/code_unavailable/);
 });
 test('malformed session expiry and non-object request bodies fail closed',async t=>{
- const store=fixture(t),player='b'.repeat(32),api=createCosmeticsApi({store,verify:async()=>player});
+ const store=fixture(t),player='b'.repeat(32),api=createCosmeticsApi({store,verifyJoin:async name=>({id:player,name})});
  const server=http.createServer(async(req,res)=>{const url=new URL(req.url,'http://localhost');if(!await api.handle(req,res,url.pathname,url))res.writeHead(404).end();});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(()=>server.close());
  const token='bcs_'+'x'.repeat(43),hash=createHash('sha256').update(token).digest('hex');
- const call=(path,body,auth=token)=>fetch(`http://127.0.0.1:${server.address().port}${path}`,{method:'PUT',headers:{authorization:`Bearer ${auth}`,'content-type':'application/json'},body:JSON.stringify(body)});
+ const request=async(path,method='PUT',body,auth=token)=>{const response=await fetch(`http://127.0.0.1:${server.address().port}${path}`,{method,headers:{...(auth?{authorization:`Bearer ${auth}`}:{}),'content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});return {status:response.status,data:await response.json()};};
+ const playerAccess=await cosmeticsAccess(request,player,'Player');
  for(const expires_at of ['garbage','','2000-01-01T00:00:00Z']){
   store.db.prepare('INSERT OR REPLACE INTO sessions VALUES(?,?,?,?)').run(hash,player,new Date(0).toISOString(),expires_at);
-  assert.equal((await call('/v1/cosmetics/sessions/current',{})).status,401);
+  assert.equal((await request('/v1/cosmetics/sessions/current','PUT',{})).status,401);
  }
- for(const body of [null,[],true,'text',42])assert.equal((await call('/v1/capes/equipped',body,'minecraft-fixture')).status,400);
- assert.equal((await call('/v1/capes/equipped',{capeId:null},'minecraft-fixture')).status,200);
+ for(const body of [null,[],true,'text',42])assert.equal((await request('/v1/capes/equipped','PUT',body,playerAccess)).status,400);
+ assert.equal((await request('/v1/capes/equipped','PUT',{capeId:null},playerAccess)).status,200);
 });

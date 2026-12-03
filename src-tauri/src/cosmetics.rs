@@ -47,6 +47,83 @@ struct Ownership {
 fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
+type AccessSessions = std::collections::HashMap<String, (std::time::Instant, String)>;
+static ACCESS_SESSIONS: std::sync::OnceLock<Mutex<AccessSessions>> = std::sync::OnceLock::new();
+
+fn access_session_key(session: &MinecraftSession) -> String {
+    digest(format!("{}:{}", session.uuid, session.access_token).as_bytes())
+}
+
+fn cached_access_session(session: &MinecraftSession) -> Option<String> {
+    let key = access_session_key(session);
+    let mut cache = ACCESS_SESSIONS.get_or_init(|| Mutex::new(AccessSessions::new())).lock().ok()?;
+    cache.retain(|_, (created, _)| created.elapsed() < std::time::Duration::from_secs(10 * 60));
+    cache.get(&key).map(|(_, token)| token.clone())
+}
+
+fn save_access_session(session: &MinecraftSession, token: String) {
+    if let Ok(mut cache) = ACCESS_SESSIONS.get_or_init(|| Mutex::new(AccessSessions::new())).lock() {
+        if cache.len() >= 8 { cache.clear(); }
+        cache.insert(access_session_key(session), (std::time::Instant::now(), token));
+    }
+}
+
+fn forget_access_session(session: &MinecraftSession) {
+    if let Ok(mut cache) = ACCESS_SESSIONS.get_or_init(|| Mutex::new(AccessSessions::new())).lock() {
+        cache.remove(&access_session_key(session));
+    }
+}
+
+fn parse_access_session(value: &serde_json::Value, session: &MinecraftSession) -> Result<String, String> {
+    let token = value["token"].as_str().filter(|token| token.starts_with("bca_") && token.len() == 47)
+        .ok_or("Invalid cosmetics identity session.")?.to_owned();
+    let returned = value["uuid"].as_str().and_then(|id| uuid::Uuid::parse_str(id).ok())
+        .ok_or("Invalid cosmetics identity session.")?;
+    let expected = uuid::Uuid::parse_str(&session.uuid).map_err(|_| "Invalid Minecraft profile.")?;
+    if returned != expected { return Err("The cosmetics service returned another Minecraft account.".into()); }
+    Ok(token)
+}
+
+async fn access_session(session: &MinecraftSession) -> Result<String, String> {
+    if let Some(token) = cached_access_session(session) { return Ok(token); }
+    let challenge = bloom_backend_request(reqwest::Method::POST, "/v1/cosmetics/auth/challenge", 8)?
+        .json(&serde_json::json!({"profileId":&session.uuid})).send().await
+        .map_err(|_| "The cosmetics identity service could not be reached.".to_string())?;
+    if !challenge.status().is_success() { return Err("The cosmetics identity service is unavailable.".into()); }
+    let proof: serde_json::Value = challenge.json().await.map_err(|_| "Invalid cosmetics identity challenge.".to_string())?;
+    let server_id = proof["serverId"].as_str().ok_or("Invalid cosmetics identity challenge.")?.to_owned();
+    join_minecraft_challenge(session, &server_id).await?;
+    let exchange = bloom_backend_request(reqwest::Method::POST, "/v1/cosmetics/auth/session", 8)?
+        .json(&serde_json::json!({"serverId":server_id,"profileName":&session.username})).send().await
+        .map_err(|_| "The cosmetics identity service could not be reached.".to_string())?;
+    if !exchange.status().is_success() { return Err("Minecraft could not verify this account for cosmetics.".into()); }
+    let value: serde_json::Value = exchange.json().await.map_err(|_| "Invalid cosmetics identity session.".to_string())?;
+    let token = parse_access_session(&value, session)?;
+    save_access_session(session, token.clone());
+    Ok(token)
+}
+
+fn access_session_blocking(session: &MinecraftSession) -> Result<String, String> {
+    if let Some(token) = cached_access_session(session) { return Ok(token); }
+    let client = reqwest::blocking::Client::builder().redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(8)).build()
+        .map_err(|_| "The cosmetics identity service could not be reached.".to_string())?;
+    let challenge = client.post(format!("{}/v1/cosmetics/auth/challenge", BACKEND_URL.trim_end_matches('/')))
+        .json(&serde_json::json!({"profileId":&session.uuid})).send()
+        .map_err(|_| "The cosmetics identity service could not be reached.".to_string())?;
+    if !challenge.status().is_success() { return Err("The cosmetics identity service is unavailable.".into()); }
+    let proof: serde_json::Value = challenge.json().map_err(|_| "Invalid cosmetics identity challenge.".to_string())?;
+    let server_id = proof["serverId"].as_str().ok_or("Invalid cosmetics identity challenge.")?.to_owned();
+    join_minecraft_challenge_blocking(session, &server_id)?;
+    let exchange = client.post(format!("{}/v1/cosmetics/auth/session", BACKEND_URL.trim_end_matches('/')))
+        .json(&serde_json::json!({"serverId":server_id,"profileName":&session.username})).send()
+        .map_err(|_| "The cosmetics identity service could not be reached.".to_string())?;
+    if !exchange.status().is_success() { return Err("Minecraft could not verify this account for cosmetics.".into()); }
+    let value: serde_json::Value = exchange.json().map_err(|_| "Invalid cosmetics identity session.".to_string())?;
+    let token = parse_access_session(&value, session)?;
+    save_access_session(session, token.clone());
+    Ok(token)
+}
 fn preferences() -> Result<Preferences, String> {
     let path = bloom_data_dir()?.join("cosmetics-preferences.json");
     if !path.exists() {
@@ -58,7 +135,7 @@ fn atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let temporary = path.with_extension("bloom-part");
     use std::io::Write;
     let mut file = fs::OpenOptions::new().create_new(true).write(true).open(&temporary)
-        .map_err(|_|"An interrupted cape update needs attention. Remove only the .bloom-part file after closing Minecraft.".to_string())?;
+        .map_err(|_|"An interrupted cloak update needs attention. Remove only the .bloom-part file after closing Minecraft.".to_string())?;
     let result = (|| {
         file.write_all(bytes)?;
         file.sync_all()?;
@@ -85,6 +162,7 @@ fn mod_id(path: &Path) -> Option<String> {
 }
 pub fn supported(config: &InstanceConfig) -> bool {
     config.visible
+        && config.featured_pack.is_none()
         && config.loader.eq_ignore_ascii_case("fabric")
         && VERSIONS.contains(&config.version.as_str())
 }
@@ -104,14 +182,14 @@ fn reconcile_with_preference(config: &InstanceConfig, enabled: bool) -> Result<(
     let file = filename(&config.version);
     let (_, _, bundled_jar, bundled_sha) = BUNDLES.iter().find(|entry| entry.0 == config.version)
         .ok_or("This build has no cosmetics renderer for this Minecraft version. Run npm run build:cosmetics.")?;
-    let _guard = INSTALL_LOCK.lock().map_err(|_| "Cape installer is busy")?;
+    let _guard = INSTALL_LOCK.lock().map_err(|_| "Cloak installer is busy")?;
     let mods = Path::new(&config.directory).join("mods");
     fs::create_dir_all(&mods).map_err(|e| e.to_string())?;
     let manifest_path = mods.join(MANIFEST);
     let mut ownership: Option<Ownership> = if manifest_path.exists() {
         Some(
             serde_json::from_slice(&fs::read(&manifest_path).map_err(|e| e.to_string())?)
-                .map_err(|_| "The cape ownership record is invalid; no files were changed.")?,
+                .map_err(|_| "The cloak ownership record is invalid; no files were changed.")?,
         )
     } else {
         None
@@ -121,7 +199,7 @@ fn reconcile_with_preference(config: &InstanceConfig, enabled: bool) -> Result<(
     if let Some(ref mut record) = ownership {
         if record.file != file {
             if !is_managed_file(&record.file) || record.file.ends_with(".disabled") {
-                return Err("Invalid managed cape filename; no files were changed.".into());
+                return Err("Invalid managed cloak filename; no files were changed.".into());
             }
             let old = mods.join(&record.file);
             let old_disabled = mods.join(format!("{}.disabled", record.file));
@@ -131,7 +209,7 @@ fn reconcile_with_preference(config: &InstanceConfig, enabled: bool) -> Result<(
                     && (old.exists() || old_disabled.exists()))
             {
                 return Err(
-                    "Duplicate Delight cape files; close Minecraft and resolve them before retrying."
+                    "Duplicate Delight cloak files; close Minecraft and resolve them before retrying."
                         .into(),
                 );
             }
@@ -146,7 +224,7 @@ fn reconcile_with_preference(config: &InstanceConfig, enabled: bool) -> Result<(
                 let actual = digest(&fs::read(source).map_err(|e| e.to_string())?);
                 if actual != record.sha256 && Some(&actual) != record.previous_sha256.as_ref() {
                     return Err(
-                        "The managed Delight cape mod was modified; no files were changed.".into(),
+                        "The managed Delight cloak mod was modified; no files were changed.".into(),
                     );
                 }
                 fs::rename(source, target).map_err(|e| e.to_string())?;
@@ -161,7 +239,7 @@ fn reconcile_with_preference(config: &InstanceConfig, enabled: bool) -> Result<(
                 let actual = digest(&fs::read(destination).map_err(|e| e.to_string())?);
                 if actual != record.sha256 && Some(&actual) != record.previous_sha256.as_ref() {
                     return Err(
-                        "The managed cape destination was modified; no files were replaced.".into(),
+                        "The managed cloak destination was modified; no files were replaced.".into(),
                     );
                 }
             }
@@ -180,10 +258,10 @@ fn reconcile_with_preference(config: &InstanceConfig, enabled: bool) -> Result<(
             let actual = digest(&fs::read(path).map_err(|e| e.to_string())?);
             actual != record.sha256 && Some(&actual) != record.previous_sha256.as_ref()
         } {
-            return Err("The managed Delight cape mod was modified. Move it out of mods before repairing; it was not overwritten.".into());
+            return Err("The managed Delight cloak mod was modified. Move it out of mods before repairing; it was not overwritten.".into());
         }
         if installed.exists() && disabled.exists() {
-            return Err("Both enabled and disabled Delight cape files exist. Close Minecraft and resolve the duplicate before retrying.".into());
+            return Err("Both enabled and disabled Delight cloak files exist. Close Minecraft and resolve the duplicate before retrying.".into());
         }
         // Only an explicit disabled record or its owned `.disabled` file means the
         // player opted out. An enabled manifest with both files missing is an
@@ -195,7 +273,7 @@ fn reconcile_with_preference(config: &InstanceConfig, enabled: bool) -> Result<(
     if !enabled {
         if ownership.is_some() && installed.exists() {
             if disabled.exists() {
-                return Err("Both enabled and disabled Delight cape files exist.".into());
+                return Err("Both enabled and disabled Delight cloak files exist.".into());
             }
             let mut record = ownership.unwrap();
             record.global_disabled = true;
@@ -214,7 +292,7 @@ fn reconcile_with_preference(config: &InstanceConfig, enabled: bool) -> Result<(
     {
         if installed.exists() {
             return Err(
-                "Both enabled and disabled cape files exist. No files were replaced.".into(),
+                "Both enabled and disabled cloak files exist. No files were replaced.".into(),
             );
         }
         fs::rename(&disabled, &installed).map_err(|e| e.to_string())?;
@@ -238,11 +316,11 @@ fn reconcile_with_preference(config: &InstanceConfig, enabled: bool) -> Result<(
         }
     }
     if bundled_jar.is_empty() {
-        return Err("This development build has no cape renderer. Build cosmetics first or disable the integration.".into());
+        return Err("This development build has no cloak renderer. Build cosmetics first or disable the integration.".into());
     }
     let sha = digest(bundled_jar);
     if sha != *bundled_sha {
-        return Err("The bundled cape renderer failed its checksum.".into());
+        return Err("The bundled cloak renderer failed its checksum.".into());
     }
     if ownership.as_ref().is_some_and(|o| o.sha256 == sha)
         && installed.exists()
@@ -267,7 +345,7 @@ fn reconcile_with_preference(config: &InstanceConfig, enabled: bool) -> Result<(
         return Ok(());
     }
     if installed.exists() && ownership.is_none() {
-        return Err("The cape filename is occupied by an unmanaged file.".into());
+        return Err("The cloak filename is occupied by an unmanaged file.".into());
     }
     let previous = ownership.as_ref().map(|o| o.sha256.clone());
     atomic(
@@ -308,7 +386,7 @@ pub fn set_cosmetics_preferences(
     if *active {
         return Err("Close Minecraft before changing its cosmetics integration.".into());
     }
-    let _guard = INSTALL_LOCK.lock().map_err(|_| "Cape installer busy")?;
+    let _guard = INSTALL_LOCK.lock().map_err(|_| "Cloak installer busy")?;
     atomic(
         &bloom_data_dir()?.join("cosmetics-preferences.json"),
         &serde_json::to_vec(&Preferences { enabled }).map_err(|e| e.to_string())?,
@@ -320,12 +398,10 @@ pub async fn reconcile_cosmetics(
 ) -> Result<Vec<String>, String> {
     let active = state.launch_active.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let busy = active.lock().map_err(|_| "Launcher busy")?;
-        if *busy {
-            return Ok(Vec::new());
-        }
         let mut errors = Vec::new();
         for config in list_instances_blocking()? {
+            let Ok(busy) = active.try_lock() else { break; };
+            if *busy { break; }
             if let Err(error) = reconcile(&config) {
                 errors.push(format!("{}: {}", config.name, error));
             }
@@ -399,7 +475,7 @@ pub async fn cosmetics_request(
     }
     if !live() {
         return Err(
-            "Capes are awaiting backend activation and multiplayer verification in this build."
+            "Cloaks are awaiting backend activation and multiplayer verification in this build."
                 .into(),
         );
     }
@@ -420,13 +496,41 @@ pub async fn cosmetics_request(
         format!("cape-shop-v1-{}", session.as_ref().map(|s| s.uuid.as_str()).unwrap_or("public"))
     } else { "published-cape-catalog-v1".to_string() };
     for attempt in 0..2 {
+        let credential = if let Some(saved) = session.clone() {
+            let result = if let Some(token) = cached_access_session(&saved) {
+                Ok(token)
+            } else {
+                match launch_session(&saved).await {
+                    Ok(refreshed) => {
+                        if refreshed.access_token != saved.access_token || refreshed.refresh_token != saved.refresh_token {
+                            save_account_session(&refreshed, false)?;
+                        }
+                        let token = access_session(&refreshed).await;
+                        session = Some(refreshed);
+                        token
+                    }
+                    Err(error) => Err(error),
+                }
+            };
+            match result {
+                Ok(token) => Some(token),
+                Err(_) if catalog_request => {
+                    if let Some(mut cached) = super::cache::read_json::<serde_json::Value>("cosmetic-catalog", &catalog_key, None) {
+                        cached["offline"] = true.into();
+                        return Ok(hydrate_cosmetic_catalog(cached).await);
+                    }
+                    return Err("The cloak service could not be reached.".into());
+                }
+                Err(error) => return Err(error),
+            }
+        } else { None };
         let mut request = bloom_backend_request(
             reqwest::Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?,
             &path,
             12,
         )?;
-        if let Some(ref s) = session {
-            request = request.bearer_auth(&s.access_token);
+        if let Some(ref token) = credential {
+            request = request.bearer_auth(token);
         }
         if let Some(ref value) = body {
             request = request.json(value);
@@ -443,15 +547,13 @@ pub async fn cosmetics_request(
                     value["offline"] = true.into();
                     return Ok(value);
                 }
-                return Err("The cape service could not be reached.".into());
+                return Err("The cloak service could not be reached.".into());
             }
             Err(_) => return Err("The cosmetics service could not be reached.".into()),
         };
         if response.status() == 401 && attempt == 0 {
             if let Some(ref s) = session {
-                let refreshed = refresh_minecraft_session(s).await?;
-                save_account_session(&refreshed, false)?;
-                session = Some(refreshed);
+                forget_access_session(s);
                 continue;
             }
         }
@@ -467,10 +569,10 @@ pub async fn cosmetics_request(
             }
             if path == "/v1/capes/claim" {
                 return Err(match response.status().as_u16() {
-                    404 => "This cape is no longer available in Shop.",
+                    404 => "This cloak is no longer available in Shop.",
                     429 => "Too many requests. Wait a minute and try again.",
-                    401 => "Sign in to Minecraft again to add this cape.",
-                    _ => "The cape could not be added. Please try again.",
+                    401 => "Sign in to Minecraft again to add this cloak.",
+                    _ => "The cloak could not be added. Please try again.",
                 }.into());
             }
             if path == "/v1/capes/redeem" {
@@ -478,8 +580,9 @@ pub async fn cosmetics_request(
                 let data: serde_json::Value = response.json().await.unwrap_or_default();
                 let message = match data["error"].as_str().unwrap_or("") {
                     "invalid_code" => "That code doesn't look right. Check it and try again.",
+                    "code_exhausted" | "code_max_uses" => "This code has reached its maximum number of redemptions.",
                     "code_already_used" => "That code has already been claimed.",
-                    "cape_already_claimed" => "You already have this cape. This code is still unused.",
+                    "cape_already_claimed" => "You already have this cloak. This code is still unused.",
                     "code_unavailable" => "That code is invalid or no longer available.",
                     "too_many_requests" => "Too many attempts. Wait a minute and try again.",
                     _ if status == 401 => "Sign in to Minecraft again to redeem a code.",
@@ -488,21 +591,21 @@ pub async fn cosmetics_request(
                 return Err(message.into());
             }
             return Err(format!(
-                "The cape service could not complete this action ({}).",
+                "The cloak service could not complete this action ({}).",
                 response.status()
             ));
         }
         let mut value: serde_json::Value = response
             .json()
             .await
-            .map_err(|_| "Invalid cape service response.".to_string())?;
+            .map_err(|_| "Invalid cloak service response.".to_string())?;
         if catalog_request {
             let _ = super::cache::write_json("cosmetic-catalog", &catalog_key, &value);
             value = hydrate_cosmetic_catalog(value).await;
         }
         return Ok(value);
     }
-    Err("Sign in again to update your cape.".into())
+    Err("Sign in again to update your cloak.".into())
 }
 
 // Environment handoff is inherited only by the child; no long-lived token is
@@ -521,18 +624,20 @@ pub fn prepare_session(config: &InstanceConfig, session: &MinecraftSession) -> O
             if created.elapsed() < std::time::Duration::from_secs(11 * 3600) { return Some(token.clone()); }
         }
     }
-    let result = (|| -> Result<serde_json::Value, reqwest::Error> {
+    let result = (|| -> Result<serde_json::Value, String> {
+        let access_token = access_session_blocking(session)?;
         reqwest::blocking::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(4))
-            .build()?
+            .build().map_err(|error| error.to_string())?
             .post(format!(
                 "{}/v1/cosmetics/sessions",
                 BACKEND_URL.trim_end_matches('/')
             ))
-            .bearer_auth(&session.access_token)
-            .send()?
-            .error_for_status()?
-            .json()
+            .bearer_auth(access_token)
+            .send().map_err(|error| error.to_string())?
+            .error_for_status().map_err(|error| error.to_string())?
+            .json().map_err(|error| error.to_string())
     })();
     let token = result.ok()?["token"].as_str()?.to_owned();
     if !token.starts_with("bcs_") || token.len() != 47 { return None; }
@@ -603,7 +708,7 @@ pub fn set_file_enabled(
     if !is_managed_file(file) {
         return Ok(false);
     }
-    let _guard = INSTALL_LOCK.lock().map_err(|_| "Cape installer busy")?;
+    let _guard = INSTALL_LOCK.lock().map_err(|_| "Cloak installer busy")?;
     let folder = Path::new(&config.directory).join("mods");
     let path = folder.join(MANIFEST);
     if !path.exists() {
@@ -616,7 +721,7 @@ pub fn set_file_enabled(
         || record.file.ends_with(".disabled")
         || file.trim_end_matches(".disabled") != record.file
     {
-        return Err("The cape ownership record does not match this file.".into());
+        return Err("The cloak ownership record does not match this file.".into());
     }
     let source = folder.join(file);
     if enabled && file.ends_with(".disabled") {
@@ -628,11 +733,11 @@ pub fn set_file_enabled(
         format!("{}.disabled", record.file)
     });
     if digest(&fs::read(&source).map_err(|e| e.to_string())?) != record.sha256 {
-        return Err("Managed cape file has changed; no files were replaced.".into());
+        return Err("Managed cloak file has changed; no files were replaced.".into());
     }
     if source != target {
         if target.exists() {
-            return Err("Target cape file already exists.".into());
+            return Err("Target cloak file already exists.".into());
         }
         fs::rename(source, target).map_err(|e| e.to_string())?;
     }

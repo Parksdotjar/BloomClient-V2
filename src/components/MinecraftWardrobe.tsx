@@ -167,7 +167,7 @@ export function MinecraftWardrobe({ accountId, tab, motion, onNotify, heading, g
   return <div className={`locker-content ${tab === "skins" ? "skin-workspace" : ""}`}>
     <div className="locker-collection">
       <div className="locker-collection-heading wardrobe-heading">
-        <div>{heading || <h2>{tab === "skins" ? "Skins" : "Capes"}</h2>}<span>{list.length}</span>
+        <div>{heading || <h2>{tab === "skins" ? "Skins" : "Minecraft capes"}</h2>}<span>{list.length}</span>
           <button className="locker-refresh" title="Reload from Minecraft" aria-label="Reload wardrobe from Minecraft" disabled={busy || refreshing} onClick={() => void reload(undefined, true)}><RotateCw size={16} className={refreshing ? "spin" : ""}/></button>
         </div>
         {tab === "skins" && <LockerInlineAction label="Add skin" icon={Plus} field="Minecraft Java username" placeholder="Minecraft username"
@@ -188,7 +188,7 @@ export function MinecraftWardrobe({ accountId, tab, motion, onNotify, heading, g
       {tab === "skins" ? skin && skin.id !== "current" && <div className="locker-skin-model" role="group" aria-label="Skin arm model">
         {(["classic", "slim"] as const).map(model => <button key={model} aria-pressed={variant === model} onClick={() => wearSkin(skin, model)}>{model === "classic" ? "Classic" : "Slim"}</button>)}
       </div> : <div className="locker-detail-base">
-        <div className="locker-detail-copy"><h2>{cape?.name || "Capes"}</h2></div>
+        <div className="locker-detail-copy"><h2>{cape?.name || "Minecraft capes"}</h2></div>
         {wornCape && <button className="locker-equip" onClick={() => wearCape(null)}>Unequip</button>}
         {cape && <p className="locker-precedence-note">Unequip your Delight cloak to show this cape in Delight.</p>}
       </div>}

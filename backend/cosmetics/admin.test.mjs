@@ -10,6 +10,7 @@ import {createCapeAdmin} from './admin.mjs';
 import {createCosmeticsApi} from './api.mjs';
 import {SqliteCosmeticsStore} from './sqlite-store.mjs';
 import {decodeAsset,validateCape} from './assets.mjs';
+import {cosmeticsAccess} from './test-auth.mjs';
 
 function png(width=64,height=32,noise=false){
  const chunk=(type,data)=>{const b=Buffer.alloc(data.length+12);b.writeUInt32BE(data.length);b.write(type,4);data.copy(b,8);let crc=0xffffffff;for(const byte of b.subarray(4,-4)){crc^=byte;for(let i=0;i<8;i++)crc=(crc&1)?0xedb88320^(crc>>>1):crc>>>1;}b.writeUInt32BE((crc^0xffffffff)>>>0,b.length-4);return b;};
@@ -22,24 +23,89 @@ test('detailed 4K PNG validation remains bounded and accepts real image data',()
  assert.equal(validateCape({name:'Detailed 4K',texture:image.toString('base64')}).width,4096);
  for(const invalid of ['a','a===','a=aa','AAAA====','AA A','AAAA\n'])assert.throws(()=>decodeAsset(invalid,100));
 });
+
+test('Partner drafts stay scoped and private until the owner approves the submitted revision',async t=>{
+ const directory=mkdtempSync(join(tmpdir(),'partner-integration-'));
+ const store=new SqliteCosmeticsStore({directory,publicUrl:'https://fixture.invalid'});
+ const owner='a'.repeat(32), player='00000000-0000-0000-0000-000000000001',other='00000000-0000-0000-0000-000000000002';
+ const admin=createCapeAdmin({store,ownerUuid:owner,authorize:async req=>{
+   if(req.headers.authorization!=='Bearer owner')throw Object.assign(new Error('owner only'),{status:403});
+ }});
+ let allowed=true;
+ const publicApi=createCosmeticsApi({store});
+ const social={partnerIdentity(req){
+   const token=req.headers.authorization;
+   if(!['Bearer partner','Bearer other','Bearer member'].includes(token))return null;
+   return {uuid:token==='Bearer other'?other:player,name:'Player',role:token==='Bearer member'?'User':'Partner',canOpenStudio:token!=='Bearer member'&&allowed};
+ }};
+ const server=http.createServer(async(req,res)=>{
+   const url=new URL(req.url,'http://localhost');
+   if(await admin.handle(req,res,url.pathname))return;
+   if(await publicApi.handle(req,res,url.pathname,url,social))return;
+   res.writeHead(404).end();
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(()=>{server.close();store.close();rmSync(directory,{recursive:true,force:true});});
+ const call=async(route,method='GET',body,token='partner')=>{
+   const r=await fetch('http://127.0.0.1:'+server.address().port+route,{method,headers:{'content-type':'application/json',authorization:'Bearer '+token},body:body&&JSON.stringify(body)});
+   return {status:r.status,data:await r.json()};
+ };
+ const id='10000000-0000-4000-8000-000000000001', route='/v1/partner/capes/'+id,queue='/v1/owner/content/partner-capes';
+ const body={expectedVersion:0,name:'Private',texture:png().toString('base64'),elytra:null,requiresCode:true,shopListed:false,featured:false};
+ assert.equal((await call(route,'PUT',body,'guest')).status,401);
+ assert.equal((await call(route,'PUT',body,'member')).status,403);
+ assert.equal((await call(route,'PUT',body)).data.version,1);
+ assert.equal((await call(route,'PUT',body)).data.version,1);
+ assert.equal((await call(route,'GET',null,'other')).status,404);
+ assert.equal((await call(route,'PUT',body,'other')).status,404);
+ assert.equal((await call(queue,'GET',null,'owner')).data.items.length,0);
+ assert.equal((await call(queue+'/'+id,'GET',null,'owner')).status,404);
+ const submit=()=>call(route+'/submit','POST',{expectedVersion:1});
+ assert.equal((await submit()).data.status,'pending');assert.equal((await submit()).data.version,2);
+ assert.equal((await call(queue)).status,403);
+ assert.equal((await call(route,'PUT',{...body,expectedVersion:2})).status,409);
+ const pending=await call(queue+'/'+id,'GET',null,'owner');assert.equal(pending.data.texture,body.texture);
+ assert.equal(await store.cape(id),undefined);
+ assert.equal((await call(queue+'/'+id+'/request-changes','POST',{expectedVersion:2,feedback:'New hem'},'owner')).data.status,'changes_requested');
+ const change={...body,name:'Revised',expectedVersion:3};
+ assert.equal((await call(route,'PUT',change)).data.version,4);
+ assert.equal((await call(route+'/submit','POST',{expectedVersion:4})).data.version,5);
+ const approve=()=>call(queue+'/'+id+'/approve','POST',{expectedVersion:5},'owner');
+ const approved=await approve();assert.equal(approved.data.status,'approved');
+ const revision=approved.data.revision;assert.ok(revision);
+ assert.equal((await approve()).data.revision,revision);
+ assert.equal((await store.cape(id)).current_revision,revision);
+ assert.equal(store.db.prepare('SELECT COUNT(*) n FROM revisions WHERE cape_id=?').get(id).n,1);
+ assert.equal((await call(route,'GET',null)).data.history.length,4);
+ const code={expectedRevision:revision,code:'PARTNER50',maxUses:50};
+ assert.equal((await call(route+'/codes','POST',code,'other')).status,404);
+ assert.equal((await call(route+'/codes','POST',code)).data.maxUses,50);
+ assert.equal((await call(route+'/codes','GET')).data.items.length,1);
+ allowed=false;assert.equal((await call(route+'/codes','POST',code)).status,403);
+ assert.equal((await call('/v1/partner/session')).data.canOpenStudio,false);
+ allowed=true;
+ assert.equal((await call(route,'PUT',{...body,expectedVersion:6,name:'Private update'})).data.status,'draft');
+ assert.equal((await store.cape(id)).name,'Revised');
+});
 test('admin publishes into the existing live catalog and equipped-player flow',async t=>{
  const directory=mkdtempSync(join(tmpdir(),'bloom-admin-capes-'));
  const store=new SqliteCosmeticsStore({directory,publicUrl:'https://fixture.invalid'});
  const owner='a'.repeat(32),player='b'.repeat(32);
  const admin=createCapeAdmin({store,ownerUuid:owner,authorize:async req=>{if(req.headers.authorization!=='Bearer fixture-owner')throw Object.assign(new Error('Unauthorized'),{status:401});}});
- const publicApi=createCosmeticsApi({store,owners:[owner],verify:async()=>player});
+ const publicApi=createCosmeticsApi({store,owners:[owner],verifyJoin:async name=>({id:player,name})});
  const server=http.createServer(async(req,res)=>{const url=new URL(req.url,'http://localhost');if(await admin.handle(req,res,url.pathname))return;if(await publicApi.handle(req,res,url.pathname,url))return;res.writeHead(404).end();});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  t.after(()=>{server.close();store.close();rmSync(directory,{recursive:true,force:true});});
- const call=async(path,method='GET',body,authorized=true)=>{const r=await fetch(`http://127.0.0.1:${server.address().port}${path}`,{method,headers:{'content-type':'application/json',...(authorized?{authorization:'Bearer fixture-owner'}:{})},body:body===undefined?undefined:JSON.stringify(body)});return {status:r.status,data:await r.json()};};
+ const call=async(path,method='GET',body,authorization='fixture-owner')=>{const r=await fetch(`http://127.0.0.1:${server.address().port}${path}`,{method,headers:{'content-type':'application/json',...(authorization?{authorization:`Bearer ${authorization}`}:{})},body:body===undefined?undefined:JSON.stringify(body)});return {status:r.status,data:await r.json()};};
+ const playerAccess=await cosmeticsAccess(call,player,'Player');
  const prefix='/v1/owner/content/capes',input={name:'First cape',texture:png().toString('base64'),elytra:png().toString('base64')};
- assert.equal((await call(prefix,'GET',undefined,false)).status,401);
+ assert.equal((await call(prefix,'GET',undefined,null)).status,401);
  assert.equal((await call(prefix+'/publish','POST',null)).status,400);
  assert.equal((await call(prefix+'/publish','POST',{...input,texture:'broken'})).status,400);
  const created=await call(prefix+'/publish','POST',input);assert.equal(created.status,201);
  const {id,revision}=created.data;
  assert.equal((await call('/v1/capes')).data.items[0].id,id);
- await call('/v1/capes/equipped','PUT',{capeId:id});
+ await call('/v1/capes/equipped','PUT',{capeId:id},playerAccess);
  const equipped=async()=>(await call('/v1/capes/equipped?uuids='+player)).data.items[0];
  const before=await equipped();assert.equal(before.textureRevision,revision);
  assert.deepEqual(await store.leasedAsset(before.textureUrl.split('/').pop()),png());

@@ -101,13 +101,13 @@ fn conflicts(files: &Inventory) -> Result<Vec<Conflict>, String> {
 
 fn protect(config: &InstanceConfig, file: &ModFile) -> Result<bool, String> {
     Ok(crate::cosmetics::is_managed_file(&file.file_name) ||
-        updates::mod_maintenance_pins(&config.id)?.iter().any(|pin| {
+        updates::mod_maintenance_pins(config)?.iter().any(|pin| {
             pin.file_name.trim_end_matches(".disabled").eq_ignore_ascii_case(&file.file_name)
         }))
 }
 
 fn verify_pin(config: &InstanceConfig, keep: &Candidate) -> Result<(), String> {
-    if updates::mod_maintenance_pins(&config.id)?.iter().any(|pin|
+    if updates::mod_maintenance_pins(config)?.iter().any(|pin|
         pin.file_name.trim_end_matches(".disabled").eq_ignore_ascii_case(&keep.file_name)
             && (!pin.enabled || pin.sha512 != keep.sha512)
     ) {

@@ -13,7 +13,7 @@ const files = {
   "src/components/UtilitiesPage.tsx": "Utilities",
 };
 for (const [component, location] of Object.entries({
-  Locker: "Locker", MinecraftWardrobe: "Locker → Skins or Capes", CosmeticsShop: "Locker → Shop",
+  Locker: "Locker", MinecraftWardrobe: "Locker → Skins or Minecraft capes", CosmeticsShop: "Locker → Shop",
   CapeRedemption: "Locker", ScreenshotShelf: "Screenshots", ScreenshotComparison: "Screenshots → Compare",
   SocialPlay: "Social → Party", SocialDock: "Social drawer", PlayerAccountActions: "Account menu",
   DesktopNotificationCenter: "Top bar → Notifications", DesktopIslandUpdate: "Top bar → Updates",

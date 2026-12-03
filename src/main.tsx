@@ -10,6 +10,7 @@ import { LauncherSnowfall } from "./components/LauncherSnowfall";
 import { formatStorageSize, StorageBreakdown } from "./components/StorageBreakdown";
 import { readSnowfall, snowfallDefaults, snowfallLimits, type SnowfallSettings } from "./services/snowfall-settings";
 import { HomeStories } from "./components/HomeStories";
+import { FeaturedPackChoices, FeaturedPackReview, featuredEditionForInstance, featuredMinecraftVersion, type FeaturedEdition, type FeaturedLibrary, type FeaturedRenderer } from "./components/FeaturedPacks";
 import { CatalogArtwork, CatalogFeedRow } from "./components/CatalogFeedRow";
 import { useContentDownloads, contentPending, contentKind, type ContentDownload } from "./services/use-content-downloads";
 import { DownloadHistory } from "./components/DownloadHistory";
@@ -52,6 +53,7 @@ import { ContentToolbar } from "./components/ContentToolbar";
 import { setScreenshotActivity, startScreenshotWarming } from "./services/screenshots";
 import { CustomAccentPicker } from "./components/CustomAccentPicker";
 import { accentPresets, normalizeAccent, type AccentPreferences } from "./services/accent-preferences";
+import { AccountRole } from "./components/AccountRole";
 import { AccountSkinPortrait } from "./components/SkinThumbnail";
 import { SettingsRow } from "./components/SettingsRow";
 import { InfoTip } from "./components/InfoTip";
@@ -669,6 +671,7 @@ function ManagedJavaControl() {
 }
 
 type ClientCacheStatus = { directory: string; capacityBytes: number; usedBytes: number; itemCount: number };
+type ClientCacheDirectoryChoice = { directory: string; selectionToken: string };
 
 function ClientCacheControl({ active }: { active: boolean }) {
   const [cacheRevision, setCacheRevision] = useState(0);
@@ -706,7 +709,7 @@ function ClientCacheControl({ active }: { active: boolean }) {
     } catch (error) { setMessage(String(error)); }
     finally { setBusy(false); }
   };
-  const save = (directory: string, capacityBytes: number) => invoke<ClientCacheStatus>("save_client_cache_settings", { directory, capacityBytes });
+  const save = (directory: string, capacityBytes: number, selectionToken?: string) => invoke<ClientCacheStatus>("save_client_cache_settings", { directory, capacityBytes, selectionToken: selectionToken ?? null });
   const capacity = status ? status.capacityBytes / 1073741824 : 2;
   const usedRatio = status ? Math.min(1, status.usedBytes / Math.max(1, status.capacityBytes)) : 0;
   return <div className="storage-settings">
@@ -728,8 +731,8 @@ function ClientCacheControl({ active }: { active: boolean }) {
       </SettingsRow>
       <SettingsRow title="Cache folder" description={status ? "Cached files are stored in " + status.directory : "Reading the cache folder…"}>
         <button className="settings-action" disabled={!status || busy} onClick={() => void run(async () => {
-          const folder = await invoke<string | null>("choose_client_cache_directory");
-          return folder && status ? save(folder, status.capacityBytes) : null;
+          const folder = await invoke<ClientCacheDirectoryChoice | null>("choose_client_cache_directory");
+          return folder && status ? save(folder.directory, status.capacityBytes, folder.selectionToken) : null;
         })}><FolderOpen size={16} />Change folder</button>
       </SettingsRow>
       <SettingsRow title="Clear cache" description="Remove cached files. Delight will fetch them again as needed.">
@@ -810,7 +813,7 @@ function CosmeticsSettings({ profile }: { profile: MinecraftProfile | null }) {
   };
 
   return <div className="settings-card cosmetics-settings-card">
-    <SettingsRow title="Delight Cosmetics" description="Install and maintain Delight capes for supported Fabric 1.21.11 instances.">
+    <SettingsRow title="Delight Cosmetics" description="Install and maintain Delight cloaks for supported Fabric 1.21.11 instances.">
       <Toggle value={preferences?.enabled ?? false} disabled={!preferences?.available || busy || !preferences} onChange={value => void setIntegration(value)} />
     </SettingsRow>
     <SettingsRow title="Nametag Badge" description={profile ? "Show the Delight wing beside your name while playing through Delight." : "Sign in to choose whether your Delight badge is visible."}>
@@ -1285,7 +1288,7 @@ function SettingsPage({
             </div>
           </div>
           <div className="settings-section" {...section("Cosmetics")}>
-            <SettingsHeading title="Cosmetics" description="Control capes and your in-game Delight identity." />
+            <SettingsHeading title="Cosmetics" description="Control cloaks and your in-game Delight identity." />
             <CosmeticsSettings profile={profile} />
           </div>
           <div className="settings-section" {...section("Launcher")}>
@@ -1443,6 +1446,7 @@ function SettingsPage({
                   <button className="settings-action" onClick={() => setAddingAccount(false)}>Close</button>
                 </div> : <button className="settings-action accounts-add" aria-label="Add Minecraft account" disabled={switchingAccount}
                   onClick={() => { setPendingProfileAccountId(null); setAddingAccount(true); }}><Plus size={16}/>Add account</button>}
+                {profile && activeTab === "My Profile" && !query.trim() && <AccountRole key={profile.id} accountId={profile.id}/>}
               </section>
             </div>
           </div>
@@ -1502,6 +1506,7 @@ function SettingsPage({
   );
 }
 type InstanceDraft = {
+  featuredPack?: { edition: string; version: string } | null;
   lastGameLogMs?: number | null;
   id: string;
   name: string;
@@ -1536,8 +1541,10 @@ function NewInstancePage({
   onPlayerLink,
   defaults: instanceDefaults,
   initialStep,
+  featuredLibrary,
 }: {
   initialStep: "source" | "file";
+  featuredLibrary: FeaturedLibrary;
   onCancel: () => void;
   onCreated: (destination: "home" | "downloads") => void;
   onPlayerLink: () => void;
@@ -1657,7 +1664,7 @@ function NewInstancePage({
   ] as const;
   const javaOptions = [...new Set(["Automatic (Recommended)", draft.java, ...javas.filter(java => java.usable).map(java => `Java ${java.majorVersion} — ${java.path}`)])];
   const busy = saving || importing;
-  if (step === "catalog") return <ModrinthPackBrowser initialVersion={draft.version} versions={releases} onClose={() => navigate("source")} onImported={() => onCreated("downloads")} />;
+  if (step === "catalog") return <ModrinthPackBrowser initialVersion={draft.version} versions={releases} gameDirectory={draft.directory} featuredLibrary={featuredLibrary} onClose={() => navigate("source")} onImported={() => onCreated("downloads")} />;
   const review = step === "review-file" || step === "review-scratch";
   const reviewRows = step === "review-file" && pack ? [
     ["Modpack", pack.name], ["File", pack.path], ["Minecraft", pack.minecraft], ["Fabric Loader", pack.fabric],
@@ -1784,20 +1791,33 @@ function clearTransientClientCaches() {
   window.dispatchEvent(new Event("bloom-clear-transient-caches"));
 }
 type ModrinthModpackRelease = { id: string; versionNumber: string; versionType: string; gameVersions: string[]; datePublished: string; fileName: string; fileSize: number };
-function ModrinthPackBrowser({ initialVersion, versions, onClose, onImported }: {
+function ModrinthPackBrowser({ initialVersion, versions, gameDirectory, featuredLibrary, onClose, onImported }: {
   initialVersion: string;
   versions: Release[];
+  gameDirectory: string;
+  featuredLibrary: FeaturedLibrary;
   onClose: () => void;
   onImported: (instanceId: string) => void;
 }) {
-  const [gameVersion, setGameVersion] = useState(initialVersion);
+  const [versionFilter, setGameVersion] = useState<string | null>(null);
+  const gameVersion = versionFilter ?? initialVersion;
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
   const [catalog, setCatalog] = useState<CatalogSearchResult>({ items: [], offset: 0, limit: 50, total: 0 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [installingId, setInstallingId] = useState<string | null>(null);
-  const [selectedPack, setSelectedPack] = useState<CatalogItem | null>(null);
+  const [selection, setSelection] = useState<CatalogItem | FeaturedEdition | null>(null);
+  const [renderer, setRenderer] = useState<FeaturedRenderer | null>(null);
+  useEffect(() => {
+    let active = true;
+    void invoke<FeaturedRenderer | null>("featured_renderer_observation")
+      .then(observation => { if (active) setRenderer(observation); })
+      .catch(() => { /* An unknown renderer leaves both choices available. */ });
+    return () => { active = false; };
+  }, []);
+  const selectedPack = selection && "projectId" in selection ? selection : null;
+  const featuredEdition = selection && "id" in selection ? selection : null;
   const [releases, setReleases] = useState<ModrinthModpackRelease[]>([]);
   const [releasesLoading, setReleasesLoading] = useState(false);
   const [selectedGameVersion, setSelectedGameVersion] = useState("");
@@ -1806,12 +1826,13 @@ function ModrinthPackBrowser({ initialVersion, versions, onClose, onImported }: 
   const [releaseError, setReleaseError] = useState("");
   const [installError, setInstallError] = useState("");
   const releaseRequest = useRef(0);
+  const importPending = useRef(false);
   const packActionRef = useRef<HTMLButtonElement>(null);
   const searchSequence = useRef(0);
   useLayoutEffect(() => {
     packActionRef.current?.closest("main")?.scrollTo(0, 0);
     packActionRef.current?.focus({ preventScroll: true });
-  }, [selectedPack?.projectId]);
+  }, [selection]);
   useEffect(() => {
     const key = catalogCacheKey("modpacks", gameVersion, query, page);
     const cached = catalogMemoryCache.get(key);
@@ -1861,7 +1882,7 @@ function ModrinthPackBrowser({ initialVersion, versions, onClose, onImported }: 
     const request = ++releaseRequest.current;
     setReleaseError("");
     setInstallError("");
-    setSelectedPack(item);
+    setSelection(item);
     setReleases([]);
     setSelectedGameVersion("");
     setSelectedReleaseId("");
@@ -1883,25 +1904,35 @@ function ModrinthPackBrowser({ initialVersion, versions, onClose, onImported }: 
   };
   const returnToPacks = () => {
     releaseRequest.current++;
-    setSelectedPack(null);
+    setSelection(null);
     setReleases([]);
     setSelectedGameVersion("");
     setSelectedReleaseId("");
     setError("");
+    setInstallError("");
   };
-  const install = async (item: CatalogItem, versionId: string) => {
-    if (installingId) return;
-    setInstallingId(item.projectId);
+  const install = async (id: string, startImport: () => Promise<string>) => {
+    if (importPending.current) return;
+    importPending.current = true;
+    setInstallingId(id);
     setInstallError("");
     try {
-      const instanceId = await invoke<string>("import_modrinth_modpack", { projectId: item.projectId, versionId });
+      const instanceId = await startImport();
       onImported(instanceId);
     } catch (reason) {
-      setInstallError(String(reason));
+      importPending.current = false;
+      setInstallError(userError(reason));
       setInstallingId(null);
     }
   };
-  const goBack = selectedPack ? returnToPacks : onClose;
+  const featuredActions = {
+    library: featuredLibrary,
+    pending: installingId,
+    onInstall: (edition: FeaturedEdition, previousInstanceId?: string) =>
+      void install(edition.id, () => invoke<string>("import_featured_modpack", { edition: edition.id, previousInstanceId, gameDirectory })),
+  };
+  const goBack = selection ? returnToPacks : onClose;
+  const showFeatured = page === 1 && (!query.trim() || "delightfully optimized".includes(query.trim().toLowerCase()) || "fabulously optimized" === query.trim().toLowerCase()) && (gameVersion === featuredMinecraftVersion || gameVersion === "Latest release");
   return <section className="creation-workspace creation-catalog" aria-label="Add a Modrinth modpack" onKeyDown={event => {
     if (event.key === "Escape" && !installingId && !document.querySelector(".select-menu-portal")) {
       event.stopPropagation(); goBack();
@@ -1909,11 +1940,12 @@ function ModrinthPackBrowser({ initialVersion, versions, onClose, onImported }: 
   }}>
     <header className="creation-header">
       <div className="creation-catalog-title"><button ref={packActionRef} className="creation-back" disabled={Boolean(installingId)} onClick={goBack}
-        aria-label={selectedPack ? "Back to modpacks" : "Close Modpacks"} title={selectedPack ? "Back to modpacks" : "Back to new instance"}><X size={18}/></button>
-        <h1>{selectedPack ? "Choose version" : "Modrinth modpacks"}</h1></div>
+        aria-label={selection ? "Back to modpacks" : "Close Modpacks"} title={selection ? "Back to modpacks" : "Back to new instance"}><X size={18}/></button>
+        <h1>{featuredEdition ? "Review modpack" : selectedPack ? "Choose version" : "Modrinth modpacks"}</h1></div>
     </header>
-    <CreationSteps current={selectedPack ? 3 : 2} />
-    {selectedPack ? <section className="creation-release">
+    <CreationSteps current={selection ? 3 : 2} />
+    {featuredEdition ? <FeaturedPackReview edition={featuredEdition} renderer={renderer} error={installError} {...featuredActions} />
+      : selectedPack ? <section className="creation-release">
       <header className="creation-pack-identity"><span className="creation-pack-art"><CatalogArtwork source={selectedPack.iconUrl} fallback={<PackageOpen size={28}/>} /></span>
         <div><h2>{selectedPack.title}</h2><span>{selectedPack.author}</span></div></header>
       {selectedPack.summary && <p>{selectedPack.summary}</p>}
@@ -1926,20 +1958,30 @@ function ModrinthPackBrowser({ initialVersion, versions, onClose, onImported }: 
           </div>
           <div className="creation-file"><PackageOpen size={19}/><span>{selectedRelease.fileName}</span><small>{formatBytes(selectedRelease.fileSize)}</small></div>
           {installError && <p className="creation-notice" role="alert">{installError}</p>}
-          <button className="creation-button creation-primary" disabled={Boolean(installingId)} onClick={() => void install(selectedPack, selectedRelease.id)}>
+          <button className="creation-button creation-primary" disabled={Boolean(installingId)} onClick={() => void install(selectedPack.projectId,
+            () => invoke<string>("import_modrinth_modpack", { projectId: selectedPack.projectId, versionId: selectedRelease.id }))}>
             <Download size={16}/>{installingId ? "Importing…" : "Import"}</button>
         </> : <p className="creation-status" role="status">No compatible Fabric releases for this pack.</p>}
     </section> : <>
-      <div className="creation-searchbar"><label><Search size={17}/><input aria-label="Search Modrinth modpacks" value={query} onChange={e => setQuery(e.target.value)} placeholder="Search Modrinth modpacks…" /></label><Select ariaLabel="Filter packs by Minecraft version" value={gameVersion} options={[...new Set([initialVersion, ...versions.map(release => release.id)])]} onChange={setGameVersion} /><span>Fabric</span></div>
-      {loading ? <p className="creation-status" role="status">{query ? "Searching Modrinth…" : "Loading modpacks…"}</p>
-        : error ? <div className="creation-notice" role="alert">{error}<button className="creation-button" onClick={() => setRetry(n => n + 1)}>Retry</button></div>
-        : catalog.items.length ? <ul className="creation-results">{catalog.items.map(item => <li key={item.projectId}>
+      <div className="creation-searchbar"><label><Search size={17}/><input aria-label="Search Modrinth modpacks" value={query} onChange={e => setQuery(e.target.value)} placeholder="Search Modrinth modpacks…" /></label><Select ariaLabel="Filter packs by Minecraft version" value={gameVersion} options={[...new Set([initialVersion, featuredMinecraftVersion, ...versions.map(release => release.id)])]} onChange={setGameVersion} /><span>Fabric</span></div>
+
+      <ul className="creation-results">{(() => {
+        const rows = loading || error ? [] : catalog.items.map(item => <li key={item.projectId}>
           <span className="creation-pack-art"><CatalogArtwork source={item.iconUrl} fallback={<PackageOpen size={22}/>} /></span>
           <div className="creation-pack-copy"><b>{item.title}</b><small>{item.summary || item.author}</small></div>
           <span className="creation-result-size">{formatBytes(item.fileSize)}</span>
           <button className="creation-back" aria-label={`View ${item.title} on Modrinth`} title="View on Modrinth" onClick={() => void openUrl(`https://modrinth.com/modpack/${item.slug}`).catch(reason => setError(String(reason)))}><ExternalLink size={16}/></button>
           <button className="creation-button" onClick={() => void choosePack(item)} aria-label={`Choose a version of ${item.title}`}>Select<ChevronRight size={15}/></button>
-        </li>)}</ul> : <p className="creation-status" role="status">No compatible packs found. Try another search or Minecraft version.</p>}
+        </li>);
+        if (showFeatured) {
+          const anchor = catalog.items.findIndex(item => item.slug === "fabulously-optimized");
+          rows.splice(Math.max(0, anchor), 0, <FeaturedPackChoices key="delight-curated" {...featuredActions} error={installError} onChoose={edition => { setInstallError(""); setSelection(edition); }} />);
+        }
+        return rows;
+      })()}</ul>
+      {loading ? <p className="creation-status" role="status">{query ? "Searching Modrinth…" : "Loading modpacks…"}</p>
+        : error ? <div className="creation-notice" role="alert">{error}<button className="creation-button" onClick={() => setRetry(n => n + 1)}>Retry</button></div>
+        : !catalog.items.length && !showFeatured && <p className="creation-status" role="status">No compatible packs found on Modrinth. Try another search or Minecraft version.</p>}
       {pageCount > 1 && <PaginationControls page={page} pages={pageCount} busy={loading} onPage={changePage} />}
     </>}
   </section>;
@@ -3599,6 +3641,8 @@ export function App() {
     onProgress: (next) => {
         titleBarLaunch.accept(next);
         const playedId = next.instanceId;
+        const importingEdition = !next.launchId && next.state === "installing" && !instances.some(item => item.id === playedId)
+          ? featuredEditionForInstance(playedId) : undefined;
         if (next.state === "running" && playedId) {
           setPlayedIds(previous => previous[0] === playedId ? previous : [playedId, ...previous.filter(id => id !== playedId)]);
         }
@@ -3618,7 +3662,7 @@ export function App() {
           downloadedBytes: next.downloadedBytes,
           totalBytes: next.totalBytes,
           bytesPerSecond: next.bytesPerSecond,
-          taskName: current.instanceId === next.instanceId ? current.taskName : undefined,
+          taskName: importingEdition?.name ?? (current.instanceId === next.instanceId ? current.taskName : undefined),
           taskVersion: current.instanceId === next.instanceId ? current.taskVersion : undefined,
           taskKind: current.instanceId === next.instanceId ? current.taskKind : undefined,
           taskIcon: current.instanceId === next.instanceId ? current.taskIcon : undefined,
@@ -4017,7 +4061,8 @@ export function App() {
   const [cloakSelection, setCloakSelection] = useState<DesktopCosmeticUnlock>();
   const cosmeticSequence = useRef(0);
   useEffect(() => {
-    if (profile?.id) void invoke("social_session_state").catch(() => undefined);
+    void invoke("close_inactive_partner_windows").catch(() => undefined);
+    if (profile?.id) void invoke("social_session_state").then(() => window.dispatchEvent(new Event("delight-player-session-ready"))).catch(() => undefined);
   }, [profile?.id]);
   const partyInvite = usePartyInviteIsland(profile?.id,showToolMessage);
   const activeCosmeticAccount = useRef(profile?.id);
@@ -4040,7 +4085,7 @@ export function App() {
       .then(textureUrl => {
         if (activeCosmeticAccount.current !== account || cosmeticSequence.current !== sequence) return;
         const preview: DesktopCosmeticUnlock = {
-          accountId: account ?? "", id: "dev-island-cape", name: "Christmas Delight cape", textureUrl,
+          accountId: account ?? "", id: "dev-island-cape", name: "Christmas Delight cloak", textureUrl,
           sequence, receivedAt: Date.now(), preview: true,
         };
         setCosmeticUnlock(current => current && !current.preview ? current : preview);
@@ -4251,7 +4296,13 @@ export function App() {
                 const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : (at + buttons.length + (event.key === "ArrowUp" ? -1 : 1)) % buttons.length;
                 event.preventDefault(); buttons[next]?.focus();
               }} onClick={event => event.stopPropagation()}>
-                <header className="account-menu-identity">{profileMenuOpen && <AccountSkinPortrait accountId={profile.id} />}<div><b>{profile.name}</b><small>Microsoft account</small></div></header>
+                <header className="account-menu-identity">
+                  {profileMenuOpen && <AccountSkinPortrait accountId={profile.id} />}
+                  <div className="account-menu-player">
+                    <b>{profile.name}</b>
+                    {profileMenuOpen && <AccountRole key={profile.id} accountId={profile.id} compact/>}
+                  </div>
+                </header>
                 {profileMenuOpen && <PlayerAccountActions key={`actions-${profile.id}`} player={profile.id}
                   accounts={accounts.length ? accounts : [profile]} switching={switchingAccount} onSwitch={switchAccount}
                   onSettings={() => { setProfileMenuOpen(false); openSettings("My Profile"); }} onNotify={showToolMessage} />}
@@ -4395,9 +4446,13 @@ export function App() {
               onOpen={openWorkspaceEditor} /> : <NewInstancePage key={creationEntry.revision} initialStep={creationEntry.step}
             defaults={settings}
             onPlayerLink={() => setPage("new-instance", "player-link")}
+            featuredLibrary={{ instances, ready: libraryState === "ready", activity: gameDownload,
+              busy: playerInstalling || gameRunning || (gameDownload.active && gameDownload.state !== "complete"),
+              onOpen: id => { const match = instances.find(item => item.id === id); if (match) openInstancePage(match); } }}
             onCancel={() => setPage(instances.length ? "instances" : "home")}
             onCreated={(destination) => {
               void refreshInstances();
+              if (destination === "downloads") setDownloadSection("Downloading");
               setPage(destination);
             }}
           />

@@ -1,3 +1,5 @@
+import { trustedSkinUrl } from "./player-skin.mjs";
+import { clientIp } from "../client-ip.mjs";
 import { createAskDelight } from "../ask-delight/api.mjs";
 import { createParties } from "./parties.mjs";
 import crypto from "node:crypto";
@@ -5,6 +7,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fromNodeHeaders } from "better-auth/node";
+import { createMinecraftProofs, verifyMinecraftJoin } from "../minecraft-proof.mjs";
+import { createPlayerDirectory } from "./player-directory.mjs";
 
 const jsonHeaders = {
   "content-type": "application/json; charset=utf-8",
@@ -49,9 +53,29 @@ const uuid = () => crypto.randomUUID();
 const now = () => Date.now();
 const MESSAGE_RETENTION_MS = 7 * 24 * 60 * 60_000;
 const DURABLE_RETENTION_MS = 90 * 24 * 60 * 60_000;
-const MAX_PREKEYS = 100;
+const MAX_PREKEYS_PER_DEVICE = 100;
+const MAX_PREKEYS_PER_ACCOUNT = 1000;
+const MAX_PREKEYS_GLOBAL = 200_000;
+const PREKEY_RETRY_WINDOW_MS = 15 * 60_000;
+const PREKEY_PEER_CLAIM_LIMIT = 3;
+const PREKEY_PEER_CLAIM_WINDOW_MS = 60 * 60_000;
+const PREKEY_DEVICE_CLAIM_LIMIT = 24;
 const BLOB_OWNER_BYTES = 128 * 1024 * 1024;
 const BLOB_GLOBAL_BYTES = 2 * 1024 * 1024 * 1024;
+const MAX_NATIVE_CODES_PER_ACCOUNT = 32;
+const MAX_NATIVE_CODES_GLOBAL = 20_000;
+const NATIVE_CODE_ACCOUNT_BYTES = 256 * 1024;
+const NATIVE_CODE_GLOBAL_BYTES = 128 * 1024 * 1024;
+const MAX_DEVICES_PER_USER = 12;
+const MAX_DEVICES_GLOBAL = 20_000;
+const DEVICE_USER_BYTES = 128 * 1024;
+const DEVICE_GLOBAL_BYTES = 128 * 1024 * 1024;
+const MAX_INSTANCE_INVITES_PER_SENDER = 500;
+const MAX_INSTANCE_INVITES_PER_RECIPIENT = 500;
+const MAX_INSTANCE_INVITES_GLOBAL = 100_000;
+const INSTANCE_INVITE_ARTWORK_OWNER_BYTES = 16 * 1024 * 1024;
+const INSTANCE_INVITE_ARTWORK_GLOBAL_BYTES = 256 * 1024 * 1024;
+const INSTANCE_INVITE_AUDIT_MS = 24 * 60 * 60_000;
 const text = (value, max) => typeof value === "string" ? value.trim().slice(0, max) : "";
 const validUsername = (value) => /^[A-Za-z0-9_]{3,20}$/.test(value);
 const validKey = (value) => typeof value === "string" && value.length >= 20 && value.length <= 512;
@@ -60,6 +84,29 @@ const validCursor = (value) => Math.max(0, Number(value) || 0);
 const validNativeRequest = (challenge, state) => /^[A-Za-z0-9_-]{43,128}$/.test(challenge)
   && /^[A-Za-z0-9_-]{32,160}$/.test(state);
 const validLoopbackPort = (port) => Number.isInteger(port) && port >= 1024 && port <= 65535;
+const canonicalBase64 = (value, bytes) => {
+  if (typeof value !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) return null;
+  const decoded = Buffer.from(value, "base64");
+  return decoded.length === bytes && decoded.toString("base64").replace(/=+$/, "") === value.replace(/=+$/, "") ? decoded : null;
+};
+const validIdentityKey = (value) => Boolean(canonicalBase64(value, 32));
+const deviceProofMessage = (kind, userId, credentialDigest, deviceId, curve25519Key, ed25519Key) =>
+  ["bloom.social.device-proof.v1", kind, userId, credentialDigest, deviceId, curve25519Key, ed25519Key].join("\n");
+const deviceApprovalMessage = (userId, deviceId, curve25519Key, ed25519Key) =>
+  ["bloom.social.device-approval.v1", userId, deviceId, curve25519Key, ed25519Key].join("\n");
+const verifyDeviceSignature = (publicKey, message, signature) => {
+  const rawKey = canonicalBase64(publicKey, 32);
+  const rawSignature = canonicalBase64(signature, 64);
+  if (!rawKey || !rawSignature) return false;
+  try {
+    const key = crypto.createPublicKey({
+      key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), rawKey]),
+      format: "der",
+      type: "spki",
+    });
+    return crypto.verify(null, Buffer.from(message, "utf8"), key, rawSignature);
+  } catch { return false; }
+};
 const safeAvatarUrl = (value) => {
   try {
     const parsed = new URL(typeof value === "string" ? value : "");
@@ -106,12 +153,21 @@ function initializeSchema(database) {
       expires_at INTEGER NOT NULL,
       used_at INTEGER
     );
+    CREATE TABLE IF NOT EXISTS social_minecraft_proofs (
+      challenge_hash TEXT PRIMARY KEY,
+      audience TEXT NOT NULL,
+      operation TEXT NOT NULL,
+      profile_id TEXT NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS social_devices (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
       name TEXT NOT NULL,
       curve25519_key TEXT NOT NULL,
       ed25519_key TEXT NOT NULL,
+      approved_by_device_id TEXT REFERENCES social_devices(id),
+      approval_signature TEXT,
       created_at INTEGER NOT NULL,
       last_seen_at INTEGER NOT NULL,
       revoked_at INTEGER
@@ -132,7 +188,8 @@ function initializeSchema(database) {
       refresh_expires_at INTEGER NOT NULL,
       created_at INTEGER NOT NULL,
       last_used_at INTEGER NOT NULL,
-      revoked_at INTEGER
+      revoked_at INTEGER,
+      replaced_at INTEGER
     );
     CREATE TABLE IF NOT EXISTS social_friendships (
       user_low TEXT NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
@@ -212,6 +269,13 @@ function initializeSchema(database) {
       created_at INTEGER NOT NULL,
       expires_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS social_instance_invite_artwork (
+      id TEXT PRIMARY KEY,
+      owner_id TEXT NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
+      icon_data_url TEXT NOT NULL,
+      byte_size INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS social_instance_invites (
       id TEXT PRIMARY KEY,
       sender_id TEXT NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
@@ -224,6 +288,7 @@ function initializeSchema(database) {
       minecraft_version TEXT NOT NULL,
       loader TEXT NOT NULL,
       icon_data_url TEXT,
+      icon_artwork_id TEXT REFERENCES social_instance_invite_artwork(id) ON DELETE SET NULL,
       status TEXT NOT NULL CHECK(status IN ('pending','installing','accepted','declined','revoked','expired')),
       claim_hash TEXT,
       claim_expires_at INTEGER,
@@ -233,6 +298,8 @@ function initializeSchema(database) {
       UNIQUE(sender_id, request_key, recipient_id)
     );
     CREATE INDEX IF NOT EXISTS social_blob_expiry ON social_blobs(expires_at);
+    CREATE INDEX IF NOT EXISTS social_native_code_account ON social_native_codes(account_user_id);
+    CREATE INDEX IF NOT EXISTS social_device_user ON social_devices(user_id);
     CREATE INDEX IF NOT EXISTS social_friend_low ON social_friendships(user_low, status, updated_at DESC);
     CREATE INDEX IF NOT EXISTS social_friend_high ON social_friendships(user_high, status, updated_at DESC);
     CREATE INDEX IF NOT EXISTS social_envelope_recipient ON social_envelopes(recipient_device_id, sequence);
@@ -244,6 +311,8 @@ function initializeSchema(database) {
     CREATE INDEX IF NOT EXISTS social_instance_invite_recipient ON social_instance_invites(recipient_id, updated_at DESC);
     CREATE INDEX IF NOT EXISTS social_instance_invite_sender ON social_instance_invites(sender_id, updated_at DESC);
     CREATE INDEX IF NOT EXISTS social_instance_invite_expiry ON social_instance_invites(status, expires_at);
+    CREATE INDEX IF NOT EXISTS social_instance_invite_artwork_owner ON social_instance_invite_artwork(owner_id);
+    CREATE INDEX IF NOT EXISTS social_minecraft_proof_expiry ON social_minecraft_proofs(expires_at);
   `);
   const addColumn = (table, definition) => {
     const name = definition.split(/\s+/, 1)[0];
@@ -256,8 +325,12 @@ function initializeSchema(database) {
   addColumn("social_native_codes", "avatar_url TEXT");
   addColumn("social_native_codes", "provider TEXT");
   addColumn("social_native_codes", "denied_at INTEGER");
+  addColumn("social_devices", "approved_by_device_id TEXT REFERENCES social_devices(id)");
+  addColumn("social_devices", "approval_signature TEXT");
   addColumn("social_groups", "icon_data_url TEXT");
   addColumn("social_instance_invites", "icon_data_url TEXT");
+  addColumn("social_instance_invites", "icon_artwork_id TEXT");
+  database.exec("CREATE INDEX IF NOT EXISTS social_instance_invite_artwork_reference ON social_instance_invites(icon_artwork_id)");
   const migrateEnvelopeKinds = (table, group) => {
     const schema = database.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)?.sql || "";
     if (schema.includes("'pin'") && schema.includes("'edit'")) return;
@@ -309,11 +382,37 @@ async function verifyJavaPlayer(token) {
   return result.json();
 }
 
-export function createSocialApi({ auth, database: accountDatabase, siteOrigin, siteOrigins = [siteOrigin], env = process.env, verifyPlayer = verifyJavaPlayer, onInstanceInviteClosed = () => {}, onInstanceInviteResolved = () => {} } = {}) {
+export function createSocialApi({ auth, database: accountDatabase, siteOrigin, siteOrigins = [siteOrigin], env = process.env, verifyPlayer = verifyJavaPlayer, verifyPlayerProof = verifyMinecraftJoin, onInstanceInviteClosed = () => {}, onInstanceInviteResolved = () => {} } = {}) {
   const dataDirectory = path.resolve(env.BLOOM_SOCIAL_DATA_DIR || env.BLOOM_AUTH_DATA_DIR || path.join(process.cwd(), ".bloom-auth"));
   fs.mkdirSync(dataDirectory, { recursive: true, mode: 0o700 });
   const database = new DatabaseSync(path.join(dataDirectory, "social.sqlite"));
   initializeSchema(database);
+  const playerDirectory = createPlayerDirectory(database);
+  const minecraftProofStore = {
+    async createMinecraftProof(proof) {
+      database.prepare("DELETE FROM social_minecraft_proofs WHERE expires_at <= ?").run(proof.createdAt);
+      if (database.prepare("SELECT COUNT(*) count FROM social_minecraft_proofs").get().count >= 10000) {
+        throw Object.assign(new Error("minecraft_proofs_busy"), { status: 503 });
+      }
+      database.prepare("INSERT INTO social_minecraft_proofs VALUES (?, ?, ?, ?, ?)")
+        .run(proof.challengeHash, proof.audience, proof.operation, proof.profileId, proof.expiresAt);
+    },
+    async consumeMinecraftProof(challengeHash, timestamp) {
+      database.exec("BEGIN IMMEDIATE");
+      try {
+        const proof = database.prepare("SELECT * FROM social_minecraft_proofs WHERE challenge_hash = ?").get(challengeHash);
+        database.prepare("DELETE FROM social_minecraft_proofs WHERE challenge_hash = ?").run(challengeHash);
+        database.exec("COMMIT");
+        if (!proof || proof.expires_at <= timestamp) return null;
+        return { challengeHash: proof.challenge_hash, audience: proof.audience, operation: proof.operation,
+          profileId: proof.profile_id, expiresAt: proof.expires_at };
+      } catch (error) { database.exec("ROLLBACK"); throw error; }
+    },
+  };
+  const minecraftProofs = createMinecraftProofs({
+    audience: "https://api.north.bloomclient.org/minecraft/v1/social/native/player",
+    operation: "social-native-player", store: minecraftProofStore, verify: verifyPlayerProof,
+  });
   // Extend surviving screenshot blobs written under the former one-day policy.
   database.prepare("UPDATE social_blobs SET expires_at = created_at + ? WHERE expires_at = created_at + 86400000 AND expires_at > ?").run(MESSAGE_RETENTION_MS, now());
   database.exec(`CREATE TABLE IF NOT EXISTS player_links (
@@ -325,6 +424,9 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
   if (!database.prepare("PRAGMA table_info(social_sessions)").all().some(column => column.name === "family_id")) {
     database.exec("ALTER TABLE social_sessions ADD COLUMN family_id TEXT");
   }
+  if (!database.prepare("PRAGMA table_info(social_sessions)").all().some(column => column.name === "replaced_at")) {
+    database.exec("ALTER TABLE social_sessions ADD COLUMN replaced_at INTEGER");
+  }
   database.exec(`CREATE INDEX IF NOT EXISTS social_session_family ON social_sessions(user_id, device_id, family_id);
     CREATE INDEX IF NOT EXISTS social_envelopes_sender ON social_envelopes(sender_id);
     CREATE INDEX IF NOT EXISTS social_envelope_capacity_conversation ON social_envelopes(conversation_id);
@@ -332,10 +434,26 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
     CREATE INDEX IF NOT EXISTS social_group_envelopes_sender ON social_group_envelopes(sender_id);
     CREATE INDEX IF NOT EXISTS social_blob_owner ON social_blobs(owner_id);
     CREATE TABLE IF NOT EXISTS social_prekey_claim_budget (
-      requester TEXT NOT NULL, device_id TEXT NOT NULL, claimed_at INTEGER NOT NULL
-    );
+      requester TEXT NOT NULL, requester_device TEXT, device_id TEXT NOT NULL,
+      key_id TEXT, claim_id TEXT, claimed_at INTEGER NOT NULL
+    );`);
+  const prekeyClaimColumns = new Set(database.prepare("PRAGMA table_info(social_prekey_claim_budget)").all().map((column) => column.name));
+  for (const definition of ["requester_device TEXT", "key_id TEXT", "claim_id TEXT"]) {
+    if (!prekeyClaimColumns.has(definition.split(" ", 1)[0])) database.exec(`ALTER TABLE social_prekey_claim_budget ADD COLUMN ${definition}`);
+  }
+  database.exec(`
     CREATE INDEX IF NOT EXISTS social_prekey_claim_device ON social_prekey_claim_budget(device_id, claimed_at);
-    CREATE INDEX IF NOT EXISTS social_prekey_claim_expiry ON social_prekey_claim_budget(claimed_at);`);
+    CREATE INDEX IF NOT EXISTS social_prekey_claim_expiry ON social_prekey_claim_budget(claimed_at);
+    CREATE INDEX IF NOT EXISTS social_prekey_claim_replay ON social_prekey_claim_budget(requester, requester_device, device_id, claim_id, claimed_at);
+    CREATE UNIQUE INDEX IF NOT EXISTS social_prekey_claim_identity ON social_prekey_claim_budget(requester, requester_device, device_id, claim_id)
+      WHERE requester_device IS NOT NULL AND claim_id IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS social_prekey_peer_budget (
+      requester TEXT NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
+      device_id TEXT NOT NULL REFERENCES social_devices(id) ON DELETE CASCADE,
+      claims INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY(requester, device_id)
+    );`);
   const blobDirectory = path.join(dataDirectory, "social-blobs");
   fs.mkdirSync(blobDirectory, { recursive: true, mode: 0o700 });
   let lastRetentionSweep = 0;
@@ -352,6 +470,18 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
     database.prepare("DELETE FROM social_prekey_claim_budget WHERE claimed_at <= ?").run(timestamp - 60 * 60_000);
     database.prepare("DELETE FROM social_one_time_prekeys WHERE claimed_at IS NOT NULL AND claimed_at <= ?").run(timestamp - 60 * 60_000);
     database.prepare("DELETE FROM social_sessions WHERE refresh_expires_at <= ?").run(timestamp);
+    database.prepare("DELETE FROM social_native_codes WHERE expires_at <= ? OR (used_at IS NOT NULL AND used_at <= ?) OR (denied_at IS NOT NULL AND denied_at <= ?)")
+      .run(timestamp, timestamp - 60 * 60_000, timestamp - 60 * 60_000);
+    database.prepare(`UPDATE social_instance_invites SET status = 'expired', claim_hash = NULL, claim_expires_at = NULL, updated_at = ?
+      WHERE status IN ('pending','installing') AND expires_at <= ?`).run(timestamp, timestamp);
+    const inviteAuditCutoff = timestamp - INSTANCE_INVITE_AUDIT_MS;
+    database.prepare(`UPDATE social_instance_invites SET icon_data_url = NULL, icon_artwork_id = NULL
+      WHERE status IN ('accepted','declined','revoked','expired') AND updated_at <= ?`).run(inviteAuditCutoff);
+    database.prepare(`DELETE FROM social_instance_invites WHERE updated_at <= ?
+      AND (status IN ('declined','revoked','expired') OR (status = 'accepted' AND share_mode = 'copy'))`).run(inviteAuditCutoff);
+    database.prepare(`DELETE FROM social_instance_invite_artwork WHERE NOT EXISTS (
+      SELECT 1 FROM social_instance_invites invite WHERE invite.icon_artwork_id = social_instance_invite_artwork.id)`).run();
+    database.prepare("DELETE FROM social_minecraft_proofs WHERE expires_at <= ?").run(timestamp);
     database.prepare("UPDATE social_blobs SET expires_at = created_at + ? WHERE expires_at > created_at + ?").run(DURABLE_RETENTION_MS, DURABLE_RETENTION_MS);
     const expiredBlobs = database.prepare("SELECT id FROM social_blobs WHERE expires_at <= ?").all(timestamp);
     database.prepare("DELETE FROM social_blobs WHERE expires_at <= ?").run(timestamp);
@@ -374,9 +504,63 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
   const envelopeTables = ["social_envelopes", "social_group_envelopes"];
   const envelopeCount = (where, parameters = []) => envelopeTables.reduce(
     (total, table) => total + database.prepare(`SELECT COUNT(*) count FROM ${table} ${where}`).get(...parameters).count, 0);
-  const diskHasHeadroom = () => {
+  const diskHasHeadroom = (incomingBytes = 0) => {
     const disk = fs.statfsSync(dataDirectory);
-    return disk.bavail * disk.bsize >= 256 * 1024 * 1024;
+    return disk.bavail * disk.bsize >= 256 * 1024 * 1024 + incomingBytes;
+  };
+  const storeNativeAuthorization = ({ codeHash, accountUserId, challenge, displayName = null, avatarUrl = null, provider = null, expiresAt, deniedAt = null }) => {
+    database.exec("BEGIN IMMEDIATE");
+    try {
+      if (database.prepare("SELECT 1 FROM social_native_codes WHERE code_hash = ?").get(codeHash)) {
+        database.exec("COMMIT");
+        return true;
+      }
+      const usageSql = `SELECT COUNT(*) count, COALESCE(SUM(
+        LENGTH(CAST(code_hash AS BLOB)) + LENGTH(CAST(account_user_id AS BLOB)) + LENGTH(CAST(challenge AS BLOB))
+        + LENGTH(CAST(COALESCE(display_name, '') AS BLOB)) + LENGTH(CAST(COALESCE(avatar_url, '') AS BLOB))
+        + LENGTH(CAST(COALESCE(provider, '') AS BLOB))), 0) bytes FROM social_native_codes`;
+      const owner = database.prepare(`${usageSql} WHERE account_user_id = ?`).get(accountUserId);
+      const global = database.prepare(usageSql).get();
+      const incomingBytes = [codeHash, accountUserId, challenge, displayName, avatarUrl, provider]
+        .reduce((total, value) => total + Buffer.byteLength(String(value || "")), 0);
+      if (owner.count >= MAX_NATIVE_CODES_PER_ACCOUNT || global.count >= MAX_NATIVE_CODES_GLOBAL
+          || owner.bytes + incomingBytes > NATIVE_CODE_ACCOUNT_BYTES || global.bytes + incomingBytes > NATIVE_CODE_GLOBAL_BYTES
+          || !diskHasHeadroom(incomingBytes)) {
+        database.exec("ROLLBACK");
+        return false;
+      }
+      database.prepare(`INSERT INTO social_native_codes
+        (code_hash, account_user_id, challenge, display_name, avatar_url, provider, expires_at, used_at, denied_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)`).run(codeHash, accountUserId, challenge, displayName, avatarUrl, provider, expiresAt, deniedAt);
+      database.exec("COMMIT");
+      return true;
+    } catch (error) { database.exec("ROLLBACK"); throw error; }
+  };
+  const deviceCapacity = (userId, device) => {
+    const usageSql = `SELECT COUNT(*) count, COALESCE(SUM(
+      LENGTH(CAST(id AS BLOB)) + LENGTH(CAST(user_id AS BLOB)) + LENGTH(CAST(name AS BLOB))
+      + LENGTH(CAST(curve25519_key AS BLOB)) + LENGTH(CAST(ed25519_key AS BLOB))), 0) bytes FROM social_devices`;
+    const owner = database.prepare(`${usageSql} WHERE user_id = ?`).get(userId);
+    const global = database.prepare(usageSql).get();
+    const incomingBytes = [device.id, userId, device.name, device.curve25519Key, device.ed25519Key]
+      .reduce((total, value) => total + Buffer.byteLength(String(value || "")), 0);
+    return owner.count < MAX_DEVICES_PER_USER && global.count < MAX_DEVICES_GLOBAL
+      && owner.bytes + incomingBytes <= DEVICE_USER_BYTES && global.bytes + incomingBytes <= DEVICE_GLOBAL_BYTES
+      && diskHasHeadroom(incomingBytes);
+  };
+  const instanceInviteCapacity = (senderId, entries, incomingArtworkBytes) => {
+    const ownerRows = database.prepare(`SELECT COUNT(*) count, COALESCE(SUM(LENGTH(icon_data_url)), 0) inline_bytes
+      FROM social_instance_invites WHERE sender_id = ?`).get(senderId);
+    const globalRows = database.prepare("SELECT COUNT(*) count, COALESCE(SUM(LENGTH(icon_data_url)), 0) inline_bytes FROM social_instance_invites").get();
+    const ownerArtworkBytes = database.prepare("SELECT COALESCE(SUM(byte_size), 0) bytes FROM social_instance_invite_artwork WHERE owner_id = ?").get(senderId).bytes;
+    const globalArtworkBytes = database.prepare("SELECT COALESCE(SUM(byte_size), 0) bytes FROM social_instance_invite_artwork").get().bytes;
+    const recipientsHaveCapacity = entries.every((entry) => database.prepare("SELECT COUNT(*) count FROM social_instance_invites WHERE recipient_id = ?").get(entry.recipientId).count < MAX_INSTANCE_INVITES_PER_RECIPIENT);
+    return ownerRows.count + entries.length <= MAX_INSTANCE_INVITES_PER_SENDER
+      && globalRows.count + entries.length <= MAX_INSTANCE_INVITES_GLOBAL
+      && recipientsHaveCapacity
+      && ownerRows.inline_bytes + ownerArtworkBytes + incomingArtworkBytes <= INSTANCE_INVITE_ARTWORK_OWNER_BYTES
+      && globalRows.inline_bytes + globalArtworkBytes + incomingArtworkBytes <= INSTANCE_INVITE_ARTWORK_GLOBAL_BYTES
+      && diskHasHeadroom(incomingArtworkBytes);
   };
   const envelopeCapacity = (table, conversationField, conversation, user, count) =>
     diskHasHeadroom() && envelopeCount("") + count <= 20_000
@@ -471,6 +655,73 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
     ? database.prepare("SELECT * FROM social_users WHERE provider='minecraft' AND minecraft_username=? COLLATE NOCASE ORDER BY updated_at DESC LIMIT 1").get(name)
     : findUserByName.get(name.toLowerCase());
   const findDevice = database.prepare("SELECT * FROM social_devices WHERE id = ? AND user_id = ? AND revoked_at IS NULL");
+  // These paths run only after official Minecraft authentication or a single-use browser PKCE exchange.
+  const legacyDeviceEnrollment = (userId, body, provider) => {
+    const existing = database.prepare("SELECT * FROM social_devices WHERE id=?").get(body.deviceId);
+    if (existing && existing.user_id !== userId) return { ok: false, status: 409, error: "device_belongs_to_another_account" };
+    const identityChanged = Boolean(existing && (existing.curve25519_key !== body.curve25519Key || existing.ed25519_key !== body.ed25519Key));
+    if (identityChanged && provider === "minecraft") {
+      return { ok: false, status: 409, error: "device_identity_conflict" };
+    }
+    return { ok: true, existing, identityChanged, approval: null, legacyMinecraft: provider === "minecraft" };
+  };
+  const validateDeviceEnrollment = (userId, kind, credential, body) => {
+    const existing = database.prepare("SELECT * FROM social_devices WHERE id = ?").get(body.deviceId);
+    if (existing && existing.user_id !== userId) {
+      return { ok: false, status: 409, error: "device_belongs_to_another_account" };
+    }
+    const proof = text(body.deviceProof, 128);
+    const proofMessage = deviceProofMessage(kind, userId, hash(credential), body.deviceId, body.curve25519Key, body.ed25519Key);
+    if (!verifyDeviceSignature(body.ed25519Key, proofMessage, proof)) {
+      return { ok: false, status: 403, error: "invalid_device_proof" };
+    }
+    const unchanged = existing && existing.revoked_at === null
+      && existing.curve25519_key === body.curve25519Key && existing.ed25519_key === body.ed25519Key;
+    if (unchanged) return { ok: true, existing, identityChanged: false, approval: null };
+
+    const devices = database.prepare("SELECT id, ed25519_key FROM social_devices WHERE user_id = ? AND revoked_at IS NULL").all(userId);
+    if (!existing && devices.length >= MAX_DEVICES_PER_USER) {
+      return { ok: false, status: 429, error: "device_storage_limit" };
+    }
+    const accountHasDevice = Boolean(database.prepare("SELECT 1 FROM social_devices WHERE user_id = ? LIMIT 1").get(userId));
+    if (!accountHasDevice) return { ok: true, existing: null, identityChanged: false, approval: null };
+
+    const signerDeviceId = text(body.deviceApproval?.signerDeviceId, 64);
+    const signature = text(body.deviceApproval?.signature, 128);
+    const signer = devices.find((device) => device.id === signerDeviceId);
+    const approvalMessage = deviceApprovalMessage(userId, body.deviceId, body.curve25519Key, body.ed25519Key);
+    if (!signer || !verifyDeviceSignature(signer.ed25519_key, approvalMessage, signature)) {
+      return { ok: false, status: 403, error: "device_approval_required" };
+    }
+    return {
+      ok: true,
+      existing: existing || null,
+      identityChanged: Boolean(existing),
+      approval: { signerDeviceId, signature },
+    };
+  };
+  const persistDeviceEnrollment = (userId, deviceName, body, enrollment, timestamp) => {
+    if (enrollment.identityChanged) {
+      database.prepare("DELETE FROM social_one_time_prekeys WHERE device_id = ?").run(body.deviceId);
+      database.prepare("UPDATE social_sessions SET revoked_at = ? WHERE device_id = ? AND revoked_at IS NULL")
+        .run(timestamp, body.deviceId);
+    }
+    if (!enrollment.existing) {
+      database.prepare(`INSERT INTO social_devices(
+        id, user_id, name, curve25519_key, ed25519_key, approved_by_device_id, approval_signature, created_at, last_seen_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(body.deviceId, userId, deviceName, body.curve25519Key, body.ed25519Key,
+          enrollment.approval?.signerDeviceId || null, enrollment.approval?.signature || null, timestamp, timestamp);
+    } else if (enrollment.approval || enrollment.identityChanged) {
+      database.prepare(`UPDATE social_devices SET name = ?, curve25519_key = ?, ed25519_key = ?,
+        approved_by_device_id = ?, approval_signature = ?, last_seen_at = ?, revoked_at = NULL WHERE id = ?`)
+        .run(deviceName, body.curve25519Key, body.ed25519Key, enrollment.approval?.signerDeviceId || null,
+          enrollment.approval?.signature || null, timestamp, body.deviceId);
+    } else {
+      database.prepare("UPDATE social_devices SET name = ?, last_seen_at = ?, revoked_at = NULL WHERE id = ?")
+        .run(enrollment.legacyMinecraft ? enrollment.existing.name : deviceName, timestamp, body.deviceId);
+    }
+  };
 
   const availableUsername = (displayName, accountUserId) => {
     const clean = String(displayName || "").normalize("NFKD").replace(/[^A-Za-z0-9_]/g, "").slice(0, 20);
@@ -520,7 +771,11 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
       FROM social_sessions s JOIN social_users u ON u.id = s.user_id
       WHERE s.access_hash = ? AND s.revoked_at IS NULL AND s.access_expires_at > ?
     `).get(hash(authorization.slice(7)), now());
-    if (row) database.prepare("UPDATE social_sessions SET last_used_at = ? WHERE access_hash = ?").run(now(), row.access_hash);
+    if (row) {
+      const timestamp = now();
+      database.prepare("UPDATE social_sessions SET last_used_at = ? WHERE access_hash = ?").run(timestamp, row.access_hash);
+      if (row.minecraft_uuid) playerDirectory.used(row.user_id, timestamp);
+    }
     return row || null;
   };
 
@@ -560,6 +815,7 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
     canManage: group.owner_id === viewerId,
     blockedMemberIds: groupUserIds(group.id).filter(id => isBlocked(viewerId, id)),
   });
+  const findInstanceInviteArtwork = database.prepare("SELECT icon_data_url FROM social_instance_invite_artwork WHERE id = ?");
   const publicInstanceInvite = (invite) => ({
     id: invite.id,
     sender: publicUser(findUser.get(invite.sender_id)),
@@ -569,7 +825,7 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
     instanceName: invite.instance_name,
     minecraftVersion: invite.minecraft_version,
     loader: invite.loader,
-    iconDataUrl: invite.icon_data_url || null,
+    iconDataUrl: invite.icon_data_url || (invite.icon_artwork_id ? findInstanceInviteArtwork.get(invite.icon_artwork_id)?.icon_data_url : null) || null,
     status: invite.status,
     createdAt: invite.created_at,
     updatedAt: invite.updated_at,
@@ -598,9 +854,19 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
     return { accessToken, refreshToken, accessExpiresAt, refreshExpiresAt };
   };
 
+  const revokeTokenFamily = (session, timestamp) => database.prepare(`UPDATE social_sessions SET revoked_at = ?
+    WHERE revoked_at IS NULL AND user_id = ? AND device_id = ? AND family_id IS ?`)
+    .run(timestamp, session.user_id, session.device_id, session.family_id);
+
   return {
     database,
     purgeExpiredData,
+    playerDirectory,
+    partnerIdentity(request) {
+      const session = bearerSession(request);
+      if (!session?.minecraft_uuid) return null;
+      return playerDirectory.identity(session.user_id);
+    },
     authorizePackClaim(request, code, claimToken) {
       const session = bearerSession(request);
       if (!session || typeof claimToken !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(claimToken)) return null;
@@ -641,14 +907,24 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
       if (!pathname.startsWith("/v1/social/")) return false;
       if (pathname.startsWith("/v1/social/ask-delight/")) return alula.handle(request, response, pathname);
       try {
+        if (pathname === "/v1/social/native/player/challenge" && request.method === "POST") {
+          if (!allowRate("player-proof:" + clientIp(request), 20, 60000)) { sendJson(response,429,{error:"rate_limited"}); return true; }
+          const body = await readBody(request,1024);
+          sendJson(response,201,await minecraftProofs.issue(body.profileId)); return true;
+        }
         if (pathname === "/v1/social/native/player" && request.method === "POST") {
-          if (!allowRate("player-login:" + (request.socket?.remoteAddress || "local"), 120, 60000)) { sendJson(response,429,{error:"rate_limited"}); return true; }
-          const credential = /^Bearer ([^\s]{1,8192})$/.exec(request.headers.authorization || "");
+          if (!allowRate("player-login:" + clientIp(request), 20, 60000)) { sendJson(response,429,{error:"rate_limited"}); return true; }
           const body = await readBody(request,4096);
-          if (!credential || !validDeviceId(body.deviceId) || !validKey(body.curve25519Key) || !validKey(body.ed25519Key)) {
+          const scoped = body.serverId !== undefined;
+          const credential = /^Bearer ([^\s]{1,8192})$/.exec(request.headers.authorization || "");
+          if (!scoped && (!credential || !validIdentityKey(body.curve25519Key) || !validIdentityKey(body.ed25519Key))) {
+            sendJson(response,401,{error:"player_proof_required"}); return true;
+          }
+          if (!validDeviceId(body.deviceId) || !validIdentityKey(body.curve25519Key) || !validIdentityKey(body.ed25519Key)) {
             sendJson(response,400,{error:"invalid_player_login"}); return true;
           }
-          const profile = await verifyPlayer(credential[1]);
+          const playerDeviceName = text(body.deviceName, 80);
+          const profile = scoped ? await minecraftProofs.consume(body.serverId,body.profileName) : await verifyPlayer(credential[1]);
           if (!/^[a-f0-9]{32}$/i.test(profile.id) || !/^[a-z0-9_]{1,16}$/i.test(profile.name)) { sendJson(response,401,{error:"invalid_profile"}); return true; }
           const id = profile.id.toLowerCase().replace(/^(........)(....)(....)(....)(............)$/, "$1-$2-$3-$4-$5");
           const account = "minecraft:" + id, timestamp = now();
@@ -661,11 +937,19 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
               minecraft_username=excluded.minecraft_username,updated_at=excluded.updated_at WHERE account_user_id=excluded.account_user_id`)
               .run(id, account,profile.name,handle,profile.name,profile.id.toLowerCase(),profile.name,timestamp,timestamp);
             if (findUser.get(id).account_user_id !== account) throw new Error("Player ID conflict");
-            const device = database.prepare("SELECT * FROM social_devices WHERE id=?").get(body.deviceId);
-            if (device && (device.user_id !== id || device.curve25519_key !== body.curve25519Key || device.ed25519_key !== body.ed25519Key)) throw Object.assign(new Error("Device conflict"),{status:409});
-            database.prepare(`INSERT INTO social_devices(id,user_id,name,curve25519_key,ed25519_key,created_at,last_seen_at) VALUES(?,?,?,?,?,?,?)
-              ON CONFLICT(id) DO UPDATE SET last_seen_at=excluded.last_seen_at,revoked_at=NULL`).run(body.deviceId,id,text(body.deviceName,80),body.curve25519Key,body.ed25519Key,timestamp,timestamp);
+            const enrollment = scoped ? validateDeviceEnrollment(id, "player", body.serverId, body) : legacyDeviceEnrollment(id, body, "minecraft");
+            if (!enrollment.ok) {
+              database.exec("ROLLBACK");
+              sendJson(response, enrollment.status, { error: enrollment.error }); return true;
+            }
+            if (!database.prepare("SELECT 1 FROM social_devices WHERE id=?").get(body.deviceId) && !deviceCapacity(id, { id: body.deviceId, name: playerDeviceName, curve25519Key: body.curve25519Key, ed25519Key: body.ed25519Key })) {
+              database.exec("ROLLBACK");
+              sendJson(response, 429, { error: "device_storage_limit" }); return true;
+            }
+            persistDeviceEnrollment(id, playerDeviceName, body, enrollment, timestamp);
             const bundle=issueTokens(id,body.deviceId);
+            const skin = !scoped && Array.isArray(profile.skins) ? profile.skins.find(item => item?.state === "ACTIVE")?.url : null;
+            playerDirectory.verified(id, timestamp, scoped ? profile.skinUrl : trustedSkinUrl(skin));
             database.exec("COMMIT");
             sendJson(response,200,{...bundle,user:publicUser(findUser.get(id)),needsUsername:false});
           } catch(error) { database.exec("ROLLBACK"); throw error; }
@@ -684,7 +968,7 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
             sendJson(response,200,{ok:true}); return true;
           }
           if (request.method === "POST") {
-            if (!allowRate("links:"+web.user.id,8,300000) || !allowRate("link-attempts:"+request.socket?.remoteAddress,80,300000)) {sendJson(response,429,{error:"rate_limited"});return true;}
+            if (!allowRate("links:"+web.user.id,8,300000) || !allowRate("link-attempts:"+clientIp(request),80,300000)) {sendJson(response,429,{error:"rate_limited"});return true;}
             const code=database.prepare("SELECT * FROM player_link_codes WHERE digest=? AND expires>?").get(hash(text(body.code,128)),now());
             if (!code) {sendJson(response,400,{error:"invalid_or_expired_code"});return true;}
             const inserted=database.prepare("INSERT OR IGNORE INTO player_links VALUES(?,?)").run(code.player_id,web.user.id);
@@ -727,10 +1011,16 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
           // New clients use the high-entropy state itself as the one-time code and
           // poll over HTTPS. Legacy loopback clients still receive a separate code.
           const code = port === null ? state : randomToken(32);
-          database.prepare(`INSERT INTO social_native_codes(code_hash, account_user_id, challenge, display_name, avatar_url, provider, expires_at, used_at, denied_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)
-            ON CONFLICT(code_hash) DO NOTHING`)
-            .run(hash(code), browserSession.user.id, challenge, text(browserSession.user.name, 80) || "Bloom user", safeAvatarUrl(browserSession.user.image), provider, now() + 5 * 60_000);
+          const stored = storeNativeAuthorization({
+            codeHash: hash(code),
+            accountUserId: browserSession.user.id,
+            challenge,
+            displayName: text(browserSession.user.name, 80) || "Bloom user",
+            avatarUrl: safeAvatarUrl(browserSession.user.image),
+            provider,
+            expiresAt: now() + 5 * 60_000,
+          });
+          if (!stored) { sendJson(response, 429, { error: "authorization_storage_limit" }); return true; }
           if (port === null) { sendJson(response, 200, { approved: true }); return true; }
           const callback = new URL(`http://127.0.0.1:${port}/callback`);
           callback.searchParams.set("code", code);
@@ -765,10 +1055,12 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
           if (!validNativeRequest(challenge, state)) { sendJson(response, 400, { error: "invalid_authorization_request" }); return true; }
           const browserSession = await sessionForBrowser(request);
           if (!browserSession) { sendJson(response, 401, { error: "not_authenticated" }); return true; }
-          database.prepare(`INSERT INTO social_native_codes(code_hash, account_user_id, challenge, expires_at, used_at, denied_at)
-            VALUES (?, ?, ?, ?, NULL, ?)
-            ON CONFLICT(code_hash) DO NOTHING`)
-            .run(hash(state), browserSession.user.id, challenge, now() + 5 * 60_000, now());
+          const timestamp = now();
+          const stored = storeNativeAuthorization({
+            codeHash: hash(state), accountUserId: browserSession.user.id, challenge,
+            expiresAt: timestamp + 5 * 60_000, deniedAt: timestamp,
+          });
+          if (!stored) { sendJson(response, 429, { error: "authorization_storage_limit" }); return true; }
           sendJson(response, 200, { cancelled: true }); return true;
         }
 
@@ -778,7 +1070,8 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
           const verifier = text(body.verifier, 160);
           const deviceId = text(body.deviceId, 64);
           const deviceName = text(body.deviceName, 80) || "Bloom Client on Windows";
-          if (!code || !/^[A-Za-z0-9_-]{43,128}$/.test(verifier) || !validDeviceId(deviceId) || !validKey(body.curve25519Key) || !validKey(body.ed25519Key)) {
+          if (!code || !/^[A-Za-z0-9_-]{43,128}$/.test(verifier) || !validDeviceId(deviceId)
+              || !validIdentityKey(body.curve25519Key) || !validIdentityKey(body.ed25519Key)) {
             sendJson(response, 400, { error: "invalid_exchange" }); return true;
           }
           const authorization = database.prepare("SELECT * FROM social_native_codes WHERE code_hash = ? AND used_at IS NULL AND denied_at IS NULL AND expires_at > ?").get(hash(code), now());
@@ -790,11 +1083,17 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
             provider: authorization.provider,
           });
           const timestamp = now();
-          const existingDevice = database.prepare("SELECT user_id, curve25519_key, ed25519_key FROM social_devices WHERE id = ?").get(deviceId);
-          if (existingDevice && existingDevice.user_id !== user.id) { sendJson(response, 409, { error: "device_belongs_to_another_account" }); return true; }
-          const identityChanged = existingDevice && (existingDevice.curve25519_key !== body.curve25519Key || existingDevice.ed25519_key !== body.ed25519Key);
           database.exec("BEGIN IMMEDIATE");
           try {
+            const existingDevice = database.prepare("SELECT user_id, curve25519_key, ed25519_key FROM social_devices WHERE id = ?").get(deviceId);
+            if (existingDevice && existingDevice.user_id !== user.id) {
+              database.exec("ROLLBACK");
+              sendJson(response, 409, { error: "device_belongs_to_another_account" }); return true;
+            }
+            if (!existingDevice && !deviceCapacity(user.id, { id: deviceId, name: deviceName, curve25519Key: body.curve25519Key, ed25519Key: body.ed25519Key })) {
+              database.exec("ROLLBACK");
+              sendJson(response, 429, { error: "device_storage_limit" }); return true;
+            }
             const claimed = database.prepare(`UPDATE social_native_codes SET used_at = ?
               WHERE code_hash = ? AND used_at IS NULL AND denied_at IS NULL AND expires_at > ? AND challenge = ?`)
               .run(timestamp, authorization.code_hash, timestamp, computedChallenge);
@@ -802,13 +1101,12 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
               database.exec("ROLLBACK");
               sendJson(response, 400, { error: "invalid_or_expired_code" }); return true;
             }
-            if (identityChanged) {
-              database.prepare("DELETE FROM social_one_time_prekeys WHERE device_id = ?").run(deviceId);
+            const enrollment = body.deviceProof === undefined ? legacyDeviceEnrollment(user.id, body, "browser") : validateDeviceEnrollment(user.id, "native", code, body);
+            if (!enrollment.ok) {
+              database.exec("ROLLBACK");
+              sendJson(response, enrollment.status, { error: enrollment.error }); return true;
             }
-            database.prepare(`INSERT INTO social_devices(id, user_id, name, curve25519_key, ed25519_key, created_at, last_seen_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?)
-              ON CONFLICT(id) DO UPDATE SET name = excluded.name, curve25519_key = excluded.curve25519_key, ed25519_key = excluded.ed25519_key, last_seen_at = excluded.last_seen_at, revoked_at = NULL`)
-              .run(deviceId, user.id, deviceName, body.curve25519Key, body.ed25519Key, timestamp, timestamp);
+            persistDeviceEnrollment(user.id, deviceName, body, enrollment, timestamp);
             database.exec("COMMIT");
           } catch (error) { database.exec("ROLLBACK"); throw error; }
           signalUsers([user.id, ...identityAudience(user.id)], "identity");
@@ -819,14 +1117,29 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
         if (pathname === "/v1/social/native/refresh" && request.method === "POST") {
           const body = await readBody(request);
           const refreshToken = text(body.refreshToken, 256);
-          const current = database.prepare("SELECT * FROM social_sessions WHERE refresh_hash = ? AND revoked_at IS NULL AND refresh_expires_at > ?").get(hash(refreshToken), now());
-          if (!current || !findDevice.get(current.device_id, current.user_id)) { sendJson(response, 401, { error: "invalid_refresh_token" }); return true; }
+          const refreshHash = hash(refreshToken);
+          if (!database.prepare("SELECT 1 FROM social_sessions WHERE refresh_hash = ?").get(refreshHash)) {
+            sendJson(response, 401, { error: "invalid_refresh_token" }); return true;
+          }
           database.exec("BEGIN IMMEDIATE");
           try {
-            const claimed = database.prepare("UPDATE social_sessions SET revoked_at = ? WHERE refresh_hash = ? AND revoked_at IS NULL")
-              .run(now(), current.refresh_hash);
-            if (claimed.changes !== 1) {
+            const timestamp = now();
+            const current = database.prepare("SELECT * FROM social_sessions WHERE refresh_hash = ?").get(refreshHash);
+            if (!current || current.refresh_expires_at <= timestamp || !findDevice.get(current.device_id, current.user_id)) {
               database.exec("ROLLBACK");
+              sendJson(response, 401, { error: "invalid_refresh_token" }); return true;
+            }
+            if (current.revoked_at !== null) {
+              revokeTokenFamily(current, timestamp);
+              database.exec("COMMIT");
+              sendJson(response, 401, { error: "invalid_refresh_token" }); return true;
+            }
+            const claimed = database.prepare(`UPDATE social_sessions SET revoked_at = ?, replaced_at = ?
+              WHERE refresh_hash = ? AND revoked_at IS NULL AND refresh_expires_at > ?`)
+              .run(timestamp, timestamp, current.refresh_hash, timestamp);
+            if (claimed.changes !== 1) {
+              revokeTokenFamily(current, timestamp);
+              database.exec("COMMIT");
               sendJson(response, 401, { error: "invalid_refresh_token" }); return true;
             }
             const bundle = issueTokens(current.user_id, current.device_id, current.family_id, current.refresh_expires_at);
@@ -920,20 +1233,41 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
         }
         if (pathname === "/v1/social/prekeys" && request.method === "PUT") {
           const body = await readBody(request);
-          const keys = Array.isArray(body.keys) ? body.keys.slice(0, 100) : [];
-          if (!findDevice.get(session.device_id, session.user_id) || keys.some((entry) => !entry || !validKey(entry.key) || !/^[A-Za-z0-9_-]{1,80}$/.test(entry.id))) {
+          const keys = Array.isArray(body.keys) ? body.keys : [];
+          const keyIds = new Set();
+          const invalidKeys = keys.length > MAX_PREKEYS_PER_DEVICE || keys.some((entry) => {
+            if (!entry || !validKey(entry.key) || !/^[A-Za-z0-9_-]{1,80}$/.test(entry.id) || keyIds.has(entry.id)) return true;
+            keyIds.add(entry.id);
+            return false;
+          });
+          if (!findDevice.get(session.device_id, session.user_id) || invalidKeys) {
             sendJson(response, 400, { error: "invalid_prekeys" }); return true;
           }
-          const insert = database.prepare("INSERT OR IGNORE INTO social_one_time_prekeys(device_id, key_id, public_key) VALUES (?, ?, ?)");
+          const insert = database.prepare("INSERT INTO social_one_time_prekeys(device_id, key_id, public_key) VALUES (?, ?, ?)");
           database.exec("BEGIN IMMEDIATE");
           let accepted = 0;
           try {
-            const count = database.prepare("SELECT COUNT(*) count FROM social_one_time_prekeys WHERE device_id = ? AND claimed_at IS NULL").get(session.device_id).count;
-            const globalCount = database.prepare("SELECT COUNT(*) count FROM social_one_time_prekeys").get().count;
-            const remaining = diskHasHeadroom() ? Math.min(MAX_PREKEYS - count, 200_000 - globalCount) : 0;
-            for (const entry of keys) {
-              if (accepted >= remaining) break;
-              accepted += Number(insert.run(session.device_id, entry.id, entry.key).changes);
+            const existing = new Map(database.prepare("SELECT key_id, public_key FROM social_one_time_prekeys WHERE device_id = ?")
+              .all(session.device_id).map((entry) => [entry.key_id, entry.public_key]));
+            if (keys.some((entry) => existing.has(entry.id) && existing.get(entry.id) !== entry.key)) {
+              database.exec("ROLLBACK");
+              sendJson(response, 409, { error: "prekey_id_conflict" }); return true;
+            }
+            const pending = keys.filter((entry) => !existing.has(entry.id));
+            const counts = database.prepare(`SELECT
+              (SELECT COUNT(*) FROM social_one_time_prekeys WHERE device_id = ?) device,
+              (SELECT COUNT(*) FROM social_one_time_prekeys p JOIN social_devices d ON d.id = p.device_id WHERE d.user_id = ?) account,
+              (SELECT COUNT(*) FROM social_one_time_prekeys) global`).get(session.device_id, session.user_id);
+            if (pending.length && (!diskHasHeadroom()
+                || counts.device + pending.length > MAX_PREKEYS_PER_DEVICE
+                || counts.account + pending.length > MAX_PREKEYS_PER_ACCOUNT
+                || counts.global + pending.length > MAX_PREKEYS_GLOBAL)) {
+              database.exec("ROLLBACK");
+              sendJson(response, 429, { error: "prekey_storage_limit" }); return true;
+            }
+            for (const entry of pending) accepted += Number(insert.run(session.device_id, entry.id, entry.key).changes);
+            if (accepted >= PREKEY_PEER_CLAIM_LIMIT) {
+              database.prepare("DELETE FROM social_prekey_peer_budget WHERE device_id = ?").run(session.device_id);
             }
             database.exec("COMMIT");
           }
@@ -1009,7 +1343,7 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
         if ((requestDelete || friendDelete) && request.method === "DELETE") {
           const otherId = decodeURIComponent((requestDelete || friendDelete)[1]);
           const [low, high] = canonicalPair(session.user_id, otherId);
-          database.prepare("DELETE FROM social_friendships WHERE user_low = ? AND user_high = ?").run(low, high);
+          database.prepare("DELETE FROM social_friendships WHERE user_low = ? AND user_high = ? AND status = ?").run(low, high, requestDelete ? "pending" : "accepted");
           signalUsers([session.user_id, otherId], "relationships");
           response.writeHead(204, { "cache-control": "no-store" }); response.end(); return true;
         }
@@ -1067,15 +1401,33 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
           }
           const timestamp = now();
           const expiresAt = timestamp + 7 * 24 * 60 * 60_000;
+          const artworkId = iconDataUrl ? hash(`${session.user_id}\0${iconDataUrl}`) : null;
           const insert = database.prepare(`INSERT OR IGNORE INTO social_instance_invites
-            (id, sender_id, recipient_id, request_key, share_code, share_mode, role, instance_name, minecraft_version, loader, icon_data_url, status, created_at, updated_at, expires_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`);
+            (id, sender_id, recipient_id, request_key, share_code, share_mode, role, instance_name, minecraft_version, loader, icon_data_url, icon_artwork_id, status, created_at, updated_at, expires_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 'pending', ?, ?, ?)`);
           const newInviteIds = [];
           database.exec("BEGIN IMMEDIATE");
           try {
+            const existingRecipients = new Set(database.prepare(`SELECT recipient_id FROM social_instance_invites
+              WHERE sender_id = ? AND request_key = ?`).all(session.user_id, requestKey).map((row) => row.recipient_id));
+            const newEntries = normalized.filter((entry) => !existingRecipients.has(entry.recipientId));
+            const existingArtwork = artworkId ? database.prepare("SELECT owner_id, icon_data_url FROM social_instance_invite_artwork WHERE id = ?").get(artworkId) : null;
+            if (existingArtwork && (existingArtwork.owner_id !== session.user_id || existingArtwork.icon_data_url !== iconDataUrl)) {
+              database.exec("ROLLBACK");
+              sendJson(response, 409, { error: "instance_invite_artwork_conflict" }); return true;
+            }
+            const incomingArtworkBytes = iconDataUrl && !existingArtwork && newEntries.length ? Buffer.byteLength(iconDataUrl) : 0;
+            if (newEntries.length && !instanceInviteCapacity(session.user_id, newEntries, incomingArtworkBytes)) {
+              database.exec("ROLLBACK");
+              sendJson(response, 429, { error: "instance_invite_storage_limit" }); return true;
+            }
+            if (incomingArtworkBytes) {
+              database.prepare(`INSERT INTO social_instance_invite_artwork(id, owner_id, icon_data_url, byte_size, created_at)
+                VALUES (?, ?, ?, ?, ?)`).run(artworkId, session.user_id, iconDataUrl, incomingArtworkBytes, timestamp);
+            }
             for (const entry of normalized) {
               const inviteId = uuid();
-              if (insert.run(inviteId, session.user_id, entry.recipientId, requestKey, entry.shareCode, shareMode, entry.role, instanceName, minecraftVersion, loader, iconDataUrl || null, timestamp, timestamp, expiresAt).changes === 1) newInviteIds.push(inviteId);
+              if (insert.run(inviteId, session.user_id, entry.recipientId, requestKey, entry.shareCode, shareMode, entry.role, instanceName, minecraftVersion, loader, artworkId, timestamp, timestamp, expiresAt).changes === 1) newInviteIds.push(inviteId);
               conversationFor(session.user_id, entry.recipientId);
             }
             database.exec("COMMIT");
@@ -1160,22 +1512,46 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
         if (prekeyMatch && request.method === "GET") {
           const otherId = decodeURIComponent(prekeyMatch[1]);
           if (isBlocked(session.user_id, otherId) || (!acceptedFriends(session.user_id, otherId) && !sharedGroup(session.user_id, otherId))) { sendJson(response, 403, { error: "friendship_or_group_required" }); return true; }
+          const rawClaimId = url.searchParams.get("claim");
+          if (rawClaimId !== null && !/^[A-Za-z0-9_-]{16,80}$/.test(rawClaimId)) { sendJson(response, 400, { error: "invalid_prekey_claim" }); return true; }
+          const claimId = rawClaimId || "";
           const excluded = new Set((url.searchParams.get("exclude") || "").split(",").filter((value) => validDeviceId(value)).slice(0, 12));
           const devices = database.prepare("SELECT * FROM social_devices WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at").all(otherId).filter((device) => !excluded.has(device.id));
           const bundles = [];
           database.exec("BEGIN IMMEDIATE");
           try {
             for (const device of devices) {
+              const timestamp = now();
+              const replay = claimId
+                ? database.prepare(`SELECT key.*, claim.key_id AS claimed_key_id FROM social_prekey_claim_budget claim
+                    LEFT JOIN social_one_time_prekeys key ON key.device_id = claim.device_id AND key.key_id = claim.key_id AND key.claimed_at = claim.claimed_at
+                    WHERE claim.requester = ? AND claim.requester_device = ? AND claim.device_id = ? AND claim.claim_id = ?
+                    ORDER BY claim.claimed_at DESC LIMIT 1`).get(session.user_id, session.device_id, device.id, claimId)
+                : database.prepare(`SELECT key.*, claim.key_id AS claimed_key_id FROM social_prekey_claim_budget claim
+                    LEFT JOIN social_one_time_prekeys key ON key.device_id = claim.device_id AND key.key_id = claim.key_id AND key.claimed_at = claim.claimed_at
+                    WHERE claim.requester = ? AND claim.requester_device = ? AND claim.device_id = ? AND claim.claim_id IS NULL AND claim.claimed_at > ?
+                    ORDER BY claim.claimed_at DESC LIMIT 1`).get(session.user_id, session.device_id, device.id, timestamp - PREKEY_RETRY_WINDOW_MS);
+              if (replay?.claimed_key_id) {
+                if (replay.key_id) bundles.push({ deviceId: device.id, curve25519Key: device.curve25519_key, ed25519Key: device.ed25519_key, oneTimeKeyId: replay.key_id, oneTimeKey: replay.public_key });
+                continue;
+              }
+              const peerClaims = database.prepare("SELECT claims FROM social_prekey_peer_budget WHERE requester = ? AND device_id = ?")
+                .get(session.user_id, device.id)?.claims || 0;
+              if (peerClaims >= PREKEY_PEER_CLAIM_LIMIT) continue;
               const budget = database.prepare(`SELECT
                 COUNT(CASE WHEN requester = ? THEN 1 END) AS peer,
                 COUNT(CASE WHEN claimed_at > ? THEN 1 END) AS total
                 FROM social_prekey_claim_budget WHERE device_id = ? AND claimed_at > ?`)
-                .get(session.user_id, now() - 15 * 60_000, device.id, now() - 60 * 60_000);
-              if (budget.peer >= 3 || budget.total >= 24) continue;
+                .get(session.user_id, timestamp - PREKEY_RETRY_WINDOW_MS, device.id, timestamp - PREKEY_PEER_CLAIM_WINDOW_MS);
+              if (budget.peer >= PREKEY_PEER_CLAIM_LIMIT || budget.total >= PREKEY_DEVICE_CLAIM_LIMIT) continue;
               const key = database.prepare("SELECT * FROM social_one_time_prekeys WHERE device_id = ? AND claimed_at IS NULL ORDER BY rowid LIMIT 1").get(device.id);
               if (!key) continue;
-              database.prepare("UPDATE social_one_time_prekeys SET claimed_at = ? WHERE device_id = ? AND key_id = ?").run(now(), device.id, key.key_id);
-              database.prepare("INSERT INTO social_prekey_claim_budget VALUES (?, ?, ?)").run(session.user_id, device.id, now());
+              database.prepare("UPDATE social_one_time_prekeys SET claimed_at = ? WHERE device_id = ? AND key_id = ?").run(timestamp, device.id, key.key_id);
+              database.prepare("INSERT INTO social_prekey_claim_budget(requester, requester_device, device_id, key_id, claim_id, claimed_at) VALUES (?, ?, ?, ?, ?, ?)")
+                .run(session.user_id, session.device_id, device.id, key.key_id, claimId || null, timestamp);
+              database.prepare(`INSERT INTO social_prekey_peer_budget(requester, device_id, claims, updated_at) VALUES (?, ?, 1, ?)
+                ON CONFLICT(requester, device_id) DO UPDATE SET claims = claims + 1, updated_at = excluded.updated_at`)
+                .run(session.user_id, device.id, timestamp);
               bundles.push({ deviceId: device.id, curve25519Key: device.curve25519_key, ed25519Key: device.ed25519_key, oneTimeKeyId: key.key_id, oneTimeKey: key.public_key });
             }
             database.exec("COMMIT");
@@ -1316,7 +1692,10 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
           const after = validCursor(url.searchParams.get("after"));
           const rows = database.prepare(`SELECT e.*, u.username sender_username, u.display_name sender_display_name, d.curve25519_key sender_curve25519_key
             FROM social_envelopes e JOIN social_users u ON u.id = e.sender_id JOIN social_devices d ON d.id = e.sender_device_id
-            WHERE e.recipient_device_id = ? AND e.sequence > ? ORDER BY e.sequence LIMIT 200`).all(session.device_id, after);
+            WHERE e.recipient_device_id = ? AND e.sequence > ? AND NOT EXISTS (
+              SELECT 1 FROM social_blocks b WHERE (b.blocker_id = e.sender_id AND b.blocked_id = e.recipient_id)
+                OR (b.blocker_id = e.recipient_id AND b.blocked_id = e.sender_id)
+            ) ORDER BY e.sequence LIMIT 200`).all(session.device_id, after);
           sendJson(response, 200, { envelopes: rows.map((row) => ({ sequence: row.sequence, conversationId: row.conversation_id, senderId: row.sender_id, senderDeviceId: row.sender_device_id, senderCurve25519Key: row.sender_curve25519_key, senderUsername: row.sender_username, eventKind: row.event_kind, ciphertext: row.ciphertext, createdAt: row.created_at })) }); return true;
         }
         if (pathname === "/v1/social/envelopes" && request.method === "POST") {

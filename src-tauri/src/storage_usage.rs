@@ -206,9 +206,7 @@ fn optional_root(path: &Path, skipped: &mut usize) -> Option<PathBuf> {
 }
 
 fn configured_cache() -> Result<PathBuf, String> {
-    let path = PathBuf::from(cache::load_settings()?.directory);
-    cache::validate_cache_directory(&path)?;
-    Ok(path)
+    cache::cache_root()
 }
 
 fn scan_storage() -> Result<StorageUsage, String> {

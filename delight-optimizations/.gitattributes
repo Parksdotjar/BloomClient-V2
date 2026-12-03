@@ -1,0 +1,3 @@
+# Keep canonical resource bytes in reproducible runtime JARs on every host.
+src/main/resources/*.json text eol=lf
+LICENSE -text

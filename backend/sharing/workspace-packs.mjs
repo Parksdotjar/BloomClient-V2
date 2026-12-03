@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, statfsSync } from "node:fs";
 import { isIP } from "node:net";
 import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -17,13 +17,41 @@ const sourceId = /^[a-zA-Z0-9]{1,64}$/;
 const sha512 = /^[0-9a-f]{128}$/;
 const bodyLimit = 512 * 1024;
 const hour = 3_600_000;
+const day = 24 * hour;
 const providerHeaders = { "user-agent": "DelightClient/PackWorkspace (support@bloomclient.org)" };
+const publicationLimitDefaults = Object.freeze({
+  packsPerOwner: 100,
+  packsGlobal: 10_000,
+  releasesPerPack: 100,
+  releasesPerOwner: 1_000,
+  releasesGlobal: 100_000,
+  manifestBytesPerRelease: 1024 * 1024,
+  manifestBytesPerOwner: 128 * 1024 * 1024,
+  manifestBytesGlobal: 4 * 1024 * 1024 * 1024,
+  providerChecksPerOwnerDay: 100,
+  providerChecksGlobalDay: 10_000,
+  minimumFreeBytes: 256 * 1024 * 1024,
+});
 
 class PublicationError extends Error {
   constructor(status, code) { super(code); this.status = status; }
 }
 
 function reject(status, code) { throw new PublicationError(status, code); }
+
+function publicationLimits(overrides = {}) {
+  if (!overrides || typeof overrides !== "object" || Array.isArray(overrides)) throw new Error("Invalid publication limits.");
+  for (const key of Object.keys(overrides)) {
+    if (!Object.hasOwn(publicationLimitDefaults, key)) throw new Error("Unknown publication limit: " + key);
+  }
+  const limits = {};
+  for (const [key, maximum] of Object.entries(publicationLimitDefaults)) {
+    const value = overrides[key] ?? maximum;
+    if (!Number.isSafeInteger(value) || value < 1 || value > maximum) throw new Error("Invalid publication limit: " + key);
+    limits[key] = value;
+  }
+  return Object.freeze(limits);
+}
 
 function send(response, status, value, html = false, scriptHash) {
   const text = html ? value : JSON.stringify(value);
@@ -168,7 +196,11 @@ async function resolveManifest(manifest, fetchImpl) {
   return { ...manifest, files };
 }
 
-export function createWorkspacePacks({ database, authenticate, authorProfile = () => null, publicUrl, fetchImpl = fetch, now = Date.now }) {
+export function createWorkspacePacks({
+  database, authenticate, authorProfile = () => null, publicUrl, fetchImpl = fetch, now = Date.now,
+  limits: limitOverrides, storageAvailable,
+}) {
+  const limits = publicationLimits(limitOverrides);
   database.exec(`CREATE TABLE IF NOT EXISTS workspace_packs (
     code TEXT PRIMARY KEY, owner_id TEXT NOT NULL, publication_id TEXT NOT NULL, request_hash TEXT NOT NULL,
     terms_version TEXT NOT NULL, creator TEXT NOT NULL, release_note TEXT NOT NULL, manifest_json TEXT NOT NULL,
@@ -184,18 +216,72 @@ export function createWorkspacePacks({ database, authenticate, authorProfile = (
       SELECT code, 1 AS revision, 0 AS required, 1 AS minimum_playable_revision, owner_id, publication_id,
         request_hash, terms_version, creator, release_note, manifest_json, created_at FROM workspace_packs
       UNION ALL SELECT code, revision, required, minimum_playable_revision, owner_id, publication_id,
-        request_hash, terms_version, creator, release_note, manifest_json, created_at FROM workspace_pack_updates`);
+        request_hash, terms_version, creator, release_note, manifest_json, created_at FROM workspace_pack_updates;
+    CREATE TABLE IF NOT EXISTS workspace_publication_storage_usage (
+      scope TEXT NOT NULL CHECK(scope IN ('global', 'owner', 'pack')),
+      quota_key TEXT NOT NULL,
+      pack_count INTEGER NOT NULL CHECK(pack_count >= 0),
+      release_count INTEGER NOT NULL CHECK(release_count >= 0),
+      manifest_bytes INTEGER NOT NULL CHECK(manifest_bytes >= 0),
+      PRIMARY KEY(scope, quota_key)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS workspace_publication_daily_usage (
+      owner_id TEXT PRIMARY KEY,
+      day INTEGER NOT NULL,
+      attempts INTEGER NOT NULL CHECK(attempts >= 1)
+    ) WITHOUT ROWID`);
+  // Rebuild the compact ledger at startup so older databases and interrupted
+  // deployments are charged for every immutable manifest already retained.
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    database.exec(`DELETE FROM workspace_publication_storage_usage;
+      INSERT INTO workspace_publication_storage_usage(scope, quota_key, pack_count, release_count, manifest_bytes)
+      SELECT 'global', '*',
+        (SELECT COUNT(*) FROM workspace_packs), COUNT(*),
+        COALESCE(SUM(length(CAST(manifest_json AS BLOB))), 0)
+      FROM workspace_pack_versions;
+      INSERT INTO workspace_publication_storage_usage(scope, quota_key, pack_count, release_count, manifest_bytes)
+      SELECT 'owner', releases.owner_id, COALESCE(packs.pack_count, 0), releases.release_count, releases.manifest_bytes
+      FROM (
+        SELECT owner_id, COUNT(*) AS release_count,
+          COALESCE(SUM(length(CAST(manifest_json AS BLOB))), 0) AS manifest_bytes
+        FROM workspace_pack_versions GROUP BY owner_id
+      ) AS releases
+      LEFT JOIN (
+        SELECT owner_id, COUNT(*) AS pack_count FROM workspace_packs GROUP BY owner_id
+      ) AS packs ON packs.owner_id = releases.owner_id;
+      INSERT INTO workspace_publication_storage_usage(scope, quota_key, pack_count, release_count, manifest_bytes)
+      SELECT 'pack', code, 0, COUNT(*), COALESCE(SUM(length(CAST(manifest_json AS BLOB))), 0)
+      FROM workspace_pack_versions GROUP BY code`);
+    database.exec("COMMIT");
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
   const byId = database.prepare("SELECT * FROM workspace_pack_versions WHERE owner_id = ? AND publication_id = ?");
   const byCode = database.prepare("SELECT * FROM workspace_pack_versions WHERE code = ? ORDER BY revision DESC LIMIT 1");
   const byRevision = database.prepare("SELECT * FROM workspace_pack_versions WHERE code = ? AND revision = ?");
   const history = database.prepare(`SELECT code, revision, required, minimum_playable_revision, creator, release_note, created_at
-    FROM workspace_pack_versions WHERE code = ? ORDER BY revision DESC`);
+    FROM workspace_pack_versions WHERE code = ? ORDER BY revision DESC LIMIT ?`);
   const insert = database.prepare(`INSERT INTO workspace_packs
     (code,owner_id,publication_id,request_hash,terms_version,creator,release_note,manifest_json,created_at)
     VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`);
   const insertUpdate = database.prepare(`INSERT INTO workspace_pack_updates
     (code,revision,required,minimum_playable_revision,owner_id,publication_id,request_hash,terms_version,creator,release_note,manifest_json,created_at)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`);
+  const storageUsage = database.prepare(`SELECT pack_count, release_count, manifest_bytes
+    FROM workspace_publication_storage_usage WHERE scope = ? AND quota_key = ?`);
+  const recordStorage = database.prepare(`INSERT INTO workspace_publication_storage_usage
+    (scope, quota_key, pack_count, release_count, manifest_bytes) VALUES (?, ?, ?, 1, ?)
+    ON CONFLICT(scope, quota_key) DO UPDATE SET
+      pack_count = pack_count + excluded.pack_count,
+      release_count = release_count + 1,
+      manifest_bytes = manifest_bytes + excluded.manifest_bytes`);
+  const expireDailyUsage = database.prepare("DELETE FROM workspace_publication_daily_usage WHERE day <> ?");
+  const dailyUsage = database.prepare("SELECT attempts FROM workspace_publication_daily_usage WHERE owner_id = ? AND day = ?");
+  const globalDailyUsage = database.prepare("SELECT COALESCE(SUM(attempts), 0) AS attempts FROM workspace_publication_daily_usage WHERE day = ?");
+  const recordDailyUsage = database.prepare(`INSERT INTO workspace_publication_daily_usage(owner_id, day, attempts) VALUES (?, ?, 1)
+    ON CONFLICT(owner_id) DO UPDATE SET day = excluded.day, attempts = attempts + 1`);
   const attempts = new Map();
   const base = publicUrl.replace(/\/$/, "");
   const access = workspaceAccess({database, authenticate, base, byCode, now, reject, send, read:readPublication});
@@ -218,22 +304,75 @@ export function createWorkspacePacks({ database, authenticate, authorProfile = (
     if (previous.revision !== baseRevision) reject(409, "stale_base_revision");
     return previous;
   }
+  function usage(scope, key) {
+    return storageUsage.get(scope, key) || {pack_count: 0, release_count: 0, manifest_bytes: 0};
+  }
+  function checkHeadroom(manifestBytes) {
+    if (!storageAvailable) return;
+    let available;
+    try { available = storageAvailable(); }
+    catch { reject(503, "storage_check_unavailable"); }
+    if (!Number.isSafeInteger(available) || available < limits.minimumFreeBytes + manifestBytes) {
+      reject(507, "publication_storage_limit");
+    }
+  }
+  function checkCapacity(owner, code, manifestJson) {
+    const manifestBytes = Buffer.byteLength(manifestJson);
+    if (manifestBytes > limits.manifestBytesPerRelease) reject(413, "publication_too_large");
+    checkHeadroom(manifestBytes);
+    const ownerUsage = usage("owner", owner);
+    const globalUsage = usage("global", "*");
+    const addsPack = code ? 0 : 1;
+    const packUsage = code ? usage("pack", code) : null;
+    if (ownerUsage.pack_count + addsPack > limits.packsPerOwner ||
+        ownerUsage.release_count + 1 > limits.releasesPerOwner ||
+        ownerUsage.manifest_bytes + manifestBytes > limits.manifestBytesPerOwner ||
+        globalUsage.pack_count + addsPack > limits.packsGlobal ||
+        globalUsage.release_count + 1 > limits.releasesGlobal ||
+        globalUsage.manifest_bytes + manifestBytes > limits.manifestBytesGlobal ||
+        packUsage && packUsage.release_count + 1 > limits.releasesPerPack) {
+      reject(507, "publication_storage_limit");
+    }
+    return manifestBytes;
+  }
+  function addStorage(owner, code, manifestBytes, addsPack) {
+    recordStorage.run("global", "*", Number(addsPack), manifestBytes);
+    recordStorage.run("owner", owner, Number(addsPack), manifestBytes);
+    recordStorage.run("pack", code, 0, manifestBytes);
+  }
   function admit(id) {
     const time = now();
     for (const [key, value] of attempts) if (value.start + hour <= time) attempts.delete(key);
     const usage = attempts.get(id) || { start: time, count: 0 };
     if (usage.count >= 20) reject(429, "publication_rate_limited");
     usage.count++; attempts.set(id, usage);
+    const currentDay = Math.floor(time / day);
+    database.exec("BEGIN IMMEDIATE");
+    try {
+      expireDailyUsage.run(currentDay);
+      const ownerAttempts = dailyUsage.get(id, currentDay)?.attempts || 0;
+      const allAttempts = globalDailyUsage.get(currentDay).attempts;
+      if (ownerAttempts >= limits.providerChecksPerOwnerDay || allAttempts >= limits.providerChecksGlobalDay) {
+        reject(429, "publication_rate_limited");
+      }
+      recordDailyUsage.run(id, currentDay);
+      database.exec("COMMIT");
+    } catch (error) {
+      database.exec("ROLLBACK");
+      throw error;
+    }
   }
   function append(head, required, values) {
     const revision = head.revision + 1;
+    const manifestBytes = checkCapacity(values[0], head.code, values[6]);
     insertUpdate.run(head.code, revision, Number(required), required ? revision : head.minimum_playable_revision, ...values);
+    addStorage(values[0], head.code, manifestBytes, false);
     return receipt(byRevision.get(head.code, revision));
   }
-  const drafts = workspaceDrafts({ database, authenticate, authorProfile, byCode, byRevision, roleFor: access.roleFor, append, admit,
+  const drafts = workspaceDrafts({ database, authenticate, authorProfile, byCode, byRevision, roleFor: access.roleFor, append, admit, checkCapacity,
     now, reject, send, read: readPublication, normalizeManifest, resolveManifest: manifest => resolveManifest(manifest, fetchImpl),
     plainText, uuidPattern, receipt });
-  const restore = workspaceRestore({ database, authenticate, byId, byCode, byRevision, roleFor: access.roleFor, append, admit,
+  const restore = workspaceRestore({ database, authenticate, byId, byCode, byRevision, roleFor: access.roleFor, append, admit, checkCapacity,
     now, reject, send, read: readPublication, normalizeManifest, resolveManifest: manifest => resolveManifest(manifest, fetchImpl),
     plainText, uuidPattern, receipt });
   return {
@@ -258,7 +397,7 @@ export function createWorkspacePacks({ database, authenticate, authorProfile = (
           const code = installRoute?.[1] ?? versionRoute?.[1] ?? pathname.slice((playerPath || "/v1/workspace-packs/").length);
           if (!/^[23456789A-HJ-NP-Z]{8}$/.test(code)) reject(404, "pack_not_found");
           if (versionRoute && !versionRoute[2]) {
-            const entries = history.all(code);
+            const entries = history.all(code, limits.releasesPerPack);
             if (!entries.length) reject(404, "pack_not_found");
             return send(response, 200, entries.map(receipt));
           }
@@ -295,8 +434,10 @@ export function createWorkspacePacks({ database, authenticate, authorProfile = (
         const previous = byId.get(publisher.id, id);
         if (previous) return send(response, 200, replay(previous, digest));
         if (updateCode) checkBase(updateCode, publisher.id, input.baseRevision, input.required);
+        checkCapacity(publisher.id, updateCode, JSON.stringify(input.manifest));
         admit(publisher.id);
         const manifest = await resolveManifest(input.manifest, fetchImpl);
+        const manifestJson = JSON.stringify(manifest);
         const currentUser = await authenticate(request);
         if (!currentUser || currentUser.id !== publisher.id) reject(401, "not_authenticated");
         // Recheck the idempotency key and reviewed head under the same write lock as the append.
@@ -311,14 +452,18 @@ export function createWorkspacePacks({ database, authenticate, authorProfile = (
             status = 200;
           } else {
             const values = [publisher.id, id, digest, input.termsVersion, currentUser.username || "Delight creator",
-              input.releaseNote, JSON.stringify(manifest), now()];
+              input.releaseNote, manifestJson, now()];
             if (updateCode) {
               const head = checkBase(updateCode, publisher.id, input.baseRevision, input.required);
               committed = append(head, input.required, values);
             } else {
+              const manifestBytes = checkCapacity(publisher.id, null, manifestJson);
               for (let attempt = 0; !committed && attempt < 8; attempt++) {
                 const code = [...randomBytes(8)].map(byte => codeAlphabet[byte % codeAlphabet.length]).join("");
-                if (insert.run(code, ...values).changes === 1) committed = receipt(byRevision.get(code, 1));
+                if (insert.run(code, ...values).changes === 1) {
+                  addStorage(publisher.id, code, manifestBytes, true);
+                  committed = receipt(byRevision.get(code, 1));
+                }
               }
               if (!committed) reject(503, "pack_code_unavailable");
             }
@@ -348,5 +493,10 @@ export function workspacePacksFromEnvironment(authenticate, env = process.env, a
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const database = new DatabaseSync(resolve(dir, "workspace-packs.sqlite"));
   database.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;");
-  return createWorkspacePacks({ database, authenticate, authorProfile, publicUrl: publicUrl.href });
+  const storageAvailable = () => {
+    const storage = statfsSync(dir, {bigint:true});
+    const bytes = storage.bavail * storage.bsize;
+    return bytes > BigInt(Number.MAX_SAFE_INTEGER) ? Number.MAX_SAFE_INTEGER : Number(bytes);
+  };
+  return createWorkspacePacks({ database, authenticate, authorProfile, publicUrl: publicUrl.href, storageAvailable });
 }

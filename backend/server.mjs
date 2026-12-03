@@ -14,6 +14,7 @@ const service = "bloom-minecraft-api";
 const apiVersion = "v1";
 const modrinthBase = "https://api.modrinth.com/v2";
 const userAgent = "BloomClient/0.1.0 (support@bloomclient.org)";
+const catalogVersionBatchSize = 8;
 const cosmetics = await initializeCosmetics();
 const accountRuntime = await authFromEnvironment();
 const accounts = createAccountApi(accountRuntime);
@@ -109,27 +110,31 @@ const searchCatalog = async ({ query, gameVersion, offset }) => {
     limit: 50,
     offset,
   });
-  const items = (await Promise.all(result.hits.map(async (hit) => {
-    const version = await chooseVersion(hit.project_id, gameVersion);
-    const file = primaryFile(version);
-    if (!version || !file) return null;
-    return {
-      provider: "modrinth",
-      projectId: hit.project_id,
-      slug: hit.slug,
-      title: hit.title,
-      summary: hit.description,
-      iconUrl: hit.icon_url,
-      author: hit.author,
-      downloads: hit.downloads,
-      loader: "Fabric",
-      gameVersion,
-      versionId: version.id,
-      versionNumber: version.version_number,
-      fileName: file.filename,
-      fileSize: file.size,
-    };
-  }))).filter(Boolean);
+  const items = [];
+  for (let start = 0; start < result.hits.length; start += catalogVersionBatchSize) {
+    const batch = await Promise.all(result.hits.slice(start, start + catalogVersionBatchSize).map(async (hit) => {
+      const version = await chooseVersion(hit.project_id, gameVersion);
+      const file = primaryFile(version);
+      if (!version || !file) return null;
+      return {
+        provider: "modrinth",
+        projectId: hit.project_id,
+        slug: hit.slug,
+        title: hit.title,
+        summary: hit.description,
+        iconUrl: hit.icon_url,
+        author: hit.author,
+        downloads: hit.downloads,
+        loader: "Fabric",
+        gameVersion,
+        versionId: version.id,
+        versionNumber: version.version_number,
+        fileName: file.filename,
+        fileSize: file.size,
+      };
+    }));
+    items.push(...batch.filter(Boolean));
+  }
   return { items, offset, limit: 50, total: result.total_hits };
 };
 
@@ -184,7 +189,7 @@ const requestHandler = async (request, response) => {
     const pathname = url.pathname.startsWith("/minecraft/") ? url.pathname.slice("/minecraft".length) : url.pathname;
     if (await accounts.handle(request, response, pathname)) return;
     if (await social.handle(request, response, pathname, url)) return;
-    if (await cosmetics.handle(request, response, pathname, url)) return;
+    if (await cosmetics.handle(request, response, pathname, url, social)) return;
     if (await sharing.handle(request, response, pathname, url)) return;
     if (await workspacePacks.handle(request, response, pathname)) return;
     if (request.method !== "GET") {

@@ -51,7 +51,8 @@ async function serve(t, options = {}) {
       if (auth === "Bearer fixture-other") return { id: "private-other-id", username: "other" };
       if (auth === "Bearer fixture-third") return { id: "private-third-id", username: "third" };
       return null;
-    }, ...(options.now ? {now: options.now} : {}) });
+    }, ...(options.now ? {now: options.now} : {}), ...(options.limits ? {limits: options.limits} : {}),
+    ...(options.storageAvailable ? {storageAvailable: options.storageAvailable} : {}) });
   let open = true;
   const close = async () => {
     if (!open) return;
@@ -447,6 +448,69 @@ test("managed or empty packs can publish, and an existing receipt survives a pub
   assert.equal(replay.status, 200);
   assert.deepEqual(await replay.json(), receipt);
   assert.equal(providerCalls, 20);
+});
+
+test("durable publication quotas stop owner and release growth before provider work", async t => {
+  const tmp = mkdtempSync(join(tmpdir(), "workspace-quotas-"));
+  const filename = join(tmp, "test.sqlite");
+  let providerCalls = 0;
+  const fetchImpl = async url => {
+    providerCalls++;
+    return Response.json(url.includes("fabricmc.net") ? [{loader:{version:runtime.loaderVersion}}] : {});
+  };
+  const limits = {packsPerOwner: 2, packsGlobal: 3, releasesPerPack: 2};
+  const svc = await serve(t, {filename, fetchImpl, limits});
+  const empty = bodyFor();
+  empty.manifest.files = [];
+  const first = await svc.post(empty).then(response => response.json());
+  assert.equal((await svc.post({...empty, publicationId:randomUUID()})).status, 201);
+  const blockedPack = await svc.post({...empty, publicationId:randomUUID()});
+  assert.equal(blockedPack.status, 507);
+  assert.equal((await blockedPack.json()).error, "publication_storage_limit");
+  assert.equal(providerCalls, 2);
+
+  const other = {...empty, publisherId:"private-other-id", publicationId:randomUUID()};
+  assert.equal((await svc.post(other, "other")).status, 201);
+  const third = {...empty, publisherId:"private-third-id", publicationId:randomUUID()};
+  assert.equal((await svc.post(third, "third")).status, 507);
+  assert.equal(providerCalls, 3);
+
+  assert.equal((await svc.update(first.code, {...empty, publicationId:randomUUID(), baseRevision:1, required:false})).status, 201);
+  const blockedRelease = await svc.update(first.code, {...empty, publicationId:randomUUID(), baseRevision:2, required:false});
+  assert.equal(blockedRelease.status, 507);
+  assert.equal(providerCalls, 4);
+  assert.equal(svc.database.prepare("SELECT COUNT(*) AS n FROM workspace_pack_versions").get().n, 4);
+  await svc.close();
+
+  const restarted = await serve(t, {filename, fetchImpl, limits});
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const afterRestart = await restarted.post({...empty, publicationId:randomUUID()});
+  assert.equal(afterRestart.status, 507);
+  assert.equal(providerCalls, 4);
+  assert.equal(restarted.database.prepare("SELECT COUNT(*) AS n FROM workspace_pack_versions").get().n, 4);
+});
+
+test("daily provider budgets and storage headroom reject work without writing releases", async t => {
+  let time = Date.UTC(2026, 10, 29, 12);
+  let providerCalls = 0;
+  const fetchImpl = async url => {
+    providerCalls++;
+    return Response.json(url.includes("fabricmc.net") ? [{loader:{version:runtime.loaderVersion}}] : {});
+  };
+  const limited = await serve(t, {fetchImpl, now:() => time, limits:{providerChecksPerOwnerDay:2}});
+  const empty = bodyFor();
+  empty.manifest.files = [];
+  assert.equal((await limited.post(empty)).status, 201);
+  assert.equal((await limited.post({...empty, publicationId:randomUUID()})).status, 201);
+  assert.equal((await limited.post({...empty, publicationId:randomUUID()})).status, 429);
+  assert.equal(providerCalls, 2);
+  assert.equal(limited.database.prepare("SELECT COUNT(*) AS n FROM workspace_pack_versions").get().n, 2);
+
+  const noHeadroom = await serve(t, {fetchImpl, storageAvailable:() => 0});
+  const blocked = await noHeadroom.post(bodyFor());
+  assert.equal(blocked.status, 507);
+  assert.equal(providerCalls, 2);
+  assert.equal(noHeadroom.database.prepare("SELECT COUNT(*) AS n FROM workspace_pack_versions").get().n, 0);
 });
 
 function draftFixture(svc, code) {

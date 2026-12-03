@@ -464,6 +464,37 @@ function GroupDrawer({ group, friends, me, busy, onClose, onCreate, onAdd, onRem
 export type SocialDestination = { friendId?: string; section?: SocialSection };
 export { socialDirectoryChanged };
 
+function DevicePairing({ trusted, onConnected }: { trusted: boolean; onConnected?: () => void }) {
+  const [input, setInput] = useState("");
+  const [output, setOutput] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function run(action: "request" | "approve" | "connect") {
+    setBusy(true);
+    setError("");
+    setOutput("");
+    try {
+      if (action === "connect") {
+        await invoke("social_session_state", { deviceApproval: input.trim() });
+        onConnected?.();
+      } else {
+        setOutput(action === "request" ? await invoke<string>("social_pairing_request")
+          : await invoke<string>("social_approve_pairing", { request: input.trim() }));
+      }
+    } catch (cause) { setError(String(cause)); }
+    finally { setBusy(false); }
+  }
+  return <details className="social-device-pairing" open={trusted ? undefined : true}>
+    <summary>{trusted ? "Approve another device" : "Connect this device to Friends"}</summary>
+    <p>{trusted ? "Paste the request from your own new device. Approving it lets that device receive encrypted messages." : "Get a request, then open Friends on your trusted device and choose Approve another device."}</p>
+    {!trusted && <button disabled={busy} onClick={() => void run("request")}>Get device request</button>}
+    <textarea aria-label={trusted ? "Device request" : "Signed approval"} placeholder={trusted ? "Paste device request" : "Paste signed approval"} value={input} onChange={event => setInput(event.target.value)} />
+    <button disabled={busy || !input.trim()} onClick={() => void run(trusted ? "approve" : "connect")}>{trusted ? "Approve device" : "Connect device"}</button>
+    {output && <label>{trusted ? "Copy this approval to your new device" : "Copy this request to your trusted device"}<textarea readOnly value={output} onFocus={event => event.target.select()} /></label>}
+    {error && <p role="alert">{error}</p>}
+  </details>;
+}
+
 export function SocialPage({ onNotify, onInstanceImported, destination, ...launcher }: PlayLauncher & { onNotify: (message: string, kind?: "error" | "notification") => void; onInstanceImported: (result: ModpackShareImport) => void; destination?: SocialDestination }) {
   const [session, setSession] = useState<SessionState>(emptySession);
   const [snapshot, setSnapshot] = useState<Snapshot>(emptySnapshot);
@@ -476,6 +507,7 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
   const [groupDrawer, setGroupDrawer] = useState<"create" | "members" | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [needsApproval, setNeedsApproval] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [query, setQuery] = useState("");
   const [encryptionOpen, setEncryptionOpen] = useState(false);
@@ -520,6 +552,7 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
     try {
       const state = await invoke<SessionState>("social_session_state");
       if (requestNumber !== loadSequence.current || mutationInFlight.current > 0 || versionAtStart !== mutationVersion.current) return false;
+      setNeedsApproval(false);
       if (state.signedIn && !state.needsUsername) {
         const next = await invoke<Snapshot>("social_snapshot");
         if (requestNumber !== loadSequence.current || mutationInFlight.current > 0 || versionAtStart !== mutationVersion.current) return false;
@@ -542,6 +575,11 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
     } catch (error) {
       if (requestNumber !== loadSequence.current || mutationInFlight.current > 0 || versionAtStart !== mutationVersion.current) return false;
       const message = String(error);
+      if (message === "device_approval_required") {
+        setNeedsApproval(true);
+        setLoading(false);
+        return true;
+      }
       if (message === "Your Delight Social sign-in expired. Sign in again.") {
         setSession(emptySession);
         setSnapshot(emptySnapshot);
@@ -710,6 +748,7 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
     return () => window.clearTimeout(retry);
   },[loadFailed]);
   if (loading) return <div className="social-loading"><RefreshCw className="spin" size={22} /> Loading Social…</div>;
+  if (needsApproval) return <section className="social-auth-state"><DevicePairing trusted={false} onConnected={() => void hydrate(true)} /></section>;
   if (loadFailed) return <div className="social-loading">
     <span>Friends is reconnecting…</span>
     <button type="button" onClick={() => { setLoading(true); void hydrate(true); }}>Try again</button>
@@ -921,6 +960,7 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
     <div className="social-main" data-thread={section === "messages" && threadOpen}>
       {section === "messages" && <div hidden={threadOpen} className="social-thread-list">{threadList}</div>}
       {section === "play" ? <SocialPlay {...launcher} me={session.user} friends={snapshot.friends} onFriends={() => setSection("friends")} /> : section === "friends" ? <FriendsView snapshot={snapshot} busy={busy} onAdd={name => action(() => invoke("social_send_friend_request", { username: name }))} onOpen={openFriend} onRemove={id => void action(() => invoke("social_remove_friend", { userId: id }))} /> : section === "inbox" ? <InboxView onAccept={acceptInstanceInvite} onDecline={declineInstanceInvite} onRevoke={revokeInstanceInvite} snapshot={snapshot} busy={busy} onAcceptFriend={id => void action(() => invoke("social_accept_friend_request", { userId: id }))} onDeclineFriend={id => void action(() => invoke("social_decline_friend_request", { userId: id }))} /> : !threadOpen ? null : selectedGroup ? <GroupConversationView onBack={backToMessages} key={selectedGroup.id} me={session.user} group={selectedGroup} messages={snapshot.messages} busy={busy} onMembers={() => setGroupDrawer("members")} onRename={name => updateGroupName(selectedGroup.id, name)} onIcon={file => void updateGroupIcon(selectedGroup.id, file)} onSend={(text, replyTo) => void sendGroupMessage(selectedGroup.id, text, replyTo)} onEdit={(messageId, text) => void editGroupMessage(selectedGroup.id, messageId, text)} onReact={(messageId, emoji, add) => void sendGroupReaction(selectedGroup.id, messageId, emoji, add)} onPin={(messageId, pinned) => void pinGroupMessage(selectedGroup.id, messageId, pinned)} /> : selectedFriend ? <ConversationView onBack={backToMessages} key={selectedFriend.id} me={session.user} friend={selectedFriend} messages={snapshot.messages} invites={snapshot.invites} busy={busy} encryption={encryptionDetails?.friendId === selectedFriend.id ? encryptionDetails : null} onOpenEncryption={() => void refreshEncryption(selectedFriend.id, true)} onSend={(text, replyTo) => void sendMessage(selectedFriend.id, text, replyTo)} onEdit={(messageId, text) => void editMessage(selectedFriend.id, messageId, text)} onReact={(messageId, emoji, add) => void sendReaction(selectedFriend.id, messageId, emoji, add)} onPin={(messageId, pinned) => void pinMessage(selectedFriend.id, messageId, pinned)} onAcceptInvite={invite => void acceptInstanceInvite(invite)} onDeclineInvite={declineInstanceInvite} onRevokeInvite={revokeInstanceInvite} /> : <section className="social-no-conversation"><MessageCircle size={34} /><h2>No conversations yet</h2><p>Create a group chat or add a friend by their Minecraft username.</p><button onClick={() => { setSection("friends"); setGroupDrawer(null); setEncryptionOpen(false); }}><UserPlus size={18} /> Add a friend</button></section>}
+      {section === "friends" && <DevicePairing trusted />}
       {groupDrawer && <GroupDrawer group={groupDrawer === "members" ? selectedGroup : null} friends={snapshot.friends} me={session.user} busy={busy} onClose={() => setGroupDrawer(null)} onCreate={createGroup} onAdd={userId => void action(() => invoke("social_add_group_member", { groupId: selectedGroup?.id, userId }))} onRemove={userId => void action(() => invoke("social_remove_group_member", { groupId: selectedGroup?.id, userId }))} onOpenFriend={openFriend} />}
       {encryptionOpen && selectedFriend && <EncryptionDrawer friend={selectedFriend} details={encryptionDetails?.friendId === selectedFriend.id ? encryptionDetails : null} loading={encryptionLoading} busy={busy} onClose={() => setEncryptionOpen(false)} onVerify={() => void acknowledgeEncryption(selectedFriend.id, true)} onContinue={() => void acknowledgeEncryption(selectedFriend.id, false)} />}
     </div>

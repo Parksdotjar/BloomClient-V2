@@ -12,8 +12,8 @@ test('readiness probes schema without retrieving private records', async () => {
       ? {public:false,file_size_limit:33554432,allowed_mime_types:['image/png']} : []);
   }});
   await store.checkReadiness();
-  assert.equal(paths.length, 5);
-  assert.ok(paths.slice(0,4).every(path => path.endsWith('&limit=0')));
+  assert.equal(paths.length, 6);
+  assert.ok(paths.slice(0,5).every(path => path.endsWith('&limit=0')));
 });
 
 test('readiness refuses public, unlimited or permissive buckets', async () => {

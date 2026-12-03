@@ -291,7 +291,9 @@ fn read_follow(root: &Path, id: &str) -> Result<FollowReceipt, String> {
     lookup(root, id)?.ok_or_else(|| "This instance does not follow a shared pack.".into())
 }
 
-pub(crate) fn mod_maintenance_pins(id: &str) -> Result<Vec<PlayerFile>, String> {
+pub(crate) fn mod_maintenance_pins(config: &InstanceConfig) -> Result<Vec<PlayerFile>, String> {
+    if let Some(pack) = &config.featured_pack { return Ok(pack.mods.clone()); }
+    let id = &config.id;
     if !follower_id(id) {
         return Ok(Vec::new());
     }

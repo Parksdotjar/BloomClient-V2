@@ -21,7 +21,7 @@
       "aliases": [
         "delight cosmetics"
       ],
-      "steps": "Client settings → Cosmetics → Delight Cosmetics. Install and maintain Delight capes for supported Fabric 1.21.11 instances.",
+      "steps": "Client settings → Cosmetics → Delight Cosmetics. Install and maintain Delight cloaks for supported Fabric 1.21.11 instances.",
       "source": "src/main.tsx"
     },
     {
@@ -709,7 +709,7 @@
       "source": "src/components/Locker.tsx"
     },
     {
-      "id": "controls-minecraftwardrobe-locker-skins-or-capes-0",
+      "id": "controls-minecraftwardrobe-locker-skins-or-minecraft-capes-0",
       "aliases": [
         "reload wardrobe from minecraft",
         "try again",
@@ -717,7 +717,7 @@
         "next page",
         "unequip"
       ],
-      "steps": "Locker → Skins or Capes. Controls available in the corresponding view or dialog include Reload wardrobe from Minecraft, Try again, Previous page, Next page, Unequip.",
+      "steps": "Locker → Skins or Minecraft capes. Controls available in the corresponding view or dialog include Reload wardrobe from Minecraft, Try again, Previous page, Next page, Unequip.",
       "source": "src/components/MinecraftWardrobe.tsx"
     },
     {
@@ -899,18 +899,19 @@
         "create group",
         "remove from group",
         "leave group",
-        "try again"
+        "get device request"
       ],
-      "steps": "Social. Controls available in the corresponding view or dialog include Change group icon, Members, Create group, Remove from group, Leave group, Try again.",
+      "steps": "Social. Controls available in the corresponding view or dialog include Change group icon, Members, Create group, Remove from group, Leave group, Get device request.",
       "source": "src/components/SocialPage.tsx"
     },
     {
       "id": "controls-socialpage-social-30",
       "aliases": [
+        "try again",
         "create group chat",
         "add a friend"
       ],
-      "steps": "Social. Controls available in the corresponding view or dialog include Create group chat, Add a friend.",
+      "steps": "Social. Controls available in the corresponding view or dialog include Try again, Create group chat, Add a friend.",
       "source": "src/components/SocialPage.tsx"
     },
     {

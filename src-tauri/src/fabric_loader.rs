@@ -64,6 +64,9 @@ pub(super) fn requested_change(config: &InstanceConfig, requested: Option<&str>)
         return Err("Only Fabric instances have a Fabric Loader version.".into());
     }
     let version = version.trim();
+    if config.featured_pack.is_some() && configured(config) != Some(version) {
+        return Err("This Delightfully Optimized release pins its tested Fabric Loader. Update the pack from the catalog.".into());
+    }
     if !safe_version(version) {
         return Err("Choose a valid Fabric Loader version from the list.".into());
     }

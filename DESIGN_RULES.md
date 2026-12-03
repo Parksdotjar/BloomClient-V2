@@ -327,7 +327,7 @@ For content-heavy pages, release history, activity streams, chronological status
 
 ## Free Shop, Locker and secure cosmetics
 
-- Shop, owned Locker, native commands, managed renderer installation, and the VPS cape service operate as one system. Shop has a featured cloak above a scrolling free catalog; Add to Locker persists a claim without auto-equipping. Locker contains collected or redeemed cloaks. Use one main Shop / Locker bar and compact Cloaks / Capes / Skins controls inside Locker’s collection heading, not two stacked top bars. Do not replace any layer with cosmetic-only state.
+- Shop, owned Locker, native commands, managed renderer installation, and the VPS cape service operate as one system. Shop has a featured cloak above a scrolling free catalog; Add to Locker persists a claim without auto-equipping. Locker contains collected or redeemed cloaks. Use one main Shop / Locker bar and compact Cloaks / Minecraft capes / Skins controls inside Locker’s collection heading, not two stacked top bars. Do not replace any layer with cosmetic-only state.
 - Cosmetics integration and nametag-badge visibility belong in a dedicated Settings section using the shared `SettingRow` and `Toggle` controls. Never place improvised checkboxes or preferences above the Locker catalog.
 - Locker uses the same raised-header and recessed-workspace hierarchy as Settings and instance pages. Its loading, empty catalog, offline, and failed-account states remain visibly distinct.
 - Locker catalog cards use lightweight texture previews. Hovering or keyboard-focusing a card crossfades its identity base into the real Equip/Unequip action with opacity-only feedback and no glow. Preserve the existing press response.

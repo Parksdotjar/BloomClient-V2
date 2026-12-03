@@ -1,0 +1,19 @@
+.profile-role-section { border-top: 1px solid var(--border, #444); margin-top: 14px; padding-top: 13px; }
+.profile-role-line, .profile-role-badge, .partner-window-prompt footer { display: flex; align-items: center; gap: 9px; }
+.profile-role-line { justify-content: space-between; }
+.profile-role-line > div { display: grid; gap: 5px; }
+.profile-role-line small { color: var(--muted); font-size: 12px; }
+.profile-role-badge { display: inline-flex; flex: none; width: fit-content; border-radius: 5px; overflow: hidden; color: #fff; background-color: #4b4b4b; background-size: cover; background-position: center; font-size: 12px; line-height: 1.1; font-weight: 650; }
+.profile-role-badge > span { display: inline-flex; gap: 5px; align-items: center; padding: 4px 7px; background: rgb(0 0 0 / .24); }
+.profile-role-badge img { display: block; width: 14px; height: 14px; }
+.partner-window-prompt { box-sizing: border-box; margin: auto; width: min(355px, 90vw); color: var(--text, #eee); background: var(--panel, #181818); border: 1px solid var(--border, #393939); padding: 20px; border-radius: 13px; font: inherit; }
+.partner-window-prompt::backdrop { background: #0008; }
+.partner-window-prompt h2 { margin: 0; font-size: 17px; }
+.partner-window-prompt p, .partner-window-prompt label { font-size: 13px; line-height: 1.45; }
+.partner-window-prompt label { display: flex; align-items: center; gap: 8px; }
+.partner-window-prompt input { appearance: none; width: 16px; height: 16px; flex: none; margin: 0; display: grid; place-items: center; border: 1px solid var(--muted); border-radius: 4px; }
+.partner-window-prompt input:checked { background: var(--text, #ddd); border-color: var(--text, #ddd); }
+.partner-window-prompt input:checked::after { content: ""; width: 8px; height: 4px; border-left: 2px solid var(--panel, #181818); border-bottom: 2px solid var(--panel, #181818); transform: translateY(-1px) rotate(-45deg); }
+.partner-window-prompt input:focus-visible { outline: 2px solid var(--text, #ddd); outline-offset: 2px; }
+.partner-window-prompt footer { margin-top: 20px; justify-content: flex-end; }
+.partner-window-prompt footer button:last-child { background: var(--text, #eee); color: var(--panel, #151515); }

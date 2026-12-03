@@ -271,7 +271,7 @@ pub(crate) fn install_catalog(
     cancel: &AtomicBool,
 ) -> Result<String, String> {
     let _edit = workspace_install::updates::edit_lease(&config.id)?;
-    let pins = workspace_install::updates::mod_maintenance_pins(&config.id)?;
+    let pins = workspace_install::updates::mod_maintenance_pins(config)?;
     content_downloads::progress(
         app,
         &task.id,
@@ -394,7 +394,7 @@ fn install_local_mods(
     allow_replace: bool,
 ) -> Result<Vec<String>, String> {
     let _edit = workspace_install::updates::edit_lease(&config.id)?;
-    let pins = workspace_install::updates::mod_maintenance_pins(&config.id)?;
+    let pins = workspace_install::updates::mod_maintenance_pins(config)?;
     let (physical, selection, sources, names, replacements) = tauri::async_runtime::block_on(async {
         let physical = scan(config).await?;
         let mut working = physical.clone();

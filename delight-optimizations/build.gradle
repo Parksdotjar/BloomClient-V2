@@ -1,0 +1,62 @@
+plugins { id 'java' }
+
+group = 'org.delight'
+version = '0.1.0'
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_25
+    targetCompatibility = JavaVersion.VERSION_25
+    withSourcesJar()
+}
+
+// Use the same verified, unobfuscated 26.3 artifacts as the game fixture.
+def platformFile = file(providers.gradleProperty('labPlatform')
+        .orElse('../logs/game-performance-20261128/platform.json').get())
+def platform = new groovy.json.JsonSlurper().parse(platformFile)
+if (platform.game.id != '26.3' || platform.game.javaVersion.majorVersion != 25) {
+    throw new GradleException('Expected the prepared Minecraft 26.3 / Java 25 platform.')
+}
+def gameLibraries = files(platform.vanillaClasspath + platform.fabricClasspath)
+dependencies {
+    compileOnly gameLibraries
+    testImplementation gameLibraries
+}
+tasks.withType(JavaCompile).configureEach {
+    options.release = 25
+    options.compilerArgs += ['-proc:none']
+}
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+processResources {
+    inputs.property 'release', project.version.toString()
+    filesMatching('fabric.mod.json') { expand(version: project.version.toString()) }
+}
+jar { from('LICENSE') }
+
+def testInstanceZip = tasks.register('testInstanceZip', Zip) {
+    archiveClassifier = 'test-instance'
+    destinationDirectory = layout.buildDirectory.dir('distributions')
+    into('mods') { from(tasks.jar) }
+    into('config') { from('examples/delight-optimizations.properties') }
+}
+tasks.named('assemble') { dependsOn testInstanceZip }
+
+// Run dependency-free Java tests on the game classpath, with assertions enabled.
+def testRoot = file('src/test/java')
+def moduleTests = fileTree(testRoot).matching { include '**/*Test.java' }.files.collect { source ->
+    tasks.register('run' + source.name.replace('.java', ''), JavaExec) {
+        dependsOn testClasses
+        classpath = sourceSets.test.runtimeClasspath
+        mainClass = testRoot.toPath().relativize(source.toPath()).toString()
+                .replace(File.separator, '.').replaceFirst(/\.java$/, '')
+        workingDir = layout.buildDirectory.dir("test-runs/${name}").get().asFile
+        doFirst { workingDir.mkdirs() }
+        enableAssertions = true
+    }
+}
+tasks.named('test') {
+    testClassesDirs = files()
+    dependsOn moduleTests
+}

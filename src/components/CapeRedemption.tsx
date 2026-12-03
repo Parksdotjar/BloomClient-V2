@@ -13,7 +13,7 @@ export function CapeRedemption({ accountId, onClaim, onCosmeticUnlock, onNotify 
 }) {
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  return <LockerInlineAction label="Redeem code" icon={Ticket} field="Enter cape code" submitLabel="Claim cape"
+  return <LockerInlineAction label="Redeem code" icon={Ticket} field="Enter cloak code" submitLabel="Claim cloak"
     placeholder={accountId ? "Enter code" : "Sign in to Minecraft to redeem"} signedOut={!accountId}
     maxLength={80} pending="Redeeming…" submit={async code => {
       const result = await invoke<{id: string; name: string; alreadyClaimed: boolean}>("cosmetics_request", {
@@ -27,6 +27,7 @@ export function CapeRedemption({ accountId, onClaim, onCosmeticUnlock, onNotify 
       return result.alreadyClaimed ? "Already claimed" : "Redeemed";
     }} onError={message => {
       onNotify(message, "error");
+      if (/maximum number of redemptions/i.test(message)) return "Code fully redeemed";
       if (/expired/i.test(message)) return "Code expired";
       if (/already been claimed/i.test(message)) return "Already claimed";
       if (/already have/i.test(message)) return "Already owned";
