@@ -5613,7 +5613,7 @@ pub fn run() {
 mod tests {
     use super::{
         read_storage_marker, write_storage_marker,
-        account_credential_name, allowed_pack_download, content_import_details, 
+        account_credential_name, allowed_pack_download, content_import_details,
         existing_task_matches, fabric_profile_artifacts, required_task_sha1,
         resolve_instance_target, safe_pack_path, split_credential_secret,
         trusted_fabric_api_download, trusted_fabric_artifact_url, trusted_fabric_repository,
