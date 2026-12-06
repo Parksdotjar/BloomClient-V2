@@ -4,7 +4,6 @@ import { invoke } from "../services/invoke";
 import { ArrowsLeftRightIcon as ArrowLeftRight, CopyIcon as Copy, ImageSquareIcon as ImageIcon, ArrowsClockwiseIcon as RefreshCw, XIcon as X } from "@phosphor-icons/react";
 import { DotsThreeIcon as MoreHorizontal } from "@phosphor-icons/react";
 import { FilterMenu } from "./FilterMenu";
-import "./utilities.css";
 import "./screenshot-shelf.css";
 import { ScreenshotComparison } from "./ScreenshotComparison";
 import { ToolbarIconSwap } from "./ConnectedToolbar";

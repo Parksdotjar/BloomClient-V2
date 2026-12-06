@@ -202,9 +202,7 @@ async function checkWorkspaceTools() {
   const logs = page.getByRole("textbox",{name:"Search console output"});
   await logs.fill("example");
   assert.ok((await logs.boundingBox()).y < (await page.locator(".console-output").boundingBox()).y);
-  await menuPage("View","Utilities");
-  await page.getByRole("heading",{name:"Global File Sync"}).waitFor();
-  assert.equal(await button("AutoTune").count(), 0);
+  assert.equal(await button("Utilities").count(), 0);
   await menuPage("File","Import modpack");
   await page.getByRole("heading",{name:"Choose a modpack file"}).waitFor();
   await button("Back").click();
