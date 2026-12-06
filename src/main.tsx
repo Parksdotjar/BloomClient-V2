@@ -139,7 +139,6 @@ import { CheckIcon as Check,
   UserCircleIcon as UserRound,
   MagicWandIcon as WandSparkles,
   RobotIcon as BotMessageSquare,
-  WrenchIcon as Wrench,
   LockKeyIcon as LockKeyhole,
   ArrowLeftIcon as X,
   XIcon as CloseIcon } from "@phosphor-icons/react";
@@ -166,7 +165,6 @@ import { monitorBackend } from "./services/backend";
 import { Locker, type CosmeticUnlock } from "./components/Locker";
 import { discoverySections, lockerNavigation, type LockerSection } from "./components/locker-sections";
 import type { DesktopCosmeticUnlock } from "./components/DesktopCosmeticUnlock";
-import { UtilitiesPage } from "./components/UtilitiesPage";
 import { PlayerAccountActions } from "./components/PlayerAccountActions";
 import { SocialDock, type SocialDockMode } from "./components/SocialDock";
 import { SocialPage, type SocialDestination } from "./components/SocialPage";
@@ -177,14 +175,13 @@ import "./components/desktop-redesign.css";
 import "./components/launcher-controls.css";
 import "./components/instance-creation.css";
 import "./components/desktop-surfaces.css";
-import "./components/utility-workspace.css";
 import "./components/wallpaper.css";
 import { backgroundDefaults, readBackground, type BackgroundSettings } from "./services/background-settings";
 
 type Theme = "oled" | "light" | "system";
 
 type HomeLayout = "Dashboard" | "Spotlight";
-type AppPage = "alula" | "portal" | "screenshots" | "home" | "settings" | "utilities" | "social" | "new-instance" | "downloads" | "logs" | "instance" | "instances" | "locker";
+type AppPage = "alula" | "portal" | "screenshots" | "home" | "settings" | "social" | "new-instance" | "downloads" | "logs" | "instance" | "instances" | "locker";
 const RECENT_PLAY_STORAGE_KEY = "delight-recently-played-instances";
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "bloom-sidebar-collapsed";
 const ONBOARDING_COMPLETE_STORAGE_KEY = "bloom-onboarding-complete-v1";
@@ -250,7 +247,6 @@ export type SettingsState = AccentPreferences & {
   javaArguments: string;
   defaultVersion: string;
   defaultLoader: "Vanilla" | "Fabric";
-  launchMethod: "Standard window" | "Fullscreen";
   homeLayout: HomeLayout;
   shortcuts: Bindings;
   backdrop: BackgroundSettings;
@@ -290,7 +286,6 @@ const defaults: SettingsState = {
   javaArguments: "",
   defaultVersion: "Latest release",
   defaultLoader: "Fabric",
-  launchMethod: "Standard window",
   homeLayout: "Spotlight",
   shortcuts: {},
   rightSidebar: "Hidden",
@@ -309,7 +304,6 @@ const nav = [
   [Layers3, "Instances", "instances"],
   [HangerIcon, "Locker", "locker"],
   [ImagePlus, "Screenshots", "screenshots"],
-  [Wrench, "Utilities", "utilities"],
   [Orbit, "Portal", "portal"],
 ] as const;
 function settingsLabel(label: string) {
@@ -1314,16 +1308,6 @@ function SettingsPage({
                 <Toggle
                   value={settings.doubleClickToPlay}
                   onChange={(v) => update("doubleClickToPlay", v)}
-                />
-              </SettingsRow>
-              <SettingsRow
-                title="Launch Method"
-                description="Choose how Minecraft windows open."
-              >
-                <Select
-                  value={settings.launchMethod}
-                  options={["Standard window", "Fullscreen"]}
-                  onChange={(v) => update("launchMethod", v as SettingsState["launchMethod"])}
                 />
               </SettingsRow>
               <SettingsRow
@@ -2996,7 +2980,7 @@ export function App() {
         if (saved.startupBehavior === "Open Settings") return "settings";
         if (saved.startupBehavior === "Remember last page") {
           const remembered = localStorage.getItem("bloom-last-page");
-          const validPages: AppPage[] = ["alula", "portal", "home", "settings", "utilities", "social", "screenshots", "new-instance", "downloads", "logs", "instance", "instances", "locker"];
+          const validPages: AppPage[] = ["alula", "portal", "home", "settings", "social", "screenshots", "new-instance", "downloads", "logs", "instance", "instances", "locker"];
           return remembered !== "social" && validPages.includes(remembered as AppPage) ? remembered as AppPage : "home";
         }
       } catch {}
@@ -3803,7 +3787,7 @@ export function App() {
     });
     setLogs(current => [...current, { id: `${Date.now()}-launch`, instanceId: instance.id, instanceName: instance.name, stream: "launcher", level: "info" as const, message: `Starting ${instance.name} (${instance.version} • ${instance.loader})`, timestamp: Date.now() }].slice(-600));
     try {
-      await invoke("launch_minecraft", { instanceId: instance.id, launchMethod: settings.launchMethod, downloadWorkers: settings.downloadWorkers, debugLogging: settings.debugLogging, ...(portalTarget ? { portalTarget } : {}) });
+      await invoke("launch_minecraft", { instanceId: instance.id, downloadWorkers: settings.downloadWorkers, debugLogging: settings.debugLogging, ...(portalTarget ? { portalTarget } : {}) });
     } catch (error) {
       const message = String(error);
       if (message.includes("Choose a mod version in Mods before launching.")) {
@@ -4058,7 +4042,7 @@ export function App() {
   const switchTargets: SwitchTarget[] = [
     ...discoverySections.map(({ label }) => ({ id: `locker:${label}`, label, detail: "Cosmetics", kind: "page" as const, run: () => { setLockerSection(label); setPage("locker"); } })),
     ...instances.map(instance => ({ id: `instance:${instance.id}`, label: instance.name, detail: `${instance.version} · ${instance.loader}`, kind: "instance" as const, run: () => openInstancePage(instance) })),
-    ...([ ["Home", "home"], ["Instances", "instances"], ["Locker", "locker"], ["Social", "social"], ["Alula", "alula"], ["Screenshots", "screenshots"], ["Utilities", "utilities"], ["Portal", "portal"], ["Downloads", "downloads"], ["Logs", "logs"], ["New instance", "new-instance"] ] as const).map(([label, destination]) => ({ id: `page:${destination}`, label, detail: "Page", kind: "page" as const, run: () => setPage(destination) })),
+    ...([ ["Home", "home"], ["Instances", "instances"], ["Locker", "locker"], ["Social", "social"], ["Alula", "alula"], ["Screenshots", "screenshots"], ["Portal", "portal"], ["Downloads", "downloads"], ["Logs", "logs"], ["New instance", "new-instance"] ] as const).map(([label, destination]) => ({ id: `page:${destination}`, label, detail: "Page", kind: "page" as const, run: () => setPage(destination) })),
     ...settingTabs.map(([, label]) => ({ id: `setting:${label}`, label: settingsLabel(label), detail: "Settings", keywords: ({ Appearance: "theme accent color animations", Background: "wallpaper image blur frosted tint opacity", General: "right sidebar download queue image friends hide", Performance: "memory ram java arguments", Minecraft: "version loader", "My Profile": "account login avatar", Cache: "storage disk" } as Record<string, string>)[label], kind: "setting" as const, run: () => openSettings(label) })),
     ...(import.meta.env.DEV ? [
       { id: "dev:mock-update", label: "/mock update", detail: "Preview a launcher update", kind: "page" as const,
@@ -4126,14 +4110,13 @@ export function App() {
   const shotFilter = instances.some(item => item.id === shotLibrary) ? shotLibrary : "";
   const wideWorkspace = page === "home";
   const chatContextPage = page === "alula" ? alulaOrigin : page;
-  const canCollapseContext = page !== "alula" && activeNavPage !== "instances" && page !== "settings" && page !== "downloads" && page !== "screenshots" && page !== "portal" && page !== "locker" && page !== "social" && activeNavPage !== "utilities" && !wideWorkspace;
+  const canCollapseContext = page !== "alula" && activeNavPage !== "instances" && page !== "settings" && page !== "downloads" && page !== "screenshots" && page !== "portal" && page !== "locker" && page !== "social" && !wideWorkspace;
   const contextCollapsed = sidebarCollapsed && canCollapseContext;
   const showWorkspacePanel = workspacePanelOpen && settings.rightSidebar !== "Hidden";
   const primaryNavigation = [
     [House, "Home", "home", () => setPage("home")],
     [Layers3, "Instances", "instances", () => setPage("instances")],
     [Download, "Downloads", "downloads", () => setPage("downloads")],
-    [Wrench, "Utilities", "utilities", () => setPage("utilities")],
     [HangerIcon, "Locker", "locker", () => { setLockerSection("Equipped look"); setPage("locker"); }],
     [Orbit, "Portal", "portal", () => setPage("portal")],
     [BotMessageSquare, "Alula", "alula", () => setPage("alula")],
@@ -4160,7 +4143,7 @@ export function App() {
     ] },
     { label: "View", items: [
       ...primaryNavigation.map(([, label, , run]) => ({ label, run })),
-      ...nav.slice(2).filter(([, , destination]) => destination !== "screenshots" && destination !== "portal" && destination !== "utilities" && destination !== "locker").map(([, label, destination]) => ({ label, run: () => setPage(destination) })),
+      ...nav.slice(2).filter(([, , destination]) => destination !== "screenshots" && destination !== "portal" && destination !== "locker").map(([, label, destination]) => ({ label, run: () => setPage(destination) })),
       { label: "Logs", run: () => setPage("logs") },
       { label: "Notifications", run: () => setNotificationRequest(request => request + 1) },
       ...(canCollapseContext && !contextCollapsed ? [{ label: "Collapse sidebar", run: () => {
@@ -4369,9 +4352,6 @@ export function App() {
             <h2>{group.title}</h2>
             {group.entries.map(({ label, icon: Icon }) => <button key={label} aria-current={label === lockerSection ? "page" : undefined} onClick={() => { setPartnerTarget(undefined); setLockerSection(label); }}><Icon size={18} aria-hidden="true"/>{label}</button>)}
           </section>)}
-        </nav> : activeNavPage === "utilities" ? <nav className="desktop-context-links utility-navigation" aria-label="Utility tools">
-          <h2>Utilities</h2>
-          <button aria-current={page === "utilities" ? "page" : undefined} onClick={() => setPage("utilities")}><RefreshCw size={17}/>Global File Sync</button>
         </nav> : page === "portal" ? <nav className="desktop-context-links portal-navigation" aria-label="Portal destinations">
           <h2>Portal</h2>
           {(["All", "Servers", "Worlds"] as const).map(section => {
@@ -4405,10 +4385,6 @@ export function App() {
           </>
         ) : page === "logs" ? (
           <LogsPage onShare={failure ? previewFailure : undefined} entries={logs} running={gameRunning || download.state === "launching"} onClear={() => setLogs([])} />
-        ) : activeNavPage === "utilities" ? (
-          <>
-            <div hidden={page !== "utilities"}><UtilitiesPage instances={instances} SelectControl={Select} onMessage={showToolMessage} /></div>
-          </>
         ) : page === "screenshots" ? (
           <ScreenshotShelf filter={shotFilter} libraryName={instances.find(item => item.id === shotFilter)?.name || "All screenshots"} onMessage={showToolMessage} />
         ) : page === "portal" ? (

@@ -42,7 +42,7 @@ mod ask_delight;
 
 mod wardrobe;
 
-mod utilities;
+mod instance_packs;
 
 const BACKEND_URL: &str = match option_env!("BLOOM_BACKEND_URL") {
     Some(value) => value,
@@ -2055,37 +2055,6 @@ fn write_storage_marker(anchor: &std::path::Path, root: &std::path::Path) -> Res
 
 }
 
-fn patch_options(path: &std::path::Path, updates: &[(&str, String)]) -> Result<(), String> {
-    let existing = match std::fs::read_to_string(path) {
-        Ok(value) => value,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(error.to_string()),
-    };
-    let mut handled = std::collections::HashSet::new();
-    let mut output = Vec::new();
-    for line in existing.lines() {
-        let Some((key, _)) = line.split_once(':') else {
-            output.push(line.to_string());
-            continue;
-        };
-        if let Some((_, value)) = updates.iter().find(|(candidate, _)| *candidate == key) {
-            output.push(format!("{key}:{value}"));
-            handled.insert(key.to_string());
-        } else {
-            output.push(line.to_string());
-        }
-    }
-    for (key, value) in updates {
-        if !handled.contains(*key) {
-            output.push(format!("{key}:{value}"));
-        }
-    }
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
-    std::fs::write(path, format!("{}\n", output.join("\n"))).map_err(|error| error.to_string())
-}
-
 fn java_major(path: &str) -> Option<u32> {
     let output = command_without_console(path)
         .arg("-version")
@@ -2247,7 +2216,6 @@ fn save_instance_with_id(config: InstanceConfig, pack_id: Option<String>) -> Res
             }
         }
         config.directory = target.to_string_lossy().to_string();
-        if instance_root != data_root.join("alula-packs") { utilities::apply_active_setup_to_instance(&config)?; }
         instance_ownership::publish(&data_root, &instance_root, &config)?;
         Ok(config)
     })();
@@ -2500,6 +2468,7 @@ fn content_folder_path(config: &InstanceConfig, category: &str) -> Result<std::p
 
 fn content_folder(config: &InstanceConfig, category: &str) -> Result<std::path::PathBuf, String> {
     let path = content_folder_path(config, category)?;
+    instance_packs::detach_legacy_pack_folder(std::path::Path::new(&config.directory), category)?;
     std::fs::create_dir_all(&path).map_err(|error| error.to_string())?;
     Ok(path)
 }
@@ -2911,7 +2880,9 @@ fn open_instance_folder(instance_id: String, category: Option<String>) -> Result
     let target = if let Some(category) = category {
         content_folder(&config, &category)?
     } else {
-        std::path::PathBuf::from(config.directory)
+        let path = std::path::PathBuf::from(config.directory);
+        instance_packs::detach_legacy_packs(&path)?;
+        path
     };
     std::fs::create_dir_all(&target).map_err(|error| error.to_string())?;
     let target = target
@@ -4902,7 +4873,6 @@ async fn launch_minecraft(
     app: tauri::AppHandle,
     state: tauri::State<'_, LauncherState>,
     instance_id: String,
-    launch_method: String,
     download_workers: u8,
     debug_logging: bool,
     portal_target: Option<portal::Target>,
@@ -5003,30 +4973,13 @@ async fn launch_minecraft(
             if let Ok(mut value) = active.lock() { *value = false; }
             return;
         }
-        if let Err(error) = if config.featured_pack.is_some() { Ok(()) } else { utilities::apply_active_setup_to_instance(&config) } {
+        if let Err(error) = instance_packs::detach_legacy_packs(std::path::Path::new(&config.directory)) {
             emit_launch(
                 &app,
                 &instance_id,
                 "error",
                 0,
-                format!("Global File Sync could not prepare this instance: {error}"),
-            );
-            if let Ok(mut value) = active.lock() {
-                *value = false;
-            }
-            return;
-        }
-        let options_path = std::path::PathBuf::from(&config.directory).join("options.txt");
-        if let Err(error) = patch_options(
-            &options_path,
-            &[("fullscreen", (launch_method == "Fullscreen").to_string())],
-        ) {
-            emit_launch(
-                &app,
-                &instance_id,
-                "error",
-                0,
-                format!("Could not apply launch mode: {error}"),
+                format!("Could not restore this instance’s pack folders: {error}"),
             );
             if let Ok(mut value) = active.lock() {
                 *value = false;
@@ -5610,10 +5563,6 @@ pub fn run() {
             wardrobe::apply_locker_skin,
             list_minecraft_accounts,
             switch_minecraft_account,
-            utilities::get_global_file_sync_state,
-            utilities::save_global_file_sync_settings,
-            utilities::apply_global_file_sync,
-            utilities::open_global_sync_folder,
             social::social_prepare_sign_in,
             social::social_poll_sign_in,
             social::social_session_state,
@@ -5664,7 +5613,7 @@ pub fn run() {
 mod tests {
     use super::{
         read_storage_marker, write_storage_marker,
-        account_credential_name, allowed_pack_download, content_import_details, patch_options,
+        account_credential_name, allowed_pack_download, content_import_details, 
         existing_task_matches, fabric_profile_artifacts, required_task_sha1,
         resolve_instance_target, safe_pack_path, split_credential_secret,
         trusted_fabric_api_download, trusted_fabric_artifact_url, trusted_fabric_repository,
@@ -5877,25 +5826,6 @@ mod tests {
         assert!(serde_json::from_value::<InstanceConfig>(config).is_err());
     }
 
-    #[test]
-    fn only_patches_selected_options() {
-        let path = std::env::temp_dir().join(format!("bloom-options-{}.txt", std::process::id()));
-        std::fs::write(&path, "music:0.5\nrenderDistance:8\ncustomSetting:keep\n").unwrap();
-        patch_options(
-            &path,
-            &[
-                ("renderDistance", "16".into()),
-                ("simulationDistance", "10".into()),
-            ],
-        )
-        .unwrap();
-        let updated = std::fs::read_to_string(&path).unwrap();
-        assert!(updated.contains("music:0.5"));
-        assert!(updated.contains("customSetting:keep"));
-        assert!(updated.contains("renderDistance:16"));
-        assert!(updated.contains("simulationDistance:10"));
-        let _ = std::fs::remove_file(path);
-    }
 }
 
 #[cfg(test)]
