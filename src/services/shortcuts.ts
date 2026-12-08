@@ -13,7 +13,6 @@ export const shortcuts = [
   ["page:home", "Home", "Alt+1"],
   ["page:instances", "Instances", "Alt+2"],
   ["page:downloads", "Downloads", "Alt+3"],
-  ["page:utilities", "Utilities", "Alt+4"],
   ["page:social", "Social", "Alt+5"],
   ["page:locker", "Locker", "Alt+6"],
   ["page:portal", "Portal", "Alt+7"],
