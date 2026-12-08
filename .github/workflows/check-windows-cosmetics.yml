@@ -1,0 +1,30 @@
+name: Check Windows cosmetics build
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'bloom-cosmetics-mod/**'
+      - 'scripts/build-cosmetics-mod.mjs'
+      - '.github/workflows/check-windows-cosmetics.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  cosmetics:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 20
+          cache: npm
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npm run build:cosmetics
