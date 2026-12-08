@@ -1708,3 +1708,10 @@ Parks revised the button colors before handoff: solid lime Join, solid red Stop 
 2026-11-27 — Parks chose Phosphor and requested filled active rail icons with outlined inactive destinations. Replaced the launcher control icon family and verified navigation state transitions.
 
 2026-11-27 — Applied the primary rail's Phosphor selection treatment to the Locker category sidebar at Parks's request.
+
+
+## December 8, 2026 — Microsoft sign-in and pack downgrades
+
+Keep Microsoft authorization in the native client, retaining Copy code and Open Microsoft sign-in in onboarding and Accounts. Browser handoff must keep the pending flow alive; explicit dismissal cancels it. Explain when an existing account needs reconnecting without removing it.
+
+Downgrade pack belongs in the three-dot menu beside Play. Use the Partner confirmation pattern: a larger centered rounded dialog over the retained, blurred instance page, with an older-version chooser, named omissions, I agree and Cancel. Local mods that cannot be downgraded automatically are non-blocking omissions with instructions to find and add the target version manually. Create a separate instance; preserve the original pack and worlds. See [pack downgrade contract](docs/pack-downgrade.md) and [authentication migration](docs/microsoft-auth/MIGRATION.md).

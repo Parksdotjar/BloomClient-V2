@@ -1,3 +1,4 @@
+import { beginMicrosoftLogin, MICROSOFT_VERIFICATION_URL } from "./services/microsoft-login";
 import { usePartyInviteIsland } from "./services/use-party-invite-island";
 import { copyTextWithFeedback } from "./services/clipboard";
 import type { IslandFeedback } from "./components/DesktopNotificationCenter";
@@ -810,12 +811,7 @@ function ClientCacheControl({ active }: { active: boolean }) {
   </div>;
 }
 
-// Temporary: Prism's recognized public client ID. Replace with Delight's approved ID via VITE_MICROSOFT_CLIENT_ID later.
-const MICROSOFT_CLIENT_ID =
-  import.meta.env.VITE_MICROSOFT_CLIENT_ID ||
-  "c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb";
-
-type MinecraftProfile = { id: string; name: string };
+type MinecraftProfile = { id: string; name: string; reconnectRequired?: boolean };
 
 type CosmeticsPreferences = { enabled: boolean; available: boolean };
 type CosmeticsAccountState = { capeId: string | null; badgeVisible: boolean };
@@ -904,20 +900,22 @@ function SignInPanel({
   onSignedIn,
   onSettings,
   variant = "drawer",
+  reconnecting = false,
 }: {
   open: boolean;
   onSignedIn: (profile: MinecraftProfile) => void;
   onSettings?: () => void;
   variant?: "drawer" | "inline";
+  reconnecting?: boolean;
 }) {
-  const loginStarted = useRef(false);
+  const cancelLogin = useRef<(() => void) | null>(null);
+  const signedIn = useRef(onSignedIn);
+  signedIn.current = onSignedIn;
   const [copied, setCopied] = useState(false);
   const [handoffReady, setHandoffReady] = useState(false);
   const [status, setStatus] = useState("Requesting a Microsoft sign-in code…");
   const [code, setCode] = useState("");
-  const [verificationUri, setVerificationUri] = useState(
-    "https://microsoft.com/devicelogin",
-  );
+  const verificationUri = MICROSOFT_VERIFICATION_URL;
   const copyCode = async () => {
     if (!code) return;
     try { await copyTextWithFeedback(code); }
@@ -925,41 +923,24 @@ function SignInPanel({
     setHandoffReady(true);
     setCopied(true);
   };
-  const startMicrosoftLogin = async () => {
-    try {
-      const device = await invoke<{
-        user_code: string;
-        verification_uri: string;
-        message: string;
-        device_code: string;
-        interval: number;
-        expires_in: number;
-      }>("request_microsoft_device_code", { clientId: MICROSOFT_CLIENT_ID });
+  const startMicrosoftLogin = () => {
+    cancelLogin.current?.();
+    setCode(""); setCopied(false); setHandoffReady(false);
+    setStatus("Requesting a Microsoft sign-in code…");
+    cancelLogin.current = beginMicrosoftLogin(device => {
       setCode(device.user_code);
-      setVerificationUri(device.verification_uri);
       setStatus("Code ready. Copy it, then open Microsoft sign-in below.");
-      const profile = await invoke<MinecraftProfile>(
-        "complete_microsoft_login",
-        {
-          clientId: MICROSOFT_CLIENT_ID,
-          deviceCode: device.device_code,
-          interval: device.interval,
-          expiresIn: device.expires_in,
-        },
-      );
-      onSignedIn(profile);
-    } catch (error) {
-      setStatus(String(error));
-    }
+    }, profile => signedIn.current(profile), setStatus);
   };
   useEffect(() => {
-    if (!open || loginStarted.current) return;
-    loginStarted.current = true;
-    void startMicrosoftLogin();
+    if (!open) return;
+    startMicrosoftLogin();
+    return () => { cancelLogin.current?.(); cancelLogin.current = null; };
   }, [open]);
   const hasError = !status.startsWith("Requesting") && !status.startsWith("Code ready");
   if (variant === "inline") return <section className="account-signin" role="group" aria-label="Microsoft sign-in">
-    <b>Microsoft sign-in</b>
+    <b>{reconnecting ? "Reconnect your Microsoft account" : "Microsoft sign-in"}</b>
+    {reconnecting && <p>Delight Client now uses its own Microsoft authentication application. Reconnect your account to continue playing. Your instances, settings, and account preferences will remain unchanged.</p>}
     <p role="status">{status}</p>
     {code && !hasError && <div className="account-device-actions"><code>{code}</code>
       <button className="settings-action" disabled={copied} onClick={copyCode}>{copied ? <Check size={15}/> : <Clipboard size={15}/>}{copied ? "Copied" : "Copy code"}</button>
@@ -980,6 +961,8 @@ function SignInPanel({
           <div><b>Open Microsoft sign-in</b></div>
           <ChevronRight size={16} aria-hidden="true" />
         </button>
+        {hasError && <button role="menuitem" onClick={startMicrosoftLogin}><span><RefreshCw size={17}/></span><div><b>Try again</b></div></button>}
+        {hasError && <p role="alert">{status}</p>}
         {onSettings && <button role="menuitem" aria-label="Client settings" tabIndex={open ? 0 : -1} onClick={onSettings}>
           <span><SettingsIcon size={17} /></span><div><b>Client settings</b></div><ChevronRight size={16} aria-hidden="true" />
         </button>}
@@ -1533,16 +1516,19 @@ function SettingsPage({
                   {(accounts.length ? accounts : profile ? [profile] : []).map(account => <li key={account.id}>
                     {activeTab === "My Profile" && !query.trim() && <AccountSkinPortrait accountId={account.id} />}
                     <b>{account.name}</b>
+                    <div className="account-confirm-actions">
+                    {account.reconnectRequired && <button className="settings-action" onClick={() => { setPendingProfileAccountId(null); setAddingAccount(true); }}>Reconnect account</button>}
                     {account.id === profile?.id ? <span className="account-current"><Check size={16}/>Active</span>
                       : pendingProfileAccountId === account.id ? <div className="account-confirm-actions" role="group" aria-label={`Switch to ${account.name}?`}>
                         <button className="settings-action" disabled={switchingAccount} onClick={() => void onSwitchAccount(account).then(() => setPendingProfileAccountId(null))}>{switchingAccount ? "Switching…" : "Confirm switch"}</button>
                         <button className="settings-action" disabled={switchingAccount} onClick={() => setPendingProfileAccountId(null)}>Cancel</button>
                       </div> : <button className="settings-action" disabled={switchingAccount} aria-label={`Switch to ${account.name}`} onClick={() => setPendingProfileAccountId(account.id)}><ArrowRightLeft size={15}/>Switch</button>}
+                    </div>
                   </li>)}
                 </ul>
                 {!profile && !accounts.length && !addingAccount && <p className="settings-inline-status">No saved accounts.</p>}
                 {addingAccount ? <div className="settings-account-connect">
-                  <SignInPanel open variant="inline" onSignedIn={next => { onAccountAdded(next); setAddingAccount(false); }} />
+                  <SignInPanel open variant="inline" reconnecting={accounts.some(account => account.reconnectRequired)} onSignedIn={next => { onAccountAdded(next); setAddingAccount(false); }} />
                   <button className="settings-action" onClick={() => setAddingAccount(false)}>Close</button>
                 </div> : <button className="settings-action accounts-add" aria-label="Add Minecraft account" disabled={switchingAccount}
                   onClick={() => { setPendingProfileAccountId(null); setAddingAccount(true); }}><Plus size={16}/>Add account</button>}
@@ -2216,6 +2202,7 @@ function InstancePage({ instance, duplicateTarget, workspaceOpen, onOpenWorkspac
   const [modEnableErrors, setModEnableErrors] = useState<Record<string, string>>({});
   const [modImport, setModImport] = useState<{ pending?: boolean; error?: string; replacement?: string[] }>({});
   const [versionReview, setVersionReview] = useState(false);
+  const [downgradeOnly, setDowngradeOnly] = useState(false);
   const [updatingVersion, setUpdatingVersion] = useState(false);
   const modsTabButton = useRef<HTMLButtonElement>(null);
   const contentTransfer = useContentTransfer();
@@ -2311,10 +2298,10 @@ function InstancePage({ instance, duplicateTarget, workspaceOpen, onOpenWorkspac
   const returnToVersionAction = useRef(false);
   useLayoutEffect(() => {
     if (!versionReview && returnToVersionAction.current) {
-      versionAction.current?.focus({ preventScroll: true });
+      (downgradeOnly ? instanceMenuTriggerRef : versionAction).current?.focus({ preventScroll: true });
       returnToVersionAction.current = false;
     }
-  }, [versionReview]);
+  }, [versionReview, downgradeOnly]);
   const closeVersionReview = () => {
     returnToVersionAction.current = true;
     setVersionReview(false);
@@ -2598,6 +2585,14 @@ function InstancePage({ instance, duplicateTarget, workspaceOpen, onOpenWorkspac
     return () => { active = false; void subscription.then(unlisten => unlisten()); };
   }, [workspaceOpen, duplicateChoice, applyingMods, updatingVersion, tab, instance.id]);
   const contentTabs: Array<[Exclude<InstanceTab, "settings">, string, typeof Puzzle]> = [["mods", "Mods", Puzzle], ["resourcepacks", "Resource packs", Layers3], ["shaderpacks", "Shaders", WandSparkles]];
+  const versionReviewContent = versionReview ? (<MinecraftModUpdate<InstanceDraft> key={runtime} instanceId={instance.id} current={instance.version}
+        busy={busy} downgradeOnly={downgradeOnly} Select={Select} onBusy={setUpdatingVersion} onBack={closeVersionReview} onUpdated={updated => {
+          onChanged(updated);
+          closeVersionReview();
+          if (updated.id !== instance.id) onMessage(`Created ${updated.name}. Your original pack is unchanged.`, "notification");
+          void refreshInstalledContent(updated, "mods", true);
+          if (runtimeKey(updated) === runtime) void maintenance.check(updated.id, true);
+        }} />) : null;
   if (workspaceOpen) return null;
   return <div className="instance-workspace">
     {draggingContent && <div className="content-drop-overlay" role="status" aria-label={`Drop files into ${categoryLabel}`}><FileDown className="content-drop-symbol" size={58} aria-hidden="true" /></div>}
@@ -2613,6 +2608,12 @@ function InstancePage({ instance, duplicateTarget, workspaceOpen, onOpenWorkspac
           instanceMenuTriggerRef.current?.focus({ preventScroll: true });
           maintenance.requestUpdate(instance.id);
         }}><Download size={18} /><span><b>{applyingMods ? "Updating\u2026" : modsQueued ? "Update queued" : "Update all"}</b></span></button>}
+      <button className="instance-menu-action" style={{ opacity: 0 }}
+        disabled={busy || updatingVersion || instance.loader.toLowerCase() !== "fabric"}
+        title={instance.loader.toLowerCase() !== "fabric" ? "Pack downgrades currently support Fabric instances." : undefined}
+        onClick={() => { setMenuOpen(false); setDowngradeOnly(true); setVersionReview(true); }}>
+        <Download size={18} /><span><b>Downgrade pack</b></span>
+      </button>
       <span className="instance-menu-divider" />
       <button className="instance-menu-action" style={{ opacity: 0 }} onClick={() => {
         returnToActions.current = true;
@@ -2632,15 +2633,8 @@ function InstancePage({ instance, duplicateTarget, workspaceOpen, onOpenWorkspac
         <button className={!worldsOpen && tab === "settings" ? "active" : ""} role="tab" aria-label="Instance settings" aria-selected={!worldsOpen && tab === "settings"} onClick={() => { setWorldsOpen(false); setTab("settings"); }}><SettingsIcon size={16} aria-hidden="true" />Settings</button>
       </div>
     </div></section>
-    {worldsOpen ? <InstanceWorlds instanceId={instance.id} busy={busy} onPlay={onPlay} /> : tab === "settings" && versionReview ? (
-      <MinecraftModUpdate<InstanceDraft> key={runtime} instanceId={instance.id} current={instance.version}
-        busy={busy} Select={Select} onBusy={setUpdatingVersion} onBack={closeVersionReview} onUpdated={updated => {
-          onChanged(updated);
-          closeVersionReview();
-          void refreshInstalledContent(updated, "mods", true);
-          if (runtimeKey(updated) === runtime) void maintenance.check(updated.id, true);
-        }} />
-    ) : tab === "settings" ? (
+    {downgradeOnly && versionReviewContent}
+    {versionReview && !downgradeOnly && tab === "settings" ? versionReviewContent : worldsOpen ? <InstanceWorlds instanceId={instance.id} busy={busy} onPlay={onPlay} /> : tab === "settings" ? (
       <section className="instance-manager settings-manager instance-preferences">
         <SettingsHeading title="Instance settings" description="Choose how this instance launches.">
           {groupRole && <span className="instance-role-badge">{groupRole === "editor" ? "Editor" : groupRole === "member" ? "Guest" : "Owner"}</span>}
@@ -2656,7 +2650,7 @@ function InstancePage({ instance, duplicateTarget, workspaceOpen, onOpenWorkspac
             {instance.loader.toLowerCase() === "fabric" && <div className="instance-preference-row">
               <span className="instance-preference-label">Minecraft version</span>
               <button ref={versionAction} type="button" className="settings-action" disabled={busy}
-                onClick={() => setVersionReview(true)}>Change version</button>
+                onClick={() => { setDowngradeOnly(false); setVersionReview(true); }}>Change version</button>
             </div>}
             {instance.loader.toLowerCase() === "fabric" && <FabricLoaderSetting instanceId={instance.id} minecraftVersion={instance.version} currentVersion={instance.loaderVersion} value={loaderVersion} onChange={setLoaderVersion} disabled={busy || savingSettings} busy={busy} />}
             <InstanceModMaintenance entry={maintenanceEntry} disabled={applyingMods}
@@ -3502,6 +3496,9 @@ export function App() {
   useEffect(() => {
     if (!profileMenuOpen && !signInOpen) return;
     const close = () => { setProfileMenuOpen(false); setSignInOpen(false); };
+    // Microsoft opens in the system browser. Losing window focus is a handoff,
+    // not cancellation; explicit Escape/outside dismissal still ends sign-in.
+    const blur = () => { setProfileMenuOpen(false); };
     const outside = (event: Event) => {
       const target = event.target;
       if (target instanceof Element && !accountIsland.current?.contains(target) && !target.closest(".rail-player-flyout")) close();
@@ -3514,12 +3511,12 @@ export function App() {
     document.addEventListener("keydown", escape);
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("focusin", outside);
-    window.addEventListener("blur", close);
+    window.addEventListener("blur", blur);
     return () => {
       document.removeEventListener("keydown", escape);
       document.removeEventListener("pointerdown", outside, true);
       document.removeEventListener("focusin", outside);
-      window.removeEventListener("blur", close);
+      window.removeEventListener("blur", blur);
     };
   }, [profileMenuOpen, signInOpen]);
   useEffect(() => {
@@ -4417,7 +4414,7 @@ export function App() {
   </button>;
   return <LauncherIconProvider value={iconPreferences} onLoadError={restoreIconSet}>
     {!accountHydrated ? <OnboardingSplash /> : onboardingOpen || previewOnboarding ? (
-      <OnboardingFlow initial={settings} onExitPreview={previewOnboarding ? () => setPreviewOnboarding(false) : undefined} clientId={MICROSOFT_CLIENT_ID} onPreviewCosmetics={import.meta.env.DEV && !previewOnboarding ? () => {
+      <OnboardingFlow initial={settings} onExitPreview={previewOnboarding ? () => setPreviewOnboarding(false) : undefined} onPreviewCosmetics={import.meta.env.DEV && !previewOnboarding ? () => {
       localStorage.setItem(ONBOARDING_COMPLETE_STORAGE_KEY, "complete");
       setOnboardingOpen(false);
       setLockerSection("Hats");

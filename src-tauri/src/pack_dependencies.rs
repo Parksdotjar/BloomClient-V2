@@ -84,6 +84,7 @@ fn protected_mod(pins: &[PlayerFile], file_name: &str, project: Option<&str>) ->
 struct Catalog {
     versions: HashMap<String, Arc<ModrinthVersion>>,
     choices: HashMap<String, Option<Arc<ModrinthVersion>>>,
+    alternatives: HashMap<String, Vec<Arc<ModrinthVersion>>>,
     titles: HashMap<String, String>,
     incomplete: bool,
 }
@@ -191,6 +192,14 @@ impl Catalog {
         if let Some(choice) = self.choices.get(project) {
             return Ok(choice.clone());
         }
+        let choice = self.candidates(project, game).await?.into_iter().next();
+        self.choices.insert(project.into(), choice.clone());
+        Ok(choice)
+    }
+
+    async fn candidates(&mut self, project: &str, game: &str) -> Result<Vec<Arc<ModrinthVersion>>, String> {
+        if let Some(versions) = self.alternatives.get(project) { return Ok(versions.clone()); }
+        if !source_id(project) { return Err("A dependency has an invalid Modrinth project.".into()); }
         let mut versions: Vec<ModrinthVersion> = read_catalog(
             &format!("project/{project}/version"),
             &[
@@ -210,9 +219,9 @@ impl Catalog {
                 &a.id,
             ))
         });
-        let choice = versions.into_iter().next().map(Arc::new);
-        self.choices.insert(project.into(), choice.clone());
-        Ok(choice)
+        let versions: Vec<_> = versions.into_iter().map(Arc::new).collect();
+        self.alternatives.insert(project.into(), versions.clone());
+        Ok(versions)
     }
 }
 

@@ -127,7 +127,9 @@ pub(super) fn key(config: &super::InstanceConfig, root: &Path) -> String {
     )
 }
 pub(super) fn fresh_session(expires: u64, now: u64) -> bool {
-    expires > now.saturating_add(120) && expires <= now.saturating_add(86400)
+    // Keep still-valid Minecraft sessions through an OAuth application change.
+    // Unknown or implausible expiry is validated by the authentication owner.
+    expires > now && expires <= now.saturating_add(86400)
 }
 
 pub(super) struct AbortTask<T>(pub(super) tauri::async_runtime::JoinHandle<T>);
@@ -167,12 +169,13 @@ mod tests {
     #[test]
     fn session_expiry_is_conservative() {
         assert!(!fresh_session(0, 1000));
-        assert!(!fresh_session(1120, 1000));
+        assert!(!fresh_session(1000, 1000));
+        assert!(fresh_session(1120, 1000));
         assert!(fresh_session(2000, 1000));
         assert!(!fresh_session(u64::MAX, 1000));
     }
     #[test]
-    fn legacy_accounts_have_unknown_expiry_and_force_refresh() {
+    fn legacy_accounts_have_unknown_expiry_for_profile_validation() {
         let session: crate::MinecraftSession = serde_json::from_value(serde_json::json!({
             "username":"test", "uuid":"test", "access_token":"dummy", "refresh_token":"dummy", "client_id":"test"
         })).unwrap();

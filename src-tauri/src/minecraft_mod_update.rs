@@ -56,6 +56,7 @@ pub(crate) struct VersionPreview {
     issues: Vec<String>,
     backs_up_worlds: bool,
     create_copy: bool,
+    downgrade: bool,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -138,10 +139,71 @@ async fn target_runtime(config: &InstanceConfig, target: &str) -> Result<(String
     Ok((loader.version.clone(), downgrade))
 }
 
+#[path = "downgrade_resolver.rs"]
+mod downgrade_resolver;
+
+async fn downgrade_dependencies(
+    effective: &mut CompatibilityReport,
+    versions: &mut HashMap<String, ModrinthVersion>,
+    catalog: &mut Catalog,
+    selection: &mut Selection,
+    replacements: &mut BTreeMap<String, String>,
+    changes: &mut Vec<VersionChange>,
+) -> super::super::Plan {
+    let resolution = match downgrade_resolver::resolve(effective, versions, catalog).await {
+        Ok(resolution) => resolution,
+        Err(issue) => return super::super::Plan {
+            review: super::super::DependencyReview { review_token: None, actions: vec![], issues: vec![issue] },
+            selection: Selection::new(), inventory: inventory_token(effective),
+        },
+    };
+    effective.files.retain_mut(|file| {
+        if !file.enabled { return true; }
+        let Some(old) = file.fingerprint.as_ref().and_then(|hash| versions.get(hash)) else { return true; };
+        let Some(project) = old.project_id.clone() else { return true; };
+        let name = named(file);
+        let original = replacements.iter().find(|(_, next)| *next == &file.file_name)
+            .map(|(original, _)| original.clone()).unwrap_or_else(|| file.file_name.clone());
+        if resolution.unavailable.contains(&project) {
+            replacements.insert(original, String::new());
+            selection.remove(&project);
+            changes.retain(|change| change.kind != "update" || change.name != name);
+            changes.push(VersionChange { name, detail: format!("No compatible release and required dependency combination was found among published Fabric files for Minecraft {}.", effective.minecraft_version), kind: "remove" });
+            return false;
+        }
+        let Some(picked) = resolution.choices.get(&project) else { return true; };
+        if picked.id == old.id { return true; }
+        // All solver choices passed download_file; installation still verifies
+        // their hashes and actual Fabric manifests before publication.
+        let incoming = download_file(picked, &effective.minecraft_version).expect("verified resolver choice");
+        replacements.insert(original, incoming.file_name.clone());
+        changes.retain(|change| change.kind != "update" || change.name != name);
+        changes.push(VersionChange { name: name.clone(), detail: picked.version_number.clone(), kind: "update" });
+        file.file_name = incoming.file_name.clone();
+        file.size = incoming.size;
+        file.fingerprint = Some(incoming.sha512.clone());
+        versions.insert(incoming.sha512.clone(), picked.as_ref().clone());
+        selection.insert(project, Selected {
+            action: Action { name, version: picked.version_number.clone(), file_name: incoming.file_name.clone(), kind: "update", required_by: BTreeSet::new() },
+            file: incoming, version: picked.clone(), enable_from: None,
+        });
+        true
+    });
+    // The existing staging planner must use the same solved dependency choices,
+    // rather than independently picking the newest releases again.
+    for (project, version) in resolution.choices {
+        catalog.versions.insert(version.id.clone(), version.clone());
+        catalog.choices.insert(project, Some(version));
+    }
+    assess(effective, versions, &[]);
+    plan_dependencies_with_pins(effective, versions, catalog, &[], false).await
+}
+
 async fn build_plan(
     instance_id: String,
     target: String,
     fresh: bool,
+    downgrade_only: bool,
 ) -> Result<VersionPlan, String> {
     instance_actions::validate_id(&instance_id)?;
     if target.is_empty()
@@ -153,14 +215,17 @@ async fn build_plan(
         return Err("Choose a supported Minecraft release.".into());
     }
     let source = crate::load_instance(&instance_id)?;
-    if source.featured_pack.is_some() {
-        return Err("This curated release pins Minecraft. Install a newer Delightfully Optimized release from the catalog.".into());
-    }
     if !source.loader.eq_ignore_ascii_case("fabric") || source.version == target {
         return Err("Choose a different Minecraft version for a Fabric instance.".into());
     }
     let followed = workspace_install::updates::is_follow(&instance_id);
     let (loader_version, downgrade) = target_runtime(&source, &target).await?;
+    if downgrade_only && !downgrade {
+        return Err("Choose an earlier Minecraft release to downgrade this pack.".into());
+    }
+    if source.featured_pack.is_some() && !downgrade {
+        return Err("This curated release pins Minecraft. Install a newer Delight Optimized release from the catalog.".into());
+    }
     let config = source.clone();
     let (inventory, backs_up_worlds) = tauri::async_runtime::spawn_blocking(move || {
         let inventory = if fresh {
@@ -182,7 +247,7 @@ async fn build_plan(
         .filter(|issue| !issue.starts_with("Select a Fabric Loader version"))
         .cloned()
         .collect();
-    let create_copy = followed || (downgrade && backs_up_worlds);
+    let create_copy = followed || downgrade;
     let backs_up_worlds = backs_up_worlds && !create_copy;
 
     let mut effective = inventory.clone();
@@ -230,6 +295,20 @@ async fn build_plan(
         .collect();
     available.extend(lookup(release_fallback, Some((&target, "release")), fresh).await?);
 
+    let mut catalog = Catalog::default();
+    if downgrade {
+        // A missing match on the source's release channel is not proof that
+        // the project has no build. Check all published target releases.
+        for file in inventory.files.iter().filter(|file| file.enabled && file.state != FileState::Managed) {
+            let Some(hash) = file.fingerprint.as_ref() else { continue; };
+            let Some(old) = versions.get(hash) else { continue; };
+            if available.contains_key(hash) || fabric_release(old, &target) { continue; }
+            let Some(project) = old.project_id.as_ref() else { continue; };
+            if let Some(candidate) = catalog.compatible(project, &target).await? {
+                available.insert(hash.clone(), candidate.as_ref().clone());
+            }
+        }
+    }
     let mut selection = Selection::new();
     let mut replacements = BTreeMap::new();
     let mut changes = Vec::new();
@@ -250,6 +329,11 @@ async fn build_plan(
         }
         let Some(old) = versions.get(&hash) else {
             if !target_metadata_support(&source, file, &target, &loader_version) {
+                if downgrade {
+                    changes.push(VersionChange { name, detail: format!("Local mod — Delight cannot downgrade it automatically. Left out of this copy; find and add a Minecraft {target} version yourself."), kind: "remove" });
+                    replacements.insert(file.file_name.clone(), String::new());
+                    return false;
+                }
                 issues.push(format!("{name} is a local mod. Delight could not verify its Minecraft {target} support."));
             }
             return true;
@@ -289,13 +373,18 @@ async fn build_plan(
             issues.push(format!("{name} has a target release, but Delight could not verify its download."));
             return true;
         }
-        changes.push(VersionChange { name, detail: format!("No compatible Fabric build found on this release channel for Minecraft {target}."), kind: "remove" });
+        changes.push(VersionChange { name, detail: if downgrade {
+            format!("No compatible Fabric release was found on Modrinth for Minecraft {target}.")
+        } else { format!("No compatible Fabric build found on this release channel for Minecraft {target}.") }, kind: "remove" });
         replacements.insert(file.file_name.clone(), String::new());
         false
     });
     assess(&mut effective, &versions, &[]);
-    let mut catalog = Catalog::default();
-    let dependencies = plan_dependencies(&effective, &versions, &mut catalog).await;
+    let dependencies = if downgrade {
+        downgrade_dependencies(&mut effective, &mut versions, &mut catalog, &mut selection, &mut replacements, &mut changes).await
+    } else {
+        plan_dependencies(&effective, &versions, &mut catalog).await
+    };
     issues.extend(dependencies.review.issues);
     for (project, picked) in dependencies.selection {
         if picked.enable_from.is_some() {
@@ -343,7 +432,8 @@ async fn build_plan(
             &replacements,
             files,
             backs_up_worlds,
-            create_copy
+            create_copy,
+            downgrade_only
         ]);
         format!("{:x}", Sha256::digest(snapshot.to_string().as_bytes()))
     });
@@ -355,6 +445,7 @@ async fn build_plan(
             issues,
             backs_up_worlds,
             create_copy,
+            downgrade,
             token,
         },
         source,
@@ -368,8 +459,9 @@ async fn build_plan(
 pub(crate) async fn preview_minecraft_mod_update(
     instance_id: String,
     target: String,
+    downgrade_only: Option<bool>,
 ) -> Result<VersionPreview, String> {
-    Ok(build_plan(instance_id, target, false).await?.preview)
+    Ok(build_plan(instance_id, target, false, downgrade_only.unwrap_or(false)).await?.preview)
 }
 
 #[tauri::command]
@@ -378,9 +470,10 @@ pub(crate) async fn apply_minecraft_mod_update(
     instance_id: String,
     target: String,
     token: String,
+    downgrade_only: Option<bool>,
     state: tauri::State<'_, LauncherState>,
 ) -> Result<InstanceConfig, String> {
-    let plan = build_plan(instance_id.clone(), target, true).await?;
+    let plan = build_plan(instance_id.clone(), target, true, downgrade_only.unwrap_or(false)).await?;
     if plan.preview.token.as_deref() != Some(&token) {
         return Err(
             "The instance or available files changed. Check the Minecraft version again.".into(),
@@ -512,10 +605,21 @@ pub(crate) async fn apply_minecraft_mod_update(
 
 fn install_copy(
     source: &Path,
+    config: InstanceConfig,
+    plan: &VersionPlan,
+    stage: &Stage,
+    cancel: &AtomicBool,
+) -> Result<InstanceConfig, String> {
+    install_copy_at(source, config, plan, stage, cancel, &crate::bloom_data_dir()?)
+}
+
+fn install_copy_at(
+    source: &Path,
     mut config: InstanceConfig,
     plan: &VersionPlan,
     stage: &Stage,
     cancel: &AtomicBool,
+    data_root: &Path,
 ) -> Result<InstanceConfig, String> {
     let parent = source
         .parent()
@@ -523,7 +627,6 @@ fn install_copy(
     regular_directory(parent)?;
     let id = format!("version-copy-{}", uuid::Uuid::new_v4());
     let destination = parent.join(&id);
-    let data_root = crate::bloom_data_dir()?;
     let records = data_root.join("instances");
     regular_directory(&records)?;
     let record = records.join(format!("{id}.json"));
@@ -571,7 +674,9 @@ fn install_copy(
         );
         config.directory = destination.to_string_lossy().into_owned();
         config.shortcut = false;
-        crate::instance_ownership::publish(&data_root, parent, &config)
+        // A user-owned experiment must not retain the curated source's pins.
+        config.featured_pack = None;
+        crate::instance_ownership::publish(data_root, parent, &config)
     })();
     if let Err(error) = result {
         let _ = fs::remove_dir_all(&destination);
@@ -775,4 +880,59 @@ fn snapshot_files(report: &CompatibilityReport) -> Result<BTreeMap<String, Strin
             ))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod downgrade_tests {
+    use super::*;
+
+    #[test]
+    fn copy_publication_preserves_source_worlds_and_rolls_back_cancellation() {
+        use std::io::Write;
+        let home = Stage(std::env::temp_dir().join(format!("downgrade-copy-{}", uuid::Uuid::new_v4())));
+        let source = home.0.join("packs/source");
+        let data = home.0.join("data");
+        fs::create_dir_all(source.join("mods")).unwrap();
+        fs::create_dir_all(source.join("saves/world")).unwrap();
+        fs::create_dir_all(data.join("instances")).unwrap();
+        fs::write(source.join("saves/world/level.dat"), b"newer world remains unchanged").unwrap();
+        let config: InstanceConfig = serde_json::from_value(serde_json::json!({
+            "id":"source", "name":"Original", "loader":"Fabric", "loaderVersion":"0.18.4",
+            "version":"26.3", "directory":source.to_string_lossy(), "java":"Automatic", "memory":4096,
+            "jvmArguments":"", "mods":true, "resourcePacks":true, "shaderPacks":true,
+            "config":true, "customResolution":false, "visible":true, "shortcut":true
+        })).unwrap();
+        let original_record = serde_json::to_vec(&config).unwrap();
+        fs::write(data.join("instances/source.json"), &original_record).unwrap();
+        let mut jar = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        jar.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default()).unwrap();
+        jar.write_all(br#"{"schemaVersion":1,"id":"mod","version":"1","depends":{"minecraft":"1.21.11"}}"#).unwrap();
+        let bytes = jar.finish().unwrap().into_inner();
+        fs::write(source.join("mods/mod.jar"), &bytes).unwrap();
+        let mut local_jar = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        local_jar.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default()).unwrap();
+        local_jar.write_all(br#"{"schemaVersion":1,"id":"local","version":"1","depends":{"minecraft":"26.3"}}"#).unwrap();
+        let local_bytes = local_jar.finish().unwrap().into_inner();
+        fs::write(source.join("mods/local.jar"), &local_bytes).unwrap();
+        let inventory = scan_mods(&config).unwrap();
+        let stage = Stage(home.0.join("stage"));
+        fs::create_dir(&stage.0).unwrap();
+        let plan = VersionPlan { preview: VersionPreview { token: Some("fixture".into()), target:"1.21.11".into(), loader_version:"0.18.4".into(), changes:vec![], issues:vec![], backs_up_worlds:false, create_copy:true, downgrade:true }, source:config.clone(), inventory, selection:Selection::new(), replacements:BTreeMap::from([("local.jar".into(), String::new())]) };
+        let mut target = config.clone();
+        target.version = "1.21.11".into();
+        let copy = install_copy_at(&source, target.clone(), &plan, &stage, &AtomicBool::new(false), &data).unwrap();
+        assert_ne!(copy.id, config.id);
+        assert_eq!(copy.version, "1.21.11");
+        assert!(!copy.shortcut && copy.featured_pack.is_none());
+        assert_eq!(fs::read(Path::new(&copy.directory).join("mods/mod.jar")).unwrap(), bytes);
+        assert!(!Path::new(&copy.directory).join("mods/local.jar").exists());
+        assert_eq!(fs::read(source.join("mods/local.jar")).unwrap(), local_bytes, "Local mods stay untouched in the source");
+        assert!(!Path::new(&copy.directory).join("saves").exists());
+        assert_eq!(fs::read(source.join("saves/world/level.dat")).unwrap(), b"newer world remains unchanged");
+        assert_eq!(fs::read(data.join("instances/source.json")).unwrap(), original_record);
+        let count = fs::read_dir(source.parent().unwrap()).unwrap().count();
+        assert!(install_copy_at(&source, target, &plan, &stage, &AtomicBool::new(true), &data).is_err());
+        assert_eq!(fs::read_dir(source.parent().unwrap()).unwrap().count(), count, "Cancelled copy must not leave a directory");
+        assert_eq!(fs::read_dir(data.join("instances")).unwrap().count(), 2);
+    }
 }

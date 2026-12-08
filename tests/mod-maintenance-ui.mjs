@@ -1,5 +1,6 @@
 // Renderer regression against Vite. Native commands use a disposable instance library.
 import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 const browser = await chromium.launch({
@@ -8,7 +9,7 @@ const browser = await chromium.launch({
 });
 const url = process.env.BLOOM_TEST_URL || "http://127.0.0.1:1420";
 
-function mockNative({ theme, duplicateFixture = false }) {
+function mockNative({ theme, duplicateFixture = false, downgradeFixture = false }) {
   localStorage.setItem("bloom-onboarding-complete-v1", "complete");
   if (!localStorage.getItem("bloom-settings")) {
     localStorage.setItem("bloom-settings", JSON.stringify({
@@ -20,7 +21,7 @@ function mockNative({ theme, duplicateFixture = false }) {
     { id: "meadow", name: "Meadow" },
     { id: "river", name: "River" },
   ].map(item => ({
-    ...item, loader: "Fabric", version: "1.21.1", directory: item.name,
+    ...item, loader: "Fabric", version: downgradeFixture ? "26.3" : "1.21.1", directory: item.name,
     java: "Automatic", memory: 4096, jvmArguments: "", visible: true,
     mods: true, config: true, resourcePacks: true, shaderPacks: true,
   }));
@@ -45,7 +46,7 @@ function mockNative({ theme, duplicateFixture = false }) {
     calls: [], updated: false, repaired: false, releaseApply: null, releaseRepair: null, failRiverCheck: false,
     repairNeedsEnable: false, releaseUpdateCheck: null, gameRunning: false,
     holdFirstInventory: true, releaseInventory: null, inventoryRead: false, failInventoryRefresh: false,
-    scopedCheckError: "",
+    scopedCheckError: "", instances,
   };
   let next = 1;
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
@@ -70,16 +71,26 @@ function mockNative({ theme, duplicateFixture = false }) {
           archiveOld();
           return { archived: 1, remaining: 0, errors: [] };
         case "list_instances": return instances;
-        case "get_minecraft_releases": return [{ id: "1.21.2" }, { id: "1.21.1" }];
-        case "preview_minecraft_mod_update": return {
+        case "get_minecraft_releases": return downgradeFixture ? [{ id: "26.4" }, { id: "26.3" }, { id: "1.21.11" }, { id: "1.21.1" }] : [{ id: "1.21.2" }, { id: "1.21.1" }];
+        case "preview_minecraft_mod_update": {
+          if (test.failVersionPreview) throw new Error("The mod catalog is unavailable. Check again.");
+          if (test.holdVersionPreview) { test.holdVersionPreview = false; await new Promise(resolve => { test.releaseVersionPreview = resolve; }); }
+          return {
           token: "version-update", target: args.target, loaderVersion: "0.16.10", backsUpWorlds: true, issues: [],
+          ...(args.downgradeOnly ? { createCopy: true, downgrade: true, backsUpWorlds: false } : {}),
           changes: [
             { kind: "remove", name: "Old Renderer", detail: "No supported Fabric release." },
+            ...(args.downgradeOnly ? [{ kind: "remove", name: "Local mod", detail: "Local mod — Delight cannot downgrade it automatically. Left out of this copy; find and add a Minecraft 1.21.11 version yourself." }] : []),
             { kind: "dependency", name: "New Library", detail: "1.0" },
           ],
-        };
+        }; }
         case "apply_minecraft_mod_update": {
           const instance = instances.find(item => item.id === args.instanceId);
+          if (args.downgradeOnly) {
+            const copy = { ...instance, id: "downgraded", name: instance.name + " (" + args.target + ")", directory: "Downgraded", version: args.target };
+            instances.push(copy); files[copy.id] = [];
+            return copy;
+          }
           Object.assign(instance, { version: args.target, loaderVersion: "0.16.10" });
           return instance;
         }
@@ -451,7 +462,72 @@ async function checkDuplicateRouting() {
   }
 }
 
+async function checkDowngrade(theme, viewport) {
+  const page = await browser.newPage({ viewport, reducedMotion: "reduce" });
+  page.setDefaultTimeout(10000);
+  try {
+    await page.route("**/*", route => route.request().url().startsWith(url) ? route.continue() : route.abort());
+    await page.addInitScript(mockNative, { theme, downgradeFixture: true });
+    await page.goto(url);
+    await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Instances", exact: true }).click();
+    await page.locator(".desktop-instance-link").getByRole("button", { name: "Meadow", exact: true }).click();
+    const open = async () => {
+      await page.getByRole("button", { name: "Actions for Meadow", exact: true }).click();
+      await page.getByRole("dialog", { name: "Actions for Meadow" }).getByRole("button", { name: "Downgrade pack", exact: true }).click();
+    };
+    const review = page.getByRole("dialog", { name: "Downgrade pack", exact: true });
+    const choose = async version => {
+      await review.getByRole("button", { name: "Minecraft version", exact: true }).click();
+      assert.equal(await page.getByText("26.4", { exact: true }).count(), 0, "Downgrade menu excludes newer releases");
+      await page.getByText(version, { exact: true }).click();
+    };
+    const applied = () => page.evaluate(() => window.modMaintenanceTest.calls.filter(c => c.command === "apply_minecraft_mod_update"));
+    await open();
+    await choose("1.21.11");
+    await review.getByRole("heading", { name: "Mods that can't be downgraded automatically" }).waitFor();
+    await review.getByText("Local mod", { exact: true }).waitFor();
+    assert.equal(await review.getByRole("button", { name: "I agree", exact: true }).isEnabled(), true, "Local mod omissions can be accepted");
+    await review.getByText("Old Renderer", { exact: true }).waitFor();
+    assert.equal(await review.evaluate(el => el.matches(":modal")), true);
+    assert.equal(await review.evaluate(el => getComputedStyle(el, "::backdrop").backdropFilter), "blur(6px)");
+    assert.equal(Math.round((await review.boundingBox()).width), 620, "The downgrade prompt is wider than the Partner confirmation");
+    assert.equal(await review.getByRole("button", { name: "Cancel", exact: true }).evaluate(el => getComputedStyle(el).borderRadius), "7px", "Modal inherits the launcher controls");
+    assert.ok(await page.locator(".installed-content-item").filter({ hasText: "FerriteCore" }).count(), "The original instance contents stay behind the modal");
+    assert.equal((await applied()).length, 0, "Preview does not download a pack");
+    await mkdir(".work/pack-downgrade", { recursive: true });
+    await page.screenshot({ path: `.work/pack-downgrade/review-${theme}.png` });
+    await review.getByRole("button", { name: "Cancel", exact: true }).click();
+    await review.waitFor({ state: "hidden" });
+    assert.equal((await applied()).length, 0, "Cancel preserves the original");
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Actions for Meadow");
+    await open();
+    await page.keyboard.press("Escape");
+    await review.waitFor({ state: "hidden" });
+    assert.equal((await applied()).length, 0, "Escape cancels without downloading");
+    await open();
+    await page.evaluate(() => { window.modMaintenanceTest.failVersionPreview = true; });
+    await choose("1.21.11");
+    await review.getByRole("alert").waitFor();
+    assert.equal(await review.getByRole("button", { name: "I agree", exact: true }).isDisabled(), true, "Network failure cannot be accepted as missing mods");
+    await page.evaluate(() => { window.modMaintenanceTest.failVersionPreview = false; window.modMaintenanceTest.holdVersionPreview = true; });
+    await review.getByRole("button", { name: "Check again", exact: true }).click();
+    await page.waitForFunction(() => Boolean(window.modMaintenanceTest.releaseVersionPreview));
+    await choose("1.21.1");
+    await page.waitForFunction(() => { const button = [...document.querySelectorAll('dialog[open] button')].find(b => b.textContent === 'I agree'); return button && !button.disabled; });
+    await page.evaluate(() => window.modMaintenanceTest.releaseVersionPreview());
+    await review.getByRole("button", { name: "I agree", exact: true }).click();
+    await review.waitFor({ state: "hidden" });
+    const writes = await applied();
+    assert.equal(writes.length, 1);
+    assert.deepEqual(writes[0].args, { instanceId: "meadow", target: "1.21.1", token: "version-update", downgradeOnly: true });
+    assert.equal(await page.evaluate(() => window.modMaintenanceTest.instances.find(i => i.id === "meadow").version), "26.3");
+    assert.equal(await page.evaluate(() => window.modMaintenanceTest.instances.find(i => i.id === "downgraded").version), "1.21.1");
+  } finally { await page.close(); }
+}
+
 try {
+  await checkDowngrade("oled", { width: 1440, height: 900 });
+  await checkDowngrade("light", { width: 900, height: 680 });
   await checkDuplicateRouting();
   await checkMaintenance("oled", { width: 1440, height: 900 });
   await checkMaintenance("light", { width: 900, height: 680 });

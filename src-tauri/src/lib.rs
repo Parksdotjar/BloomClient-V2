@@ -1,3 +1,10 @@
+mod account_credentials;
+mod microsoft_auth;
+#[cfg(all(test, windows))]
+mod microsoft_auth_live;
+#[cfg(test)]
+use account_credentials::{account_credential_name, split_credential_secret};
+use microsoft_auth::{request_microsoft_device_code, complete_microsoft_login, cancel_microsoft_login};
 mod platform;
 mod runtime_archive;
 mod fabric_loader;
@@ -714,13 +721,18 @@ async fn list_modrinth_modpack_releases(
         .collect())
 }
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct MinecraftSession {
     username: String,
     uuid: String,
     access_token: String,
     refresh_token: String,
+    #[serde(default)]
     client_id: String,
+    #[serde(default)]
+    auth_provider: Option<microsoft_auth::AuthProvider>,
+    #[serde(default)]
+    credential_revision: Option<String>,
     #[serde(default)]
     expires_at: u64,
 }
@@ -781,6 +793,8 @@ fn join_minecraft_challenge_blocking(session: &MinecraftSession, server_id: &str
 struct MinecraftAccountProfile {
     id: String,
     name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    reconnect_required: bool,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -788,6 +802,8 @@ struct MinecraftAccountProfile {
 struct MinecraftAccountStore {
     active_id: Option<String>,
     accounts: Vec<MinecraftAccountProfile>,
+    #[serde(default)]
+    legacy_imported: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -985,25 +1001,20 @@ fn validate_content_install_activity(category: &str, active: bool, running: bool
     Ok(())
 }
 
+// Account reads, generation commits, index changes and removal share one owner.
+static ACCOUNT_STORAGE_LOCK: Mutex<()> = Mutex::new(());
+
 fn legacy_saved_session() -> Option<MinecraftSession> {
-    let profile_entry = keyring::Entry::new("Bloom Client", "minecraft-profile").ok()?;
-    let profile: serde_json::Value =
-        serde_json::from_str(&profile_entry.get_password().ok()?).ok()?;
-    let access_token = keyring::Entry::new("Bloom Client", "minecraft-access-token")
-        .ok()?
-        .get_password()
-        .ok()?;
-    let refresh_token = keyring::Entry::new("Bloom Client", "microsoft-refresh-token")
-        .ok()
-        .and_then(|entry| entry.get_password().ok())
-        .unwrap_or_default();
+    use account_credentials::Secrets;
+    let keys = account_credentials::Keyring;
+    let profile: serde_json::Value = serde_json::from_str(&keys.get("minecraft-profile").ok()??).ok()?;
     Some(MinecraftSession {
-        username: profile["username"].as_str()?.to_string(),
-        uuid: profile["uuid"].as_str()?.to_string(),
-        client_id: profile["clientId"].as_str()?.to_string(),
-        access_token,
-        refresh_token,
-        expires_at: 0,
+        username: profile["username"].as_str()?.into(),
+        uuid: profile["uuid"].as_str()?.into(),
+        client_id: profile["clientId"].as_str().unwrap_or("").into(),
+        access_token: keys.get("minecraft-access-token").ok()??,
+        refresh_token: keys.get("microsoft-refresh-token").ok()?.unwrap_or_default(),
+        expires_at: 0, auth_provider: None, credential_revision: None,
     })
 }
 
@@ -1011,208 +1022,104 @@ fn account_store_path() -> Result<std::path::PathBuf, String> {
     Ok(bloom_data_dir()?.join("minecraft-accounts.json"))
 }
 
-fn read_account_store() -> MinecraftAccountStore {
-    account_store_path()
-        .ok()
-        .and_then(|path| std::fs::read(path).ok())
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+fn read_account_store_checked() -> Result<MinecraftAccountStore, String> {
+    match std::fs::read(account_store_path()?) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| "The saved account list could not be read. It has not been replaced.".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(MinecraftAccountStore::default()),
+        Err(_) => Err("The saved account list is unavailable. It has not been replaced.".into()),
+    }
 }
+
+// Read-only callers may treat an unavailable selection as signed out. Writers
+// always use the checked reader and must not replace unreadable data.
+fn read_account_store() -> MinecraftAccountStore { read_account_store_checked().unwrap_or_default() }
 
 fn write_account_store(store: &MinecraftAccountStore) -> Result<(), String> {
+    use std::io::Write;
     let path = account_store_path()?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
-    std::fs::write(
-        path,
-        serde_json::to_vec_pretty(store).map_err(|error| error.to_string())?,
-    )
-    .map_err(|error| error.to_string())?;
-    Ok(())
-}
-
-fn account_credential_name(uuid: &str) -> String {
-    format!(
-        "minecraft-account-{}",
-        uuid.chars()
-            .filter(|value| value.is_ascii_alphanumeric())
-            .collect::<String>()
-    )
-}
-
-fn account_credential_part(uuid: &str, part: &str) -> String {
-    format!("{}-{part}", account_credential_name(uuid))
-}
-
-fn split_credential_secret(value: &str) -> Vec<String> {
-    const CHUNK_CHARACTERS: usize = 1200;
-    let characters = value.chars().collect::<Vec<_>>();
-    characters
-        .chunks(CHUNK_CHARACTERS)
-        .map(|chunk| chunk.iter().collect())
-        .collect()
-}
-
-fn save_chunked_credential(uuid: &str, kind: &str, value: &str) -> Result<(), String> {
-    let chunks = split_credential_secret(value);
-    for (index, chunk) in chunks.iter().enumerate() {
-        keyring::Entry::new(
-            "Bloom Client",
-            &account_credential_part(uuid, &format!("{kind}-{index}")),
-        )
-        .map_err(|error| format!("The system credential store could not prepare secure account storage: {error}"))?
-        .set_password(chunk)
-        .map_err(|error| format!("The system credential store could not save this account securely: {error}"))?;
-    }
-    keyring::Entry::new(
-        "Bloom Client",
-        &account_credential_part(uuid, &format!("{kind}-count")),
-    )
-    .map_err(|error| format!("The system credential store could not prepare secure account storage: {error}"))?
-    .set_password(&chunks.len().to_string())
-    .map_err(|error| format!("The system credential store could not save this account securely: {error}"))?;
-    for index in chunks.len()..32 {
-        delete_credential_entry(&account_credential_part(uuid, &format!("{kind}-{index}")))?;
-    }
-    Ok(())
-}
-
-fn load_chunked_credential(uuid: &str, kind: &str) -> Option<String> {
-    let count = keyring::Entry::new(
-        "Bloom Client",
-        &account_credential_part(uuid, &format!("{kind}-count")),
-    )
-    .ok()?
-    .get_password()
-    .ok()?
-    .parse::<usize>()
-    .ok()?;
-    if count > 32 {
-        return None;
-    }
-    let mut value = String::new();
-    for index in 0..count {
-        value.push_str(
-            &keyring::Entry::new(
-                "Bloom Client",
-                &account_credential_part(uuid, &format!("{kind}-{index}")),
-            )
-            .ok()?
-            .get_password()
-            .ok()?,
-        );
-    }
-    Some(value)
-}
-
-fn delete_credential_entry(name: &str) -> Result<(), String> {
-    let entry = keyring::Entry::new("Bloom Client", name).map_err(|error| error.to_string())?;
-    match entry.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(error) => Err(error.to_string()),
-    }
-}
-
-fn delete_account_credentials(uuid: &str) -> Result<(), String> {
-    delete_credential_entry(&account_credential_name(uuid))?;
-    delete_credential_entry(&account_credential_part(uuid, "profile"))?;
-    for kind in ["access", "refresh"] {
-        delete_credential_entry(&account_credential_part(uuid, &format!("{kind}-count")))?;
-        for index in 0..32 {
-            delete_credential_entry(&account_credential_part(uuid, &format!("{kind}-{index}")))?;
-        }
-    }
+    let parent = path.parent().ok_or("The saved account location is unavailable.")?;
+    std::fs::create_dir_all(parent).map_err(|_| "The saved account list could not be prepared.")?;
+    let temporary = parent.join(format!(".minecraft-accounts-{}.tmp", uuid::Uuid::new_v4()));
+    let result = (|| -> Result<(), String> {
+        let bytes = serde_json::to_vec_pretty(store).map_err(|_| "The account list could not be encoded.")?;
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temporary).map_err(|_| "The account list could not be staged.")?;
+        file.write_all(&bytes).and_then(|_| file.sync_all()).map_err(|_| "The account list could not be saved.")?;
+        drop(file);
+        std::fs::rename(&temporary, &path).map_err(|_| "The account list could not be replaced. The previous list has been kept.")?;
+        Ok(())
+    })();
+    if result.is_err() { let _ = std::fs::remove_file(&temporary); }
+    result?;
     Ok(())
 }
 
 fn load_account_session(uuid: &str) -> Option<MinecraftSession> {
-    let profile_name = account_credential_part(uuid, "profile");
-    if let Ok(entry) = keyring::Entry::new("Bloom Client", &profile_name) {
-        if let Ok(value) = entry.get_password() {
-            if let Ok(profile) = serde_json::from_str::<MinecraftSession>(&value) {
-                return Some(MinecraftSession {
-                    access_token: load_chunked_credential(uuid, "access")?,
-                    refresh_token: load_chunked_credential(uuid, "refresh")?,
-                    ..profile
-                });
-            }
-        }
+    let _lock = ACCOUNT_STORAGE_LOCK.lock().ok()?;
+    account_credentials::load(&account_credentials::Keyring, uuid).ok()?
+}
+
+fn account_index_update(store: &mut MinecraftAccountStore, session: &MinecraftSession, make_active: bool) {
+    if let Some(account) = store.accounts.iter_mut().find(|account| microsoft_auth::same_uuid(&account.id, &session.uuid)) {
+        account.name = session.username.clone();
+        account.reconnect_required = false;
+    } else {
+        store.accounts.push(MinecraftAccountProfile { id: session.uuid.clone(), name: session.username.clone(), reconnect_required: false });
     }
-    let value = keyring::Entry::new("Bloom Client", &account_credential_name(uuid))
-        .ok()?
-        .get_password()
-        .ok()?;
-    serde_json::from_str(&value).ok()
+    if make_active { store.active_id = Some(session.uuid.clone()); }
+    store.legacy_imported = true;
+}
+
+fn save_account_locked(session: &MinecraftSession, make_active: bool, replace: bool) -> Result<MinecraftSession, String> {
+    let mut store = read_account_store_checked()?;
+    let existing = store.accounts.iter().position(|account| microsoft_auth::same_uuid(&account.id, &session.uuid));
+    if !replace && existing.is_none() { return Err("This account was removed while authentication was running.".into()); }
+    let mut next = session.clone();
+    if let Some(index) = existing { next.uuid = store.accounts[index].id.clone(); }
+    let current = account_credentials::load(&account_credentials::Keyring, &next.uuid)?;
+    let next = if current.as_ref().is_some_and(|old| {
+        let mut incoming = next.clone();
+        incoming.credential_revision = old.credential_revision.clone();
+        incoming.auth_provider = old.auth_provider;
+        &incoming == old && microsoft_auth::provider(&next).ok() == microsoft_auth::provider(old).ok()
+    }) { current.ok_or("The saved account changed.")? }
+    else { account_credentials::save(&account_credentials::Keyring, &next, replace)? };
+    account_index_update(&mut store, &next, make_active);
+    write_account_store(&store)?;
+    Ok(next)
 }
 
 fn save_account_session(session: &MinecraftSession, make_active: bool) -> Result<(), String> {
-    save_chunked_credential(&session.uuid, "access", &session.access_token)?;
-    save_chunked_credential(&session.uuid, "refresh", &session.refresh_token)?;
-    let profile = MinecraftSession {
-        username: session.username.clone(),
-        uuid: session.uuid.clone(),
-        client_id: session.client_id.clone(),
-        access_token: String::new(),
-        refresh_token: String::new(),
-        expires_at: session.expires_at,
-    };
-    keyring::Entry::new(
-        "Bloom Client",
-        &account_credential_part(&session.uuid, "profile"),
-    )
-    .map_err(|error| format!("The system credential store could not prepare secure account storage: {error}"))?
-    .set_password(&serde_json::to_string(&profile).map_err(|error| error.to_string())?)
-    .map_err(|error| format!("The system credential store could not save this account securely: {error}"))?;
-    delete_credential_entry(&account_credential_name(&session.uuid))?;
-    let mut store = read_account_store();
-    if let Some(account) = store
-        .accounts
-        .iter_mut()
-        .find(|account| account.id == session.uuid)
-    {
-        account.name = session.username.clone();
-    } else {
-        store.accounts.push(MinecraftAccountProfile {
-            id: session.uuid.clone(),
-            name: session.username.clone(),
-        });
-    }
-    if make_active {
-        store.active_id = Some(session.uuid.clone());
-    }
-    write_account_store(&store)
+    let _lock = ACCOUNT_STORAGE_LOCK.lock().map_err(|_| "Secure account storage is unavailable.")?;
+    save_account_locked(session, make_active, false).map(|_| ())
 }
 
-fn delete_legacy_session() -> Result<(), String> {
-    for name in [
-        "minecraft-profile",
-        "minecraft-access-token",
-        "microsoft-refresh-token",
-        "minecraft-session",
-    ] {
-        let entry = keyring::Entry::new("Bloom Client", name).map_err(|error| error.to_string())?;
-        match entry.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => {}
-            Err(error) => {
-                return Err(format!(
-                    "The system credential store could not remove the saved sign-in: {error}"
-                ))
-            }
-        }
-    }
-    Ok(())
+fn save_authenticated_account(session: &MinecraftSession, memory: &Mutex<Option<MinecraftSession>>) -> Result<MinecraftSession, String> {
+    let _lock = ACCOUNT_STORAGE_LOCK.lock().map_err(|_| "Secure account storage is unavailable.")?;
+    let store = read_account_store_checked()?;
+    let existing = store.accounts.iter().any(|account| microsoft_auth::same_uuid(&account.id, &session.uuid));
+    // Reconnect updates the verified UUID in place, retaining selection. A
+    // different verified UUID follows normal account addition and activation.
+    let saved = save_account_locked(session, !existing || store.active_id.is_none(), true)?;
+    let active = read_account_store_checked()?.active_id;
+    let selected = if active.as_deref() == Some(saved.uuid.as_str()) { saved }
+    else { account_credentials::load(&account_credentials::Keyring, active.as_deref().ok_or("No active account is selected.")?)?
+        .ok_or("The account reconnected, but the selected account could not be loaded.")? };
+    *memory.lock().map_err(|_| "Unable to activate the saved account.")? = Some(selected.clone());
+    Ok(selected)
 }
 
 fn ensure_account_store() -> Result<MinecraftAccountStore, String> {
-    let store = read_account_store();
-    if !store.accounts.is_empty() {
-        return Ok(store);
-    }
+    use account_credentials::Secrets;
+    let _lock = ACCOUNT_STORAGE_LOCK.lock().map_err(|_| "Secure account storage is unavailable.")?;
+    let store = read_account_store_checked()?;
+    if !store.accounts.is_empty() || store.legacy_imported { return Ok(store); }
     if let Some(session) = legacy_saved_session() {
-        save_account_session(&session, true)?;
-        delete_legacy_session()?;
-        return Ok(read_account_store());
+        save_account_locked(&session, true, true)?;
+        // Singleton cleanup cannot invalidate the committed per-account copy.
+        for key in ["minecraft-profile", "minecraft-access-token", "microsoft-refresh-token", "minecraft-session"] {
+            let _ = account_credentials::Keyring.delete(key);
+        }
+        return read_account_store_checked();
     }
     Ok(store)
 }
@@ -1225,7 +1132,10 @@ fn saved_session() -> Option<MinecraftSession> {
 #[tauri::command]
 async fn list_minecraft_accounts() -> Result<MinecraftAccountList, String> {
     tauri::async_runtime::spawn_blocking(|| {
-        let store = ensure_account_store()?;
+        let mut store = ensure_account_store()?;
+        for account in &mut store.accounts {
+            account.reconnect_required = load_account_session(&account.id).is_some_and(|session| microsoft_auth::reconnect_required(&session));
+        }
         Ok(MinecraftAccountList {
             active_id: store.active_id,
             accounts: store.accounts,
@@ -1239,19 +1149,25 @@ async fn list_minecraft_accounts() -> Result<MinecraftAccountList, String> {
 async fn sign_out_minecraft(
     state: tauri::State<'_, LauncherState>,
 ) -> Result<Option<serde_json::Value>, String> {
+    // Cancel interactive authorization before taking the account lock; the
+    // commit path takes the attempt lock first and must keep that lock order.
+    microsoft_auth::cancel_pending_login()?;
     let session_store = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut store = ensure_account_store()?;
+        ensure_account_store()?;
+        let _lock = ACCOUNT_STORAGE_LOCK.lock().map_err(|_| "Secure account storage is unavailable.")?;
+        let mut store = read_account_store_checked()?;
         let Some(active_id) = store.active_id.clone() else {
             return Ok(None);
         };
         social::revoke_profile_session(&active_id)?;
-        delete_account_credentials(&active_id)
+        account_credentials::remove(&account_credentials::Keyring, &active_id)
             .map_err(|error| format!("The system credential store could not remove the saved account: {error}"))?;
+        store.legacy_imported = true;
         store.accounts.retain(|account| account.id != active_id);
         store.active_id = store.accounts.first().map(|account| account.id.clone());
         write_account_store(&store)?;
-        let next = store.active_id.as_deref().and_then(load_account_session);
+        let next = store.active_id.as_deref().and_then(|id| account_credentials::load(&account_credentials::Keyring, id).ok().flatten());
         *session_store
             .lock()
             .map_err(|_| "Unable to clear the Minecraft sign-in session.")? = next.clone();
@@ -1295,219 +1211,13 @@ fn copy_text_to_clipboard(text: String) -> Result<(), String> {
     ))
 }
 
-#[tauri::command]
-async fn request_microsoft_device_code(client_id: String) -> Result<serde_json::Value, String> {
-    let response = reqwest::Client::new()
-        .post("https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode")
-        .form(&[
-            ("client_id", client_id),
-            ("scope", "XboxLive.signin offline_access".to_string()),
-        ])
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
-    let status = response.status();
-    let body: serde_json::Value = response.json().await.map_err(|error| error.to_string())?;
-    if !status.is_success() {
-        return Err(body
-            .get("error_description")
-            .and_then(|v| v.as_str())
-            .unwrap_or("Microsoft device authorization failed.")
-            .to_string());
-    }
-    Ok(body)
-}
-
-async fn read_auth_response(
-    response: reqwest::Response,
-    service: &str,
-) -> Result<serde_json::Value, String> {
-    let status = response.status();
-    let text = response.text().await.map_err(|error| error.to_string())?;
-    let body: serde_json::Value =
-        serde_json::from_str(&text).unwrap_or_else(|_| serde_json::json!({ "raw": text }));
-    if !status.is_success() {
-        let detail = body
-            .get("Message")
-            .or_else(|| body.get("error_description"))
-            .or_else(|| body.get("error"))
-            .and_then(|value| value.as_str())
-            .unwrap_or("No additional details.");
-        return Err(format!(
-            "{service} rejected the account (HTTP {status}): {detail}"
-        ));
-    }
-    Ok(body)
-}
-
-async fn minecraft_session_from_microsoft(
-    client: &reqwest::Client,
-    client_id: String,
-    microsoft_access_token: String,
-    refresh_token: String,
-) -> Result<MinecraftSession, String> {
-    let xbl_response = client.post("https://user.auth.xboxlive.com/user/authenticate").json(&serde_json::json!({"Properties":{"AuthMethod":"RPS","SiteName":"user.auth.xboxlive.com","RpsTicket":format!("d={microsoft_access_token}")},"RelyingParty":"http://auth.xboxlive.com","TokenType":"JWT"})).send().await.map_err(|error| error.to_string())?;
-    let xbl = read_auth_response(xbl_response, "Xbox Live").await?;
-    let xsts_response = client.post("https://xsts.auth.xboxlive.com/xsts/authorize").json(&serde_json::json!({"Properties":{"SandboxId":"RETAIL","UserTokens":[xbl["Token"]]},"RelyingParty":"rp://api.minecraftservices.com/","TokenType":"JWT"})).send().await.map_err(|error| error.to_string())?;
-    let xsts = read_auth_response(xsts_response, "Xbox security").await?;
-    let identity = xsts["DisplayClaims"]["xui"][0]["uhs"]
-        .as_str()
-        .ok_or("Xbox authentication did not return a user identity.")?;
-    let xsts_token = xsts["Token"]
-        .as_str()
-        .ok_or("Xbox authentication did not return an XSTS token.")?;
-    let minecraft_response = client
-        .post("https://api.minecraftservices.com/authentication/login_with_xbox")
-        .json(&serde_json::json!({"identityToken":format!("XBL3.0 x={identity};{xsts_token}")}))
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
-    let minecraft = read_auth_response(minecraft_response, "Minecraft services").await?;
-    let minecraft_token = minecraft["access_token"].as_str().ok_or(
-        "Minecraft services login failed. Make sure this Microsoft account owns Minecraft.",
-    )?;
-    let profile_response = client
-        .get("https://api.minecraftservices.com/minecraft/profile")
-        .bearer_auth(minecraft_token)
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
-    let profile = read_auth_response(profile_response, "Minecraft profile").await?;
-    let username = profile
-        .get("name")
-        .and_then(|value| value.as_str())
-        .ok_or("No Minecraft profile was found on this account.")?
-        .to_string();
-    let uuid = profile
-        .get("id")
-        .and_then(|value| value.as_str())
-        .ok_or("No Minecraft profile was found on this account.")?
-        .to_string();
-    Ok(MinecraftSession {
-        username,
-        uuid,
-        access_token: minecraft_token.to_string(),
-        refresh_token,
-        client_id,
-        expires_at: minecraft["expires_in"].as_u64().filter(|seconds| *seconds <= 86400).map(|seconds| launch_cache::now().saturating_add(seconds)).unwrap_or(0),
-    })
-}
-
 async fn refresh_minecraft_session(session: &MinecraftSession) -> Result<MinecraftSession, String> {
-    if session.refresh_token.is_empty() {
-        return Err("This saved account needs to reconnect with Microsoft.".into());
-    }
-    let client = reqwest::Client::new();
-    let response = client
-        .post("https://login.microsoftonline.com/consumers/oauth2/v2.0/token")
-        .form(&[
-            ("client_id", session.client_id.clone()),
-            ("grant_type", "refresh_token".to_string()),
-            ("refresh_token", session.refresh_token.clone()),
-            ("scope", "XboxLive.signin offline_access".to_string()),
-        ])
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
-    let tokens = read_auth_response(response, "Microsoft sign-in refresh").await?;
-    let access_token = tokens
-        .get("access_token")
-        .and_then(|value| value.as_str())
-        .ok_or("Microsoft did not return a refreshed access token.")?
-        .to_string();
-    let refresh_token = tokens
-        .get("refresh_token")
-        .and_then(|value| value.as_str())
-        .unwrap_or(&session.refresh_token)
-        .to_string();
-    minecraft_session_from_microsoft(
-        &client,
-        session.client_id.clone(),
-        access_token,
-        refresh_token,
-    )
-    .await
+    microsoft_auth::refresh(session).await
 }
 
-async fn launch_session(stored: &MinecraftSession) -> Result<MinecraftSession, String> {
-    // Unknown/old expiry metadata forces the established full refresh path.
-    if !launch_cache::fresh_session(stored.expires_at, launch_cache::now()) {
-        return refresh_minecraft_session(stored).await;
-    }
-    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(15)).build().map_err(|e| e.to_string())?;
-    let response = client.get("https://api.minecraftservices.com/minecraft/profile").bearer_auth(&stored.access_token).send().await.map_err(|_| "Minecraft account validation could not be reached.".to_string())?;
-    if response.status() == 401 || response.status() == 403 { return refresh_minecraft_session(stored).await; }
-    let profile = read_auth_response(response, "Minecraft profile").await?;
-    if profile["id"].as_str() != Some(stored.uuid.as_str()) { return Err("The Minecraft account changed. Sign in again.".into()); }
-    let mut session = stored.clone();
-    if let Some(name) = profile["name"].as_str() { session.username = name.to_owned(); }
-    Ok(session)
-}
-
-#[tauri::command]
-async fn complete_microsoft_login(
-    state: tauri::State<'_, LauncherState>,
-    client_id: String,
-    device_code: String,
-    interval: u64,
-    expires_in: u64,
-) -> Result<serde_json::Value, String> {
-    let client = reqwest::Client::new();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(expires_in);
-    let mut wait_seconds = interval.max(5);
-    let tokens = loop {
-        if std::time::Instant::now() >= deadline {
-            return Err("The Microsoft sign-in code expired.".into());
-        }
-        tokio::time::sleep(std::time::Duration::from_secs(wait_seconds)).await;
-        let response = client
-            .post("https://login.microsoftonline.com/consumers/oauth2/v2.0/token")
-            .form(&[
-                ("client_id", client_id.clone()),
-                (
-                    "grant_type",
-                    "urn:ietf:params:oauth:grant-type:device_code".into(),
-                ),
-                ("device_code", device_code.clone()),
-            ])
-            .send()
-            .await
-            .map_err(|error| error.to_string())?;
-        let body: serde_json::Value = response.json().await.map_err(|error| error.to_string())?;
-        if body.get("access_token").and_then(|v| v.as_str()).is_some() {
-            break body;
-        }
-        match body.get("error").and_then(|v| v.as_str()) {
-            Some("authorization_pending") => continue,
-            Some("slow_down") => {
-                wait_seconds += 5;
-                continue;
-            }
-            _ => {
-                return Err(body
-                    .get("error_description")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("Microsoft sign-in failed.")
-                    .to_string())
-            }
-        }
-    };
-    let access_token = tokens["access_token"]
-        .as_str()
-        .ok_or("Microsoft did not return an access token.")?
-        .to_string();
-    let refresh_token = tokens["refresh_token"]
-        .as_str()
-        .unwrap_or_default()
-        .to_string();
-    let session =
-        minecraft_session_from_microsoft(&client, client_id, access_token, refresh_token).await?;
-    save_account_session(&session, true)?;
-    *state
-        .session
-        .lock()
-        .map_err(|_| "Unable to save the Minecraft sign-in session.")? = Some(session.clone());
-    Ok(serde_json::json!({ "id": session.uuid, "name": session.username }))
+async fn launch_session(session: &MinecraftSession) -> Result<MinecraftSession, String> {
+    let current = load_account_session(&session.uuid).ok_or("This saved account is unavailable. Reconnect your Microsoft account.")?;
+    microsoft_auth::launch(&current).await
 }
 
 #[tauri::command]
@@ -1517,14 +1227,17 @@ async fn switch_minecraft_account(
 ) -> Result<serde_json::Value, String> {
     let stored =
         load_account_session(&account_id).ok_or("This saved account could not be found.")?;
-    let session = refresh_minecraft_session(&stored)
-        .await
-        .map_err(|error| format!("This account needs to reconnect: {error}"))?;
-    save_account_session(&session, true)?;
-    *state
-        .session
-        .lock()
-        .map_err(|_| "Unable to switch the Minecraft account.")? = Some(session.clone());
+    let session = launch_session(&stored).await?;
+    {
+        let _lock = ACCOUNT_STORAGE_LOCK.lock().map_err(|_| "Secure account storage is unavailable.")?;
+        let mut store = read_account_store_checked()?;
+        if !store.accounts.iter().any(|account| account.id == account_id) { return Err("This saved account was removed.".into()); }
+        let current = account_credentials::load(&account_credentials::Keyring, &account_id)?.ok_or("This saved account is unavailable.")?;
+        if current.credential_revision != session.credential_revision { return Err("This account changed. Try switching again.".into()); }
+        store.active_id = Some(account_id);
+        write_account_store(&store)?;
+        *state.session.lock().map_err(|_| "Unable to switch the Minecraft account.")? = Some(session.clone());
+    }
     Ok(serde_json::json!({ "id": session.uuid, "name": session.username }))
 }
 
@@ -4926,12 +4639,10 @@ async fn launch_minecraft(
         *active = true;
     }
     state.cancel_requested.store(false, Ordering::SeqCst);
-    let stored_session = state
-        .session
-        .lock()
-        .map_err(|_| "Unable to read the Minecraft sign-in session.")?
-        .clone()
-        .or_else(saved_session)
+    let in_memory_session = {
+        state.session.lock().map_err(|_| "Unable to read the Minecraft sign-in session.")?.clone()
+    };
+    let stored_session = in_memory_session.or_else(saved_session)
         .ok_or_else(|| {
             if let Ok(mut active) = state.launch_active.lock() {
                 *active = false;
@@ -4949,9 +4660,16 @@ async fn launch_minecraft(
         let session = launch_session(&stored_session).await?;
         if session.access_token != stored_session.access_token || session.username != stored_session.username || session.expires_at != stored_session.expires_at {
             let to_save = session.clone();
-            tauri::async_runtime::spawn_blocking(move || save_account_session(&to_save, true)).await.map_err(|_| "Secure account storage stopped unexpectedly.")??;
+            tauri::async_runtime::spawn_blocking(move || save_account_session(&to_save, false)).await.map_err(|_| "Secure account storage stopped unexpectedly.")??;
         }
-        *session_store.lock().map_err(|_| "Unable to update the active account.")? = Some(session.clone());
+        {
+            let _lock = ACCOUNT_STORAGE_LOCK.lock().map_err(|_| "Secure account storage is unavailable.")?;
+            let selected = read_account_store_checked()?.active_id;
+            if selected.as_deref() != Some(session.uuid.as_str()) { return Err("The selected account changed during launch. Start the game again with your selected account.".into()); }
+            let current = account_credentials::load(&account_credentials::Keyring, &session.uuid)?.ok_or("The account was removed during launch.")?;
+            if current.access_token != session.access_token { return Err("The account reconnected during launch. Start the game again.".into()); }
+            *session_store.lock().map_err(|_| "Unable to update the active account.")? = Some(current);
+        }
         let auth_ms = auth_started.elapsed().as_millis();
         let cosmetics_started = std::time::Instant::now();
         let cosmetic_session = session.clone();
@@ -5222,6 +4940,7 @@ async fn launch_minecraft(
                     return Err("__cancelled__".into());
                 }
                 while let Ok((stream, line)) = log_receiver.try_recv() {
+                    let line = microsoft_auth::redact_game_credentials(&line, &session);
                     if debug_logging
                         || stream == "stderr"
                         || line.contains("WARN")
@@ -5460,6 +5179,7 @@ pub fn run() {
             request_microsoft_device_code,
             copy_text_to_clipboard,
             complete_microsoft_login,
+            cancel_microsoft_login,
             detect_java_installations,
             list_managed_java_runtimes,
             remove_managed_java_runtime,
@@ -5660,6 +5380,41 @@ mod tests {
         std::fs::remove_dir(root).unwrap();
         std::fs::remove_file(marker).unwrap();
         std::fs::remove_dir(scratch).unwrap();
+    }
+
+    #[test]
+    fn reauthentication_updates_the_verified_uuid_once_and_preserves_selection() {
+        let mut store: super::MinecraftAccountStore = serde_json::from_value(serde_json::json!({
+            "activeId":"ffffffffffffffffffffffffffffffff",
+            "accounts":[{"id":"00112233-4455-6677-8899-aabbccddeeff","name":"OldName"},
+                        {"id":"ffffffffffffffffffffffffffffffff","name":"Selected"}]
+        })).unwrap();
+        let session: super::MinecraftSession = serde_json::from_value(serde_json::json!({
+            "uuid":"00112233445566778899aabbccddeeff", "username":"Renamed", "access_token":"fixture", "refresh_token":"fixture", "client_id":super::microsoft_auth::DELIGHT_CLIENT_ID
+        })).unwrap();
+        for _ in 0..2 { super::account_index_update(&mut store, &session, false); }
+        assert_eq!(store.accounts.len(),2);
+        assert_eq!(store.accounts[0].name,"Renamed");
+        assert_eq!(store.accounts[0].id,"00112233-4455-6677-8899-aabbccddeeff");
+        assert_eq!(store.active_id.as_deref(),Some("ffffffffffffffffffffffffffffffff"));
+        assert!(store.legacy_imported);
+        let restarted: super::MinecraftAccountStore = serde_json::from_slice(&serde_json::to_vec(&store).unwrap()).unwrap();
+        assert_eq!(restarted.active_id, store.active_id);
+        assert_eq!(restarted.accounts.len(),2);
+    }
+
+    #[test]
+    fn another_verified_uuid_is_added_without_overwriting_a_namesake() {
+        let mut store = super::MinecraftAccountStore::default();
+        let mut session: super::MinecraftSession = serde_json::from_value(serde_json::json!({
+            "uuid":"00112233445566778899aabbccddeeff", "username":"Fixture", "access_token":"fixture", "refresh_token":"fixture", "client_id":super::microsoft_auth::DELIGHT_CLIENT_ID
+        })).unwrap();
+        super::account_index_update(&mut store, &session, true);
+        session.uuid = "ffffffffffffffffffffffffffffffff".into();
+        super::account_index_update(&mut store, &session, true);
+        assert_eq!(store.accounts.len(),2);
+        assert_eq!(store.accounts[0].id,"00112233445566778899aabbccddeeff");
+        assert_eq!(store.active_id.as_deref(),Some(session.uuid.as_str()));
     }
 
     #[test]

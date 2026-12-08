@@ -1,3 +1,4 @@
+import { beginMicrosoftLogin, MICROSOFT_VERIFICATION_URL } from "../services/microsoft-login";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { invoke } from "../services/invoke";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -30,24 +31,7 @@ const modes = [
 ] as const;
 const steps = ["Appearance", "Accent", "Client location", "Minecraft account"];
 
-type DeviceCode = {
-  user_code: string;
-  verification_uri: string;
-  device_code: string;
-  interval: number;
-  expires_in: number;
-};
-
 type Phase = "welcome" | "requesting" | "authorize" | "success" | "error";
-
-function safeMicrosoftUrl(value: string) {
-  try {
-    const parsed = new URL(value);
-    const host = parsed.hostname.toLowerCase();
-    if (parsed.protocol === "https:" && (host === "microsoft.com" || host.endsWith(".microsoft.com") || host === "microsoftonline.com" || host.endsWith(".microsoftonline.com") || host === "live.com" || host.endsWith(".live.com"))) return parsed.href;
-  } catch {}
-  return "https://microsoft.com/devicelogin";
-}
 
 function OnboardingTitlebar() {
   return <header className="onboarding-titlebar" data-tauri-drag-region>
@@ -67,11 +51,9 @@ export function OnboardingSplash() {
 }
 
 export function OnboardingFlow({
-  clientId,
   initial, onExitPreview, onComplete,
   onPreviewCosmetics,
 }: {
-  clientId: string;
   initial: SetupChoices;
   onExitPreview?: () => void;
   onComplete: (profile: OnboardingProfile, choices: SetupChoices) => void;
@@ -90,9 +72,10 @@ export function OnboardingFlow({
   }, []);
   const preview = Boolean(onExitPreview);
   const attempt = useRef(0);
+  const cancelLogin = useRef<(() => void) | null>(null);
   const [phase, setPhase] = useState<Phase>("welcome");
   const [code, setCode] = useState("");
-  const [verificationUrl, setVerificationUrl] = useState("https://microsoft.com/devicelogin");
+  const verificationUrl = MICROSOFT_VERIFICATION_URL;
   const [copied, setCopied] = useState(false);
   const [copying, setCopying] = useState(false);
   const [profile, setProfile] = useState<OnboardingProfile | null>(null);
@@ -110,7 +93,7 @@ export function OnboardingFlow({
     return () => { active = false; };
   }, [checkLocalPreview]);
 
-  useEffect(() => () => { attempt.current += 1; }, []);
+  useEffect(() => () => { attempt.current += 1; cancelLogin.current?.(); }, []);
 
   const begin = async () => {
     const attemptId = ++attempt.current;
@@ -132,20 +115,21 @@ export function OnboardingFlow({
         setUseDefault(false);
         setParentFolder("");
       }
-      const device = await invoke<DeviceCode>("request_microsoft_device_code", { clientId });
       if (attempt.current !== attemptId) return;
-      setCode(device.user_code);
-      setVerificationUrl(safeMicrosoftUrl(device.verification_uri));
-      setPhase("authorize");
-      const connected = await invoke<OnboardingProfile>("complete_microsoft_login", {
-        clientId,
-        deviceCode: device.device_code,
-        interval: device.interval,
-        expiresIn: device.expires_in,
+      cancelLogin.current?.();
+      cancelLogin.current = beginMicrosoftLogin(device => {
+        if (attempt.current !== attemptId) return;
+        setCode(device.user_code);
+        setPhase("authorize");
+      }, connected => {
+        if (attempt.current !== attemptId) return;
+        setProfile(connected);
+        setPhase("success");
+      }, message => {
+        if (attempt.current !== attemptId) return;
+        setError(message);
+        setPhase("error");
       });
-      if (attempt.current !== attemptId) return;
-      setProfile(connected);
-      setPhase("success");
     } catch (reason) {
       if (attempt.current !== attemptId) return;
       setError(String(reason));
@@ -259,6 +243,7 @@ export function OnboardingFlow({
             </div>
             {error && <p className="onboarding-error" role="alert">{error}</p>}
             <div className="onboarding-waiting"><RefreshCw size={14} aria-hidden="true" /> Waiting for Microsoft</div>
+            <button className="setup-reset" onClick={() => { attempt.current += 1; cancelLogin.current?.(); setCode(""); setPhase("welcome"); }}>Cancel sign-in</button>
           </div>}
 
           {phase === "success" && profile && <div className="onboarding-step onboarding-success">
