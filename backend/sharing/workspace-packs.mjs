@@ -106,9 +106,12 @@ function normalizeManifest(m) {
       new Set(m.excludedFolders).size !== m.excludedFolders.length) reject(400, "invalid_folder_exclusions");
   if (!Array.isArray(m.files) || m.files.length > 1500) reject(400, "invalid_pack_files");
   const paths = new Set();
+  let totalBytes = 0;
   const files = m.files.map(f => {
     if (!f || typeof f.category !== "string" || !Object.hasOwn(categories, f.category) || typeof f.enabled !== "boolean" ||
-        !Number.isSafeInteger(f.size) || f.size < 1 || !plainText(f.fileName, 255)) reject(400, "invalid_pack_file");
+        !Number.isSafeInteger(f.size) || f.size < 1 || f.size > 256 * 1024 * 1024 || !plainText(f.fileName, 255)) reject(400, "invalid_pack_file");
+    totalBytes += f.size;
+    if (totalBytes > 4 * 1024 * 1024 * 1024) reject(400, "pack_too_large");
     const fileName = f.fileName;
     if (fileName.trim() !== fileName || /^[.]/.test(fileName) || /[<>:"/\\|?*]/.test(fileName) ||
         /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/i.test(fileName)) reject(400, "invalid_pack_file");
@@ -369,7 +372,7 @@ export function createWorkspacePacks({
     addStorage(values[0], head.code, manifestBytes, false);
     return receipt(byRevision.get(head.code, revision));
   }
-  const drafts = workspaceDrafts({ database, authenticate, authorProfile, byCode, byRevision, roleFor: access.roleFor, append, admit, checkCapacity,
+  const drafts = workspaceDrafts({ database, authenticate, authorProfile, byCode, byRevision, roleFor: access.roleFor, append, admit, checkCapacity, checkHeadroom,
     now, reject, send, read: readPublication, normalizeManifest, resolveManifest: manifest => resolveManifest(manifest, fetchImpl),
     plainText, uuidPattern, receipt });
   const restore = workspaceRestore({ database, authenticate, byId, byCode, byRevision, roleFor: access.roleFor, append, admit, checkCapacity,
