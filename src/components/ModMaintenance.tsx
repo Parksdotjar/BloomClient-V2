@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { ArrowRightIcon as ArrowRight, CubeIcon as Cuboid, ArrowClockwiseIcon as RotateCw } from "@phosphor-icons/react";
+import { ArrowRightIcon as ArrowRight, CubeIcon as Cuboid, ArrowClockwiseIcon as RotateCw } from "../launcher-icons";
 import { hasCompatibleModUpdates, isModAdvisory, isModDuplicateIssue, modMaintenanceNeedsAttention, type ModMaintenance, type ModMaintenanceEntry } from "../services/mod-maintenance";
 import { InstanceContentIssue } from "./InstanceContentIssue";
 import type { FollowUpdate } from "../services/follow-updates";
@@ -87,7 +87,7 @@ function maintenanceIssue(entry?: ModMaintenanceEntry) {
   if (entry?.applyError) return { title: "Couldn’t apply mod changes.", details: entry.applyError };
   if (!entry?.scanError) return undefined;
   if (/\bcheck_mod_maintenance\b.*(?:not found|unknown)|unknown command.*\bcheck_mod_maintenance\b/i.test(entry.scanError)) {
-    return { title: "Restart Delight Client to check mods.", details: entry.scanError };
+    return { title: "Restart Delight Launcher to check mods.", details: entry.scanError };
   }
   if (entry.scanError.startsWith("You’re offline.")) return { title: "You’re offline. Reconnect to check mods." };
   return { title: "Couldn’t check mods.", details: entry.scanError };

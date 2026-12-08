@@ -61,7 +61,7 @@ const sizeSlider = page.getByRole("slider", { name: "Snowflake size", exact: tru
 const reduceMotion = page.getByRole("button", { name: "Reduce motion", exact: true });
 const settings = async () => {
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Settings", exact: true }).click();
-  if (!await toggle.isVisible()) await page.getByRole("button", { name: "Appearance", exact: true }).click();
+  if (!await reduceMotion.isVisible()) await page.getByRole("button", { name: "Appearance", exact: true }).click();
   await toggle.waitFor();
 };
 const frames = () => page.evaluate(() => window.snowTest.frames.length);
@@ -89,7 +89,7 @@ try {
     return [...appearance.querySelectorAll('[aria-label="Reduce motion"], [aria-label="Snowfall"], .snowfall-settings-panel, .appearance-extra > summary')]
       .map(node => node.getAttribute("aria-label") || node.textContent.trim());
   });
-  assert.deepEqual(order, ["Reduce motion", "Snowfall", "Snowfall customization", "More appearance options"]);
+  assert.deepEqual(order, ["Reduce motion", "Snowfall", "Snowfall customization", "Animation effects"]);
   await canvas.waitFor();
   await waitForFrames(0);
   const samples = await page.evaluate(() => window.snowTest.frames);

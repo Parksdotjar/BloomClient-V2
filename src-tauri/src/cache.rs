@@ -358,28 +358,18 @@ pub fn save_cached_thumbnail(key: String, data_url: String) -> Result<(), String
 
 pub fn apply_cached_catalog_artwork(items: &mut [super::CatalogMod]) {
     for item in items {
-        let Some(url) = item.icon_url.as_deref() else {
-            continue;
-        };
-        if item.icon_source_url.is_none() && trusted_catalog_artwork_url(url) {
-            item.icon_source_url = Some(url.to_string());
-        }
-        if url.starts_with("data:image/") {
-            continue;
-        }
-        if let Some(data_url) = read_json::<String>("catalog-artwork", url, None) {
-            item.icon_url = Some(data_url);
-        }
+        let source = item.icon_source_url.take().or_else(|| item.icon_url.take())
+            .filter(|url| trusted_catalog_artwork_url(url));
+        item.icon_url = source.as_ref().map(|url| read_json("catalog-icon-v2", url, None).unwrap_or_else(|| url.clone()));
+        item.icon_source_url = source;
     }
 }
 
 pub(super) fn trusted_catalog_artwork_url(value: &str) -> bool {
     url::Url::parse(value)
         .ok()
-        .filter(|url| url.scheme() == "https")
-        .and_then(|url| url.host_str().map(str::to_owned))
-        .map(|host| host == "cdn.modrinth.com" || host.ends_with(".modrinth.com"))
-        .unwrap_or(false)
+        .is_some_and(|url| url.scheme() == "https" && url.host_str() == Some("cdn.modrinth.com") &&
+            url.username().is_empty() && url.password().is_none() && url.port().is_none() && url.fragment().is_none())
 }
 
 #[tauri::command]
@@ -387,7 +377,39 @@ pub fn get_cached_catalog_artwork(source_url: String) -> Result<Option<String>, 
     if !trusted_catalog_artwork_url(&source_url) {
         return Err("That catalog artwork address is not trusted.".into());
     }
-    Ok(read_json("catalog-artwork", &source_url, None))
+    Ok(read_json("catalog-icon-v2", &source_url, None))
+}
+
+fn artwork_client() -> Option<&'static reqwest::Client> {
+    static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+    CLIENT.get_or_init(|| reqwest::Client::builder().redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(10)).build().ok()).as_ref()
+}
+
+#[tauri::command]
+pub async fn load_catalog_artwork(source_url: String) -> Option<String> {
+    use base64::Engine;
+    static TRANSFERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+    if !trusted_catalog_artwork_url(&source_url) { return None; }
+    let _permit = TRANSFERS.acquire().await.ok()?;
+    if let Some(value) = read_json("catalog-icon-v2", &source_url, None) { return Some(value); }
+    let response = artwork_client()?.get(&source_url).send().await.ok()?;
+    if !response.status().is_success() { return None; }
+    let bytes = super::bounded_response_bytes(response, 2 * 1024 * 1024).await.ok()?;
+    let data_url = tauri::async_runtime::spawn_blocking(move || {
+        let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(2048);
+        limits.max_image_height = Some(2048);
+        limits.max_alloc = Some(32 * 1024 * 1024);
+        reader.limits(limits);
+        let icon = reader.decode().ok()?.thumbnail(256, 256);
+        let mut png = std::io::Cursor::new(Vec::new());
+        icon.write_to(&mut png, image::ImageFormat::Png).ok()?;
+        Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png.into_inner())))
+    }).await.ok()??;
+    let _ = write_json("catalog-icon-v2", &source_url, &data_url);
+    Some(data_url)
 }
 
 fn artwork_mime(bytes: &[u8]) -> Option<&'static str> {
@@ -404,89 +426,50 @@ fn artwork_mime(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-pub async fn cached_bloom_cosmetic_artwork(value: &str) -> Option<String> {
-    let url = url::Url::parse(value).ok()?;
-    let trusted = url.scheme() == "https"
-        && url.host_str() == Some("api.north.bloomclient.org")
-        && url.path().starts_with("/minecraft/v1/capes/assets/")
-        && url.username().is_empty()
-        && url.password().is_none()
-        && url.port().is_none();
-    if !trusted {
+#[tauri::command]
+pub async fn get_cloak_artwork(lease: String) -> Option<String> {
+    if lease.len() != 43 || !lease.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) {
         return None;
     }
-    if let Some(cached) = read_json("cosmetic-artwork", value, None) {
+    let url = format!("https://api.north.bloomclient.org/minecraft/v1/capes/assets/{lease}");
+    if let Some(cached) = read_json("cosmetic-artwork-v2", &url, None) {
         return Some(cached);
     }
     use base64::Engine;
-    let response = super::bloom_http_client()
-        .ok()?
-        .get(url)
+    let mut response = artwork_client()?
+        .get(&url)
         .timeout(Duration::from_secs(10))
         .send()
         .await
         .ok()?
         .error_for_status()
         .ok()?;
-    if response.content_length().unwrap_or(0) > 4 * 1024 * 1024 {
+    if !response.status().is_success() || response.content_length().unwrap_or(0) > 4 * 1024 * 1024 {
         return None;
     }
-    let bytes = response.bytes().await.ok()?;
-    if bytes.len() > 4 * 1024 * 1024 {
-        return None;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if bytes.len() + chunk.len() > 4 * 1024 * 1024 {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
     }
     let mime = artwork_mime(&bytes)?;
     let data_url = format!(
         "data:{mime};base64,{}",
         base64::engine::general_purpose::STANDARD.encode(bytes)
     );
-    let _ = write_json("cosmetic-artwork", value, &data_url);
+    let _ = write_json("cosmetic-artwork-v2", &url, &data_url);
     Some(data_url)
 }
 
 pub async fn warm_catalog_artwork(urls: Vec<String>) {
-    use base64::Engine;
     use futures_util::{stream, StreamExt};
-    let unique: std::collections::HashSet<String> = urls
-        .into_iter()
-        .filter(|url| trusted_catalog_artwork_url(url))
-        .collect();
-    stream::iter(unique)
-        .for_each_concurrent(6, |url| async move {
-            if read_json::<String>("catalog-artwork", &url, None).is_some() {
-                return;
-            }
-            let Ok(client) = super::bloom_http_client() else {
-                return;
-            };
-            let Ok(response) = client
-                .get(&url)
-                .timeout(Duration::from_secs(10))
-                .send()
-                .await
-                .and_then(|response| response.error_for_status())
-            else {
-                return;
-            };
-            if response.content_length().unwrap_or(0) > 2 * 1024 * 1024 {
-                return;
-            }
-            let Ok(bytes) = response.bytes().await else {
-                return;
-            };
-            if bytes.len() > 2 * 1024 * 1024 {
-                return;
-            }
-            let Some(mime) = artwork_mime(&bytes) else {
-                return;
-            };
-            let data_url = format!(
-                "data:{mime};base64,{}",
-                base64::engine::general_purpose::STANDARD.encode(bytes)
-            );
-            let _ = write_json("catalog-artwork", &url, &data_url);
-        })
-        .await;
+    let unique: std::collections::HashSet<_> = urls.into_iter()
+        .filter(|url| trusted_catalog_artwork_url(url)).collect();
+    stream::iter(unique).for_each_concurrent(4, |url| async move {
+        let _ = load_catalog_artwork(url).await;
+    }).await;
 }
 
 fn collect_files(

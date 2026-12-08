@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode, type Ref, type RefObject } from "react";
-import { ArrowLeftIcon as ArrowLeft, CaretDownIcon as ChevronDown, CaretRightIcon as ChevronRight, CubeIcon as Cuboid, ShareNetworkIcon as Share2 } from "@phosphor-icons/react";
+import { ArrowLeftIcon as ArrowLeft, CaretDownIcon as ChevronDown, CaretRightIcon as ChevronRight, CubeIcon as Cuboid, ShareNetworkIcon as Share2 } from "../launcher-icons";
 import { CatalogArtwork } from "./CatalogFeedRow";
 import "./pack-workspace.css";
 

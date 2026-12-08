@@ -162,6 +162,9 @@ pub(super) fn verified_copy(
     cancel: &AtomicBool,
 ) -> Result<(), String> {
     let mut hash = Sha512::new();
+    if !(1..=crate::PACK_FILE_LIMIT).contains(&file.size) {
+        return Err("Pack file exceeds the supported size.".into());
+    }
     let mut bytes = 0u64;
     let mut buffer = [0u8; 64 * 1024];
     loop {

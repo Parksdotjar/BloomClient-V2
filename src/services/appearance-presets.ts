@@ -1,7 +1,8 @@
 import { normalizeAccent } from "./accent-preferences";
+import { iconPreferenceKeys, readIconPreferences } from "./icon-preferences";
 import type { SettingsState } from '../main';
 
-export const appearanceKeys = ['theme', 'oledBackground', 'oledForeground', 'lightBackground', 'lightForeground', 'interfaceFont', 'interfaceSize', 'spacing', 'accent', 'customAccent', 'lastCustomAccent', 'oledSidebar', 'lightSidebar', 'oledPanel', 'lightPanel', 'oledIsland', 'lightIsland', 'dividerStrength', 'railHoverBrightness'] as const;
+export const appearanceKeys = ['theme', 'oledBackground', 'oledForeground', 'lightBackground', 'lightForeground', 'interfaceFont', ...iconPreferenceKeys, 'interfaceSize', 'spacing', 'accent', 'customAccent', 'lastCustomAccent', 'oledSidebar', 'lightSidebar', 'oledPanel', 'lightPanel', 'oledIsland', 'lightIsland', 'dividerStrength', 'railHoverBrightness'] as const;
 export type Appearance = Pick<SettingsState, typeof appearanceKeys[number]>;
 export type AppearancePreset = { id: string; name: string; appearance: Appearance; created: number };
 export function normalizeIslandColor(value: unknown) {
@@ -48,7 +49,8 @@ export async function readPresets() {
     }
     // Older presets can omit newer controls. Apply only supported keys they contain.
     const supported = appearanceKeys.filter(key => key in normalized);
-    return { id, name, created, appearance: Object.fromEntries(supported.map(key => [key, normalized[key]])) as Appearance };
+    const values = { ...normalized, ...readIconPreferences(normalized) };
+    return { id, name, created, appearance: Object.fromEntries(supported.map(key => [key, values[key]])) as Appearance };
   });
 }
 export const writePreset = (preset: AppearancePreset) => transact('readwrite', store => store.put(preset));

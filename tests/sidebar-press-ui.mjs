@@ -85,7 +85,7 @@ try {
     // Fast reversals retain the existing slide and land on the last route.
     await button("Home").click();await page.waitForTimeout(90);await button("Instances").click();await page.waitForTimeout(90);await button("Portal").click();await page.waitForTimeout(850);stableCenter(settled,await state());
     // Every row must freeze an interrupted slide, including the lower routes.
-    for (const destination of ["Home", "Instances", "Locker", "Social", "Screenshots", "Utilities", "Portal"]) {
+    for (const destination of ["Home", "Instances", "Locker", "Social", "Screenshots", "Portal"]) {
       await button("Home").click();await page.waitForTimeout(850);
       await button("Portal").click();await page.waitForTimeout(60);
       const hit=await point(destination);await page.mouse.move(hit.x,hit.y);await page.mouse.down();
@@ -119,6 +119,6 @@ try {
     await page.emulateMedia({reducedMotion:"reduce"});await page.reload();await button("Home").waitFor();await page.waitForTimeout(200);
     const rest=await state();await button("Portal").hover();await page.mouse.down();await page.waitForTimeout(180);stableCenter(rest,await state());assert.ok(Math.abs((await state()).width-rest.width)<.25);await page.mouse.up();
     assert.equal(await button("Portal").getAttribute("aria-current"),"page");assert.deepEqual(errors,[]);
-    console.log("Sidebar press passed: centered hold, release-only slide, cancellation, rapid reversals, interrupted holds on all seven routes, Space, compact Light, motion preferences and zero duration.");
+    console.log("Sidebar press passed: centered hold, release-only slide, cancellation, rapid reversals, interrupted holds across sidebar routes, Space, compact Light, motion preferences and zero duration.");
   }
 } catch(error) { console.log("Browser errors:", errors); await page.screenshot({path:"logs/sidebar-press/failure.png"}); throw error; } finally {await browser.close();}

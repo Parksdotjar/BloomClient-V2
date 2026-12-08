@@ -113,13 +113,20 @@ pub async fn open_partner_studio(window: WebviewWindow, account_id: String) -> R
         existing.unminimize().map_err(|e| e.to_string())?;
         return existing.set_focus().map_err(|e| e.to_string());
     }
+    let launcher = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|config| config.label == window.label())
+        .ok_or("Could not read the launcher window dimensions.")?;
     let studio = WebviewWindowBuilder::new(
         app,
         label,
         WebviewUrl::App("partner-studio/index.html".into()),
     )
     .title("Delight · Partner Studio")
-    .inner_size(1130.0, 760.0)
+    .inner_size(launcher.width, launcher.height)
     .min_inner_size(800.0, 600.0)
     .resizable(true)
     .decorations(true)
@@ -168,17 +175,34 @@ pub async fn partner_request(
         .strip_prefix(PREFIX)
         .filter(|id| valid_id(id))
         .ok_or("Open Partner Studio from Accounts.")?;
+    if method == "GET" && path == "/v1/partner/skin" {
+        let current = || selected_player().as_deref() == Some(player);
+        if !current() { return Err("The selected Minecraft account changed.".into()); }
+        let texture = crate::get_minecraft_skin(player.to_owned()).await?;
+        if !current() { return Err("The selected Minecraft account changed.".into()); }
+        return Ok(serde_json::json!({ "texture": texture }));
+    }
     request(player.to_owned(), method, path, body).await
 }
 
 type Invocation = tauri::ipc::Invoke<tauri::Wry>;
+
+/// Read only the invoking preview window's lifecycle. No window identifier comes from JS.
+#[tauri::command]
+pub fn character_preview_minimized(window: WebviewWindow) -> Result<bool, String> {
+    let label = window.label();
+    if label != "main" && !label.strip_prefix(PREFIX).is_some_and(valid_id) {
+        return Err("This window has no character preview.".into());
+    }
+    window.is_minimized().map_err(|err| err.to_string())
+}
 
 pub fn restrict_commands(
     commands: impl Fn(Invocation) -> bool + Send + Sync + 'static,
 ) -> impl Fn(Invocation) -> bool + Send + Sync + 'static {
     move |invoke| {
         if invoke.message.webview_ref().label().starts_with(PREFIX)
-            && invoke.message.command() != "partner_request"
+            && !matches!(invoke.message.command(), "partner_request" | "character_preview_minimized")
         {
             invoke
                 .resolver

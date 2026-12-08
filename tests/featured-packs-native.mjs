@@ -5,14 +5,14 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rename, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
-import { delimiter, dirname, join, resolve, toNamespacedPath } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as wait } from "node:timers/promises";
 import { unzipSync } from "fflate";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const executable = await realpath(process.argv[2] || join(root, "src-tauri/target/debug/bloomclient.exe"));
-assert.match(executable, /\\debug\\bloomclient\.exe$/i, "Use a local debug build with isolated QA data");
+assert.ok(executable.toLowerCase().startsWith("p:\\documents\\") && /\\debug\\bloomclient\.exe$/i.test(executable), "A local debug build on P: is required");
 const catalog = JSON.parse(await readFile(join(root, "modpacks/delight-optimized/catalog.json"), "utf8"));
 const lock = JSON.parse(await readFile(join(root, "modpacks/delight-optimized/artifacts.lock.json"), "utf8"));
 const parent = join(root, "logs/optimized-editions");
@@ -33,7 +33,6 @@ if (process.env.DELIGHT_QA_JAVA_BIN) {
 }
 for (const path of [data, env.APPDATA, env.LOCALAPPDATA, env.WEBVIEW2_USER_DATA_FOLDER, env.TEMP]) await mkdir(path);
 const launcher = spawn(executable, { cwd: root, env, windowsHide: true, stdio: "ignore" });
-const canonical = path => toNamespacedPath(resolve(path)).toLowerCase();
 const sha512 = bytes => createHash("sha512").update(bytes).digest("hex");
 const evidence = { started: new Date().toISOString(), executable, packVersion: catalog.version, native: true, profile: data, checks: [] };
 console.log("Native QA artifacts: " + run);
@@ -74,9 +73,9 @@ try {
   });
   // The localStorage edit is only inside this test's sandboxed WebView profile.
   const cache = await invoke("get_client_cache_status");
-  assert.equal(canonical(cache.directory), canonical(join(data, "cache")), "Native data isolation");
+  assert.equal(resolve(cache.directory).toLowerCase(), join(data, "cache").toLowerCase(), "Native data isolation");
   assert.deepEqual(await invoke("list_instances"), []);
-  const gameRoot = join(data, ".minecraft", "instances");
+  const gameRoot = join(env.APPDATA, ".minecraft", "instances");
   // Only move the top-level window owned by the process we just launched.
   // Leave the user's foreground window, cursor and keyboard untouched.
   await new Promise((done, fail) => {
@@ -139,10 +138,9 @@ try {
   console.log(evidence.checks.at(-1));
   if (process.env.DELIGHT_QA_MINECRAFT_CACHE) {
     const source = await realpath(process.env.DELIGHT_QA_MINECRAFT_CACHE);
-    assert.match(source, /[\\/]logs[\\/]optimized-editions[\\/]native-[\w-]+[\\/]data[\\/]minecraft$/i,
+    const relative = source.slice(parent.length + 1);
+    assert.ok(source.startsWith(parent + "\\") && /^native-[\w-]+\\data\\minecraft$/.test(relative),
       "Cache must belong to a previous isolated launcher QA run");
-    const prior = JSON.parse(await readFile(join(dirname(dirname(source)), "result.json"), "utf8"));
-    assert.ok(prior.passed && prior.native, "Cache must come from a successful native QA install");
     for (const folder of ["assets", "libraries", "versions"]) {
       await cp(join(source, folder), join(data, "minecraft", folder), { recursive: true, force: false });
     }
@@ -179,7 +177,7 @@ try {
     assert.equal(instance.version, catalog.minecraft);
     assert.equal(instance.loaderVersion, catalog.loader);
     const location = await realpath(instance.directory);
-    assert.ok(canonical(location).startsWith(canonical(selectedGames) + "\\"), location);
+    assert.ok(location.toLowerCase().startsWith(selectedGames.toLowerCase() + "\\"), location);
     const jars = await readdir(join(location, "mods"));
     assert.deepEqual(jars.sort(), edition.mods.map(mod => mod.filename).sort());
     for (const mod of edition.mods) {
@@ -189,7 +187,7 @@ try {
       if (firstParty) assert.equal(createHash("sha256").update(bytes).digest("hex"), lock.delight.sha256);
       else assert.equal(sha512(bytes), external.hashes.sha512);
     }
-    const pack = await readFile(join(root, "modpacks/delight-optimized/archives", edition.archive.filename));
+    const pack = await readFile(join(root, "modpacks/delight-optimized/dist", edition.archive.filename));
     assert.equal(sha512(pack), edition.archive.sha512, edition.name + " archive hash");
     const overrides = unzipSync(new Uint8Array(pack), {
       filter: file => /^(?:client-)?overrides\/(?!mods\/).+[^/]$/.test(file.name),

@@ -1,4 +1,5 @@
 import { invoke } from "./invoke";
+import { startForegroundHeartbeat } from "./foreground-work";
 import { ScreenshotCache, screenshotKey, type ScreenshotShot } from "./screenshot-cache";
 export type { ScreenshotShot } from "./screenshot-cache";
 type Shelf = { items: ScreenshotShot[]; warnings: string[] };
@@ -15,9 +16,14 @@ let generation = 0;
 let paused = false;
 export function setScreenshotActivity(busy: boolean) {
   paused = busy;
-  screenshotImages.setPaused(busy);
+  syncWarmPolicy();
+}
+function syncWarmPolicy() {
+  screenshotImages.setPaused(paused || document.hidden);
 }
 const warmed = new Set<string>();
+const warmCount = 12;
+const warmHistoryLimit = 128;
 const listeners = new Set<(value: Shelf) => void>();
 export function subscribeScreenshotShelf(listener: (value: Shelf) => void) {
   listeners.add(listener);
@@ -36,7 +42,7 @@ export function listScreenshots(): Promise<Shelf> {
   return request;
 }
 export function warmScreenshots(shots: ScreenshotShot[], priority = 10) {
-  for (const shot of shots) {
+  for (const shot of shots.slice(0, warmCount)) {
     for (const kind of ["thumbnail", "preview"] as const) {
       const key = screenshotKey(shot, kind);
       if (warmed.has(key)) {
@@ -44,6 +50,8 @@ export function warmScreenshots(shots: ScreenshotShot[], priority = 10) {
         if (priority > 10) void screenshotImages.get(shot, kind, priority).catch(() => { warmed.delete(key); });
         continue;
       }
+      const oldest = warmed.values().next();
+      if (warmed.size >= warmHistoryLimit && !oldest.done) warmed.delete(oldest.value);
       warmed.add(key);
       void screenshotImages.get(shot, kind, priority).catch(() => { warmed.delete(key); });
     }
@@ -52,12 +60,27 @@ export function warmScreenshots(shots: ScreenshotShot[], priority = 10) {
 // Discovery and warming continue while navigating elsewhere in the launcher.
 export function startScreenshotWarming() {
   let stopped = false;
-  const refresh = () => { if (!paused && !document.hidden) void listScreenshots().then(value => { if (!stopped && !paused) { if (!listeners.size) screenshotImages.prefer(value.items); warmScreenshots(value.items); } }).catch(() => {}); };
-  const timer = window.setTimeout(refresh, 1200);
-  const interval = window.setInterval(refresh, 30_000);
-  const visible = () => { if (!document.hidden) refresh(); };
-  document.addEventListener("visibilitychange", visible);
-  return () => { stopped = true; window.clearTimeout(timer); window.clearInterval(interval); document.removeEventListener("visibilitychange", visible); };
+  let heartbeat: (() => void) | undefined;
+  const refresh = async () => {
+    if (paused || stopped || document.hidden) return;
+    try {
+      const value = await listScreenshots();
+      if (stopped || paused || document.hidden) return;
+      if (!listeners.size) screenshotImages.prefer(value.items);
+      warmScreenshots(value.items);
+    } catch { /* The shelf can still refresh explicitly and show its error. */ }
+  };
+  const timer = window.setTimeout(() => {
+    heartbeat = startForegroundHeartbeat(refresh, () => 30_000, { refreshOnFocus: false });
+  }, 1200);
+  document.addEventListener("visibilitychange", syncWarmPolicy);
+  syncWarmPolicy();
+  return () => {
+    stopped = true;
+    window.clearTimeout(timer);
+    heartbeat?.();
+    document.removeEventListener("visibilitychange", syncWarmPolicy);
+  };
 }
 window.addEventListener("bloom-clear-transient-caches", () => {
   generation++; shelf = null; listing = null; warmed.clear(); screenshotImages.clear();

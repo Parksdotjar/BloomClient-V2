@@ -17,6 +17,7 @@ import { GameControllerIcon as Gamepad2,
   TrayIcon as Inbox,
   LockKeyIcon as LockKeyhole,
   ChatCircleIcon as MessageCircle,
+  ChatCircleDotsIcon,
   DotsThreeIcon as MoreHorizontal,
   PencilIcon as Pencil,
   PushPinIcon as Pin,
@@ -32,7 +33,7 @@ import { GameControllerIcon as Gamepad2,
   UserPlusIcon as UserPlus,
   UserCirclePlusIcon as UserRoundPlus,
   UsersIcon as UsersRound,
-  XIcon as X } from "@phosphor-icons/react";
+  XIcon as X } from "../launcher-icons";
 import "./social.css";
 import { reconcileSocialMessages, summarizeReactions, type ReactionSummary } from "./social-message-state";
 
@@ -230,12 +231,12 @@ function InboxView({ snapshot, busy, onAcceptFriend, onDeclineFriend, ...inviteA
 
 function PinnedMessagesDrawer({ messages, me, authorFor, busy, onClose, onUnpin }: { messages: Message[]; me: SocialUser; authorFor: (message: Message) => SocialUser; busy: boolean; onClose: () => void; onUnpin: (messageId: string) => void }) {
   return <aside className="social-pinned-drawer">
-    <header><div><Pin size={18} weight="fill" /><span><b>Pinned messages</b><small>{messages.length} saved</small></span></div><button onClick={onClose} aria-label="Close pinned messages"><X size={18} /></button></header>
+    <header><div><Pin size={18} /><span><b>Pinned messages</b><small>{messages.length} saved</small></span></div><button onClick={onClose} aria-label="Close pinned messages"><X size={18} /></button></header>
     <div className="social-pinned-list">
       {messages.length ? messages.map(message => { const author = authorFor(message); return <article key={message.id}>
         <Avatar user={author} />
         <div><span><b>{message.senderId === me.id ? "You" : userLabel(author)}</b><time>{formatTime(message.createdAt)}</time></span>{message.text && <p>{message.text}</p>}{message.imageDataUrl && <img src={message.imageDataUrl} alt="Pinned encrypted screenshot" />}</div>
-        <button disabled={busy} onClick={() => onUnpin(message.id)} aria-label="Unpin message" title="Unpin"><Pin size={16} weight="fill" /></button>
+        <button disabled={busy} onClick={() => onUnpin(message.id)} aria-label="Unpin message" title="Unpin"><Pin size={16} /></button>
       </article>; }) : <div className="social-pinned-empty"><Pin size={27} /><b>No pinned messages</b><span>Right-click a message and pin it to keep it beyond seven days.</span></div>}
     </div>
   </aside>;
@@ -246,12 +247,19 @@ function EncryptionDrawer({ friend, details, loading, busy, onClose, onVerify, o
   const [copied, setCopied] = useState(false);
   const [scanError, setScanError] = useState("");
   const scanInput = useRef<HTMLInputElement>(null);
+  const verificationTarget = useRef<string | undefined>(undefined);
+  const qrPayload = details?.qrPayload;
   useEffect(() => {
     let active = true;
+    verificationTarget.current = qrPayload;
     setQrImage("");
-    if (details?.qrPayload) void QRCode.toDataURL(details.qrPayload, { width: 216, margin: 4, color: { dark: "#000000", light: "#ffffff" }, errorCorrectionLevel: "M" }).then(value => { if (active) setQrImage(value); });
-    return () => { active = false; };
-  }, [details?.qrPayload]);
+    setScanError("");
+    if (qrPayload) void import("qrcode")
+      .then(({ default: qr }) => qr.toDataURL(qrPayload, { width: 216, margin: 4, color: { dark: "#000000", light: "#ffffff" }, errorCorrectionLevel: "M" }))
+      .then(value => { if (active) setQrImage(value); })
+      .catch(() => { if (active) setScanError("QR code unavailable. Compare the safety number instead."); });
+    return () => { active = false; verificationTarget.current = undefined; };
+  }, [qrPayload]);
   const status = details?.status;
   const changed = status === "key_changed";
   const verified = status === "verified";
@@ -265,7 +273,9 @@ function EncryptionDrawer({ friend, details, loading, busy, onClose, onVerify, o
     if (!details) return;
     const source = URL.createObjectURL(file);
     try {
+      const { BrowserQRCodeReader } = await import("@zxing/browser");
       const result = await new BrowserQRCodeReader().decodeFromImageUrl(source);
+      if (verificationTarget.current !== details.qrPayload) return;
       if (result.getText() !== details.qrPayload) {
         setScanError("That code belongs to a different encryption identity.");
         return;
@@ -273,7 +283,7 @@ function EncryptionDrawer({ friend, details, loading, busy, onClose, onVerify, o
       setScanError("");
       onVerify();
     } catch {
-      setScanError("Delight could not read a verification QR code from that image.");
+      if (verificationTarget.current === details.qrPayload) setScanError("Delight could not read a verification QR code from that image.");
     } finally { URL.revokeObjectURL(source); }
   };
   return <aside className={`social-encryption-drawer ${changed ? "changed" : ""}`}>
@@ -306,7 +316,7 @@ function MessageContextMenu({ message, reactions, x, y, mine, disabled, onClose,
   return createPortal(<div className="social-message-context" role="menu" style={{ left: x, top: y }} onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
     <button autoFocus role="menuitem" disabled={!available} onClick={() => { onReply(); onClose(); }}><Reply size={16} /> Reply</button>
     {mine && message.text && <button role="menuitem" disabled={!available || disabled} onClick={() => { onEdit(); onClose(); }}><Pencil size={16} /> Edit message</button>}
-    <button role="menuitem" disabled={!available || disabled} onClick={() => { onPin(); onClose(); }}><Pin size={16} weight={message.pinned ? "fill" : "regular"} /> {message.pinned ? "Unpin message" : "Pin message"}</button>
+    <button role="menuitem" disabled={!available || disabled} onClick={() => { onPin(); onClose(); }}><Pin size={16} /> {message.pinned ? "Unpin message" : "Pin message"}</button>
     <div className="social-context-reactions" aria-label="Reactions">{reactionChoices.map(emoji => { const reaction = reactions.find(value => value.emoji === emoji); return <button key={emoji} className={reaction?.reactedByMe ? "active" : ""} disabled={!available || disabled || reaction?.pending} onClick={() => { onReact(emoji, !reaction?.reactedByMe); onClose(); }}>{emoji}</button>; })}</div>
   </div>, document.body);
 }
@@ -342,7 +352,7 @@ function ConversationView({ onBack, me, friend, messages, invites, busy, encrypt
   const blocked = encryption?.status === "key_changed";
   const submit = () => { const value = draft.trim(); if (!value || busy || blocked) return; if (editing) onEdit(editing.id, value); else onSend(value, replyTo?.id); setDraft(""); setReplyTo(null); setEditing(null); setEmojiOpen(false); };
   return <section className="social-conversation">
-    <header><div><ChatBack onBack={onBack}/><Avatar user={friend} large /><span><b>{userLabel(friend)}</b><small>{friend.online ? "Online" : "Offline"}</small></span></div><div className="social-header-actions"><button className={`social-encryption ${blocked ? "warning" : ""}`} onClick={onOpenEncryption}>{blocked ? <ShieldAlert size={17} /> : <LockKeyhole size={17} />} {blocked ? "Review encryption" : "Encryption"}</button><button className={`social-pins-button ${pinsOpen ? "active" : ""}`} onClick={() => setPinsOpen(value => !value)} aria-label="Pinned messages" title="Pinned messages"><Pin size={17} weight={pinnedMessages.length ? "fill" : "regular"} /></button></div></header>
+    <header><div><ChatBack onBack={onBack}/><Avatar user={friend} large /><span><b>{userLabel(friend)}</b><small>{friend.online ? "Online" : "Offline"}</small></span></div><div className="social-header-actions"><button className={`social-encryption ${blocked ? "warning" : ""}`} onClick={onOpenEncryption}>{blocked ? <ShieldAlert size={17} /> : <LockKeyhole size={17} />} {blocked ? "Review encryption" : "Encryption"}</button><button className={`social-pins-button ${pinsOpen ? "active" : ""}`} onClick={() => setPinsOpen(value => !value)} aria-label="Pinned messages" title="Pinned messages" aria-expanded={pinsOpen} data-has-pins={pinnedMessages.length > 0}><Pin size={17} /></button></div></header>
     <div className="social-message-list" onScroll={() => setContextMenu(null)}>
       {!timeline.length && <div className="social-conversation-empty"><MessageCircle size={22}/><h3>Say hello to {userLabel(friend)}</h3></div>}
       {timeline.map(item => {
@@ -365,7 +375,7 @@ function ConversationView({ onBack, me, friend, messages, invites, busy, encrypt
     {blocked ? <div className="social-encryption-stop"><ShieldAlert size={21} /><span><b>Review encryption before sending</b><small>Your existing messages are still available.</small></span><button onClick={onOpenEncryption}>Review</button></div> : <div className="social-composer">
       <div className="social-compose-stack">{(replyTo || editing) && <div className="social-compose-reference"><span>{editing ? <Pencil size={14} /> : <Reply size={14} />}<b>{editing ? "Editing message" : `Replying to ${replyTo?.senderId === me.id ? "yourself" : userLabel(friend)}`}</b><small>{editing?.text || replyTo?.text || "Screenshot"}</small></span><button onClick={() => { setReplyTo(null); setEditing(null); if (editing) setDraft(""); }} aria-label="Cancel"><X size={15} /></button></div>}<div className="social-compose-field"><textarea value={draft} onChange={event => setDraft(event.target.value.slice(0, 2000))} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submit(); } }} rows={1} placeholder={editing ? "Edit message" : `Message @${friend.username}`} />
         <div className="social-compose-tools"><button onClick={() => setEmojiOpen(value => !value)} aria-label="Add emoji" aria-expanded={emojiOpen}><Smile size={19} /></button>{emojiOpen && <div className="social-emoji-picker">{reactionChoices.map(emoji => <button key={emoji} onClick={() => { setDraft(value => value.length + emoji.length <= 2000 ? value + emoji : value); setEmojiOpen(false); }}>{emoji}</button>)}</div>}
-          <button className="social-send" onClick={submit} disabled={busy || !draft.trim()} aria-label="Send message"><Send size={20} weight="fill" /></button>
+          <button className="social-send" onClick={submit} disabled={busy || !draft.trim()} aria-label="Send message"><Send size={20} /></button>
         </div></div></div>
     </div>}
     {pinsOpen && <PinnedMessagesDrawer messages={pinnedMessages} me={me} authorFor={message => message.senderId === me.id ? me : friend} busy={busy} onClose={() => setPinsOpen(false)} onUnpin={messageId => onPin(messageId, false)} />}
@@ -375,7 +385,7 @@ function ConversationView({ onBack, me, friend, messages, invites, busy, encrypt
 
 function GroupAvatar({ group, size = "normal", editable = false, onPick }: { group: Group; size?: "normal" | "large" | "hero"; editable?: boolean; onPick?: (file: File) => void }) {
   const input = useRef<HTMLInputElement>(null);
-  const contents = <>{group.iconDataUrl ? <img src={group.iconDataUrl} alt="" /> : <UsersRound size={size === "hero" ? 27 : size === "large" ? 21 : 18} />}{editable && <span className="social-group-avatar-change" aria-hidden="true"><ArrowRightLeft size={size === "hero" ? 27 : 20} weight="bold" /></span>}</>;
+  const contents = <>{group.iconDataUrl ? <img src={group.iconDataUrl} alt="" /> : <UsersRound size={size === "hero" ? 27 : size === "large" ? 21 : 18} />}{editable && <span className="social-group-avatar-change" aria-hidden="true"><ArrowRightLeft size={size === "hero" ? 27 : 20} /></span>}</>;
   if (!editable) return <span className={`social-group-avatar ${size}`}>{contents}</span>;
   return <><button className={`social-group-avatar social-group-avatar-picker ${size}`} onClick={() => input.current?.click()} aria-label="Change group icon" title="Change group icon">{contents}</button><input ref={input} hidden type="file" accept="image/png,image/jpeg,image/webp" onChange={event => { const file = event.target.files?.[0]; if (file) onPick?.(file); event.currentTarget.value = ""; }} /></>;
 }
@@ -416,7 +426,7 @@ function GroupConversationView({ onBack, me, group, messages, busy, onMembers, o
   const submit = () => { const value = draft.trim(); if (!value || busy) return; if (editing) onEdit(editing.id, value); else onSend(value, replyTo?.id); setDraft(""); setReplyTo(null); setEditing(null); setEmojiOpen(false); };
   const commitName = () => { const value = nameDraft.trim(); setEditingName(false); if (value.length >= 2 && value !== group.name) onRename(value); else setNameDraft(group.name); };
   return <section className="social-conversation social-group-conversation">
-    <header><div><ChatBack onBack={onBack}/><GroupAvatar group={group} size="large" editable onPick={onIcon} /><span>{editingName ? <input className="social-group-title-input" value={nameDraft} maxLength={48} autoFocus onChange={event => setNameDraft(event.target.value)} onBlur={commitName} onKeyDown={event => { if (event.key === "Enter") commitName(); if (event.key === "Escape") { setNameDraft(group.name); setEditingName(false); } }} /> : <b className="social-group-title" onDoubleClick={() => setEditingName(true)} title="Double-click to rename">{group.name}</b>}<small>{group.members.length} members</small></span></div><div className="social-header-actions"><button className={`social-pins-button ${pinsOpen ? "active" : ""}`} onClick={() => setPinsOpen(value => !value)} aria-label="Pinned messages" title="Pinned messages"><Pin size={17} weight={pinnedMessages.length ? "fill" : "regular"} /></button><button className="social-encryption social-members-button" onClick={onMembers}><UsersRound size={17} /> Members</button></div></header>
+    <header><div><ChatBack onBack={onBack}/><GroupAvatar group={group} size="large" editable onPick={onIcon} /><span>{editingName ? <input className="social-group-title-input" value={nameDraft} maxLength={48} autoFocus onChange={event => setNameDraft(event.target.value)} onBlur={commitName} onKeyDown={event => { if (event.key === "Enter") commitName(); if (event.key === "Escape") { setNameDraft(group.name); setEditingName(false); } }} /> : <b className="social-group-title" onDoubleClick={() => setEditingName(true)} title="Double-click to rename">{group.name}</b>}<small>{group.members.length} members</small></span></div><div className="social-header-actions"><button className={`social-pins-button ${pinsOpen ? "active" : ""}`} onClick={() => setPinsOpen(value => !value)} aria-label="Pinned messages" title="Pinned messages" aria-expanded={pinsOpen} data-has-pins={pinnedMessages.length > 0}><Pin size={17} /></button><button className="social-encryption social-members-button" onClick={onMembers}><UsersRound size={17} /> Members</button></div></header>
     <div className="social-message-list" onScroll={() => setContextMenu(null)}>
       {!visible.length && <div className="social-conversation-empty"><GroupAvatar group={group} size="hero" /><h3>{group.name}</h3><p>Messages are encrypted separately for every member device.</p></div>}
       {visible.map(message => { const mine = message.senderId === me.id; const author = member(message.senderId); const replied = message.reactionOperation === "reply" && message.targetId ? visible.find(value => value.id === message.targetId) : null; return <article key={message.id} className={`social-message ${mine ? "mine" : "theirs"} ${message.deliveryState}`} tabIndex={0} onKeyDown={event => {
@@ -433,7 +443,7 @@ function GroupConversationView({ onBack, me, group, messages, busy, onMembers, o
     <div className="social-composer social-group-composer">
       <div className="social-compose-stack">{(replyTo || editing) && <div className="social-compose-reference"><span>{editing ? <Pencil size={14} /> : <Reply size={14} />}<b>{editing ? "Editing message" : `Replying to ${replyTo?.senderId === me.id ? "yourself" : userLabel(member(replyTo?.senderId || ""))}`}</b><small>{editing?.text || replyTo?.text || "Screenshot"}</small></span><button onClick={() => { setReplyTo(null); setEditing(null); if (editing) setDraft(""); }} aria-label="Cancel"><X size={15} /></button></div>}<div className="social-compose-field"><textarea value={draft} onChange={event => setDraft(event.target.value.slice(0, 2000))} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submit(); } }} rows={1} placeholder={editing ? "Edit message" : `Message ${group.name}`} />
         <div className="social-compose-tools"><button onClick={() => setEmojiOpen(value => !value)} aria-label="Add emoji" aria-expanded={emojiOpen}><Smile size={19} /></button>{emojiOpen && <div className="social-emoji-picker">{reactionChoices.map(emoji => <button key={emoji} onClick={() => { setDraft(value => value.length + emoji.length <= 2000 ? value + emoji : value); setEmojiOpen(false); }}>{emoji}</button>)}</div>}
-          <button className="social-send" onClick={submit} disabled={busy || !draft.trim()} aria-label="Send message"><Send size={20} weight="fill" /></button>
+          <button className="social-send" onClick={submit} disabled={busy || !draft.trim()} aria-label="Send message"><Send size={20} /></button>
         </div></div></div>
     </div>
     {pinsOpen && <PinnedMessagesDrawer messages={pinnedMessages} me={me} authorFor={message => member(message.senderId)} busy={busy} onClose={() => setPinsOpen(false)} onUnpin={messageId => onPin(messageId, false)} />}
@@ -457,7 +467,7 @@ function GroupDrawer({ group, friends, me, busy, onClose, onCreate, onAdd, onRem
     <header><div><b>{group.name}</b><span>{group.members.length} of 10 people</span></div><button onClick={onClose} aria-label="Close"><X size={19} /></button></header>
     <button className="social-group-add-toggle" disabled={group.members.length >= 10} onClick={() => setAdding(value => !value)}><UserRoundPlus size={18} /><span>Add people</span><Plus size={16} /></button>
     {adding && <div className="social-group-candidates">{candidates.length ? candidates.map(friend => <button key={friend.id} disabled={busy} onClick={() => onAdd(friend.id)}><Avatar user={friend} /><span>{userLabel(friend)}</span><Plus size={16} /></button>) : <p>No more friends are available to add.</p>}</div>}
-    <div className="social-drawer-list social-member-list">{group.members.map(member => <div key={member.id} className="social-drawer-person"><Avatar user={member} /><span><b>{userLabel(member)}</b><small>{member.id === group.ownerId ? "Owner" : member.id === me.id ? "You" : `@${member.username}`}</small></span><button className="social-member-menu-trigger" aria-expanded={menuFor?.id === member.id} onClick={event => { const anchor = event.currentTarget; setMenuFor(value => value?.id === member.id ? null : { id: member.id, anchor }); }} aria-label={`Actions for ${userLabel(member)}`}><MoreHorizontal size={18} /></button>{menuFor?.id === member.id && <PersonMenu anchor={menuFor.anchor} onClose={() => setMenuFor(null)}><button onClick={() => { if (member.username) void copyTextWithFeedback(member.username); setMenuFor(null); }}>Copy username</button>{friends.some(friend => friend.id === member.id) && member.id !== me.id && <button onClick={() => onOpenFriend(member)}>Open direct message</button>}{group.canManage && member.id !== group.ownerId && <button className="danger" onClick={() => onRemove(member.id)}>Remove from group</button>}{member.id === me.id && !group.canManage && <button className="danger" onClick={() => onRemove(member.id)}>Leave group</button>}</PersonMenu>}</div>)}</div>
+    <div className="social-drawer-list social-member-list">{group.members.map(member => <div key={member.id} className="social-drawer-person"><Avatar user={member} /><span><b>{userLabel(member)}</b><small>{member.id === group.ownerId ? "Owner" : member.id === me.id ? "You" : `@${member.username}`}</small></span><button className="social-member-menu-trigger" aria-expanded={menuFor?.id === member.id} onClick={event => { const anchor = event.currentTarget; setMenuFor(value => value?.id === member.id ? null : { id: member.id, anchor }); }} aria-label={`Actions for ${userLabel(member)}`}><MoreHorizontal size={18} /></button>{menuFor?.id === member.id && <PersonMenu anchor={menuFor.anchor} onClose={() => setMenuFor(null)}><button onClick={() => { if (member.username) void copyTextWithFeedback(member.username); setMenuFor(null); }}>Copy username</button>{friends.some(friend => friend.id === member.id) && member.id !== me.id && <button onClick={() => onOpenFriend(member)}>Open direct message</button>}{group.canManage && member.id !== group.ownerId && <button className="danger" onClick={() => onRemove(member.id)}>Remove from group</button>}{member.id === me.id && (!group.canManage || group.members.length === 1) && <button className="danger" onClick={() => onRemove(member.id)}>{group.canManage ? "Close empty group" : "Leave group"}</button>}</PersonMenu>}</div>)}</div>
   </aside>;
 }
 
@@ -951,10 +961,14 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
     </div>;
   return <div className="social-page">
     <nav className="social-workspace-nav" aria-label="Social views">
-      {([{id:"play", label:"Party", icon:Gamepad2}, {id:"messages", label:"Messages", icon:MessageCircle},
+      {([{id:"play", label:"Party", icon:Gamepad2}, {id:"messages", label:"Messages", icon:ChatCircleDotsIcon},
         {id:"friends", label:"Friends", icon:UsersRound}, {id:"inbox", label:"Inbox", icon:Inbox}] as const).map(({id,label,icon:Icon}) =>
-        <button key={id} aria-current={section === id ? "page" : undefined} onClick={() => { setSection(id); setThreadOpen(false); setGroupDrawer(null); setEncryptionOpen(false); }}>
-          <Icon size={16}/><span>{label}</span>{id === "inbox" && inboxCount > 0 && <b>{inboxCount}</b>}
+        <button key={id} aria-current={section === id ? "page" : undefined}
+          aria-label={label} title={label}
+          aria-description={id === "inbox" && inboxCount > 0 ? `${inboxCount} pending` : undefined}
+          onClick={() => { setSection(id); setThreadOpen(false); setGroupDrawer(null); setEncryptionOpen(false); }}>
+          <Icon aria-hidden="true" />
+          {id === "inbox" && inboxCount > 0 && <b aria-hidden="true">{inboxCount > 99 ? "99+" : inboxCount}</b>}
         </button>)}
     </nav>
     <div className="social-main" data-thread={section === "messages" && threadOpen}>

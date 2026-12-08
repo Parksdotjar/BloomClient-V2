@@ -1,6 +1,6 @@
 import type { IslandPartyInvite } from "../services/use-party-invite-island";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { BellIcon as Bell, CheckIcon as Check, UsersIcon as UsersRound, ChecksIcon as CheckCheck, CaretRightIcon as ChevronRight, WarningCircleIcon as CircleAlert, DownloadIcon as Download, PackageIcon as Package, PackageIcon as PackageCheck, PauseIcon as Pause, PlayIcon as Play, SkipBackIcon as SkipBack, SkipForwardIcon as SkipForward, WarningIcon as TriangleAlert, SpeakerHighIcon as Volume2, SpeakerSlashIcon as VolumeX, XIcon as X } from "@phosphor-icons/react";
+import { BellIcon as Bell, CheckIcon as Check, UsersIcon as UsersRound, ChecksIcon as CheckCheck, CaretRightIcon as ChevronRight, WarningCircleIcon as CircleAlert, DownloadIcon as Download, PackageIcon as Package, PackageIcon as PackageCheck, PauseIcon as Pause, PlayIcon as Play, SkipBackIcon as SkipBack, SkipForwardIcon as SkipForward, WarningIcon as TriangleAlert, SpeakerHighIcon as Volume2, SpeakerSlashIcon as VolumeX, XIcon as X } from "../launcher-icons";
 import type { ClientNotice } from "../services/client-notice";
 import type { NotificationItem } from "../services/notification-center";
 import type { DesktopNowPlaying, NowPlayingAction, NowPlayingVolume } from "../services/now-playing";
@@ -12,7 +12,7 @@ import "./desktop-notifications.css";
 const notificationContent = {
   modUpdateCompleted: { title: "Mods updated", action: "View Downloads", icon: PackageCheck },
   modUpdateFailed: { title: "Mod update failed", action: "Open Mods", icon: CircleAlert },
-  launcherUpdate: { title: "Delight Client update available", action: "View update", icon: Download },
+  launcherUpdate: { title: "Delight Launcher update available", action: "View update", icon: Download },
   followedRelease: { title: "New pack release", action: "View release", icon: Package },
 } as const;
 const notificationTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -350,8 +350,8 @@ export function DesktopNotificationCenter({
         {face === "party" && partyInvite ? <div key={partyInvite.key} className="island-party-invite">
           <UsersRound size={14} aria-hidden="true"/>
           <span className="island-party-copy" role="status"><strong title={partyInvite.name}>{partyInvite.name}</strong><span>invited you to a party</span></span>
-          <button type="button" className="accept" title="Accept invitation" aria-label={`Accept party invite from ${partyInvite.name}`} disabled={partyInvite.busy} onClick={()=>partyInvite.respond("accept")}><Check size={13} weight="bold"/></button>
-          <button type="button" className="decline" title="Decline invitation" aria-label={`Decline party invite from ${partyInvite.name}`} disabled={partyInvite.busy} onClick={()=>partyInvite.respond("decline")}><X size={12} weight="bold"/></button>
+          <button type="button" className="accept" title="Accept invitation" aria-label={`Accept party invite from ${partyInvite.name}`} disabled={partyInvite.busy} onClick={()=>partyInvite.respond("accept")}><Check size={13}/></button>
+          <button type="button" className="decline" title="Decline invitation" aria-label={`Decline party invite from ${partyInvite.name}`} disabled={partyInvite.busy} onClick={()=>partyInvite.respond("decline")}><X size={12}/></button>
           <i className="island-party-timer" aria-hidden="true"/>
         </div> : face === "launching" ? <div className="desktop-notification-launch">
           <div ref={node => { trigger.current = node; }} className="desktop-notification-launch-progress"
@@ -409,10 +409,10 @@ export function DesktopNotificationCenter({
                   ? <>
                     {pcVolume && <span className="desktop-island-volume-scope" aria-hidden="true">PC</span>}
                     <input key={`${nowPlayingVolume?.scope}:${nowPlayingVolume?.targetId ?? ""}`}
-                      type="range" min={0} max={100} step={1} className="desktop-island-media-volume-slider"
+                      type="range" min={0} max={100} step={1} className="desktop-island-media-volume-slider launcher-range"
                       aria-label={pcVolume ? "PC volume" : "App volume"}
                       aria-valuetext={`${volumePercent}%${nowPlayingVolume?.muted ? ", muted" : ""}`}
-                      value={volumePercent} style={{ "--media-volume-fill": `${volumePercent}%` } as CSSProperties}
+                      value={volumePercent} style={{ "--range-progress": `${volumePercent}%` } as CSSProperties}
                       onChange={event => onNowPlayingVolumeChange(nowPlaying.sessionId, event.currentTarget.valueAsNumber / 100)} />
                   </>
                   : <span className="desktop-island-media-volume-status" role="status">

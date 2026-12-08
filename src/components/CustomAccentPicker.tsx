@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { LauncherEyedropper } from "./LauncherEyedropper";
-import { EyedropperIcon as Pipette } from "@phosphor-icons/react";
+import { EyedropperIcon as Pipette } from "../launcher-icons";
 
 type UndoColor = { owner: symbol; undo: () => boolean };
 const colorHistory: UndoColor[] = [];
@@ -214,7 +214,7 @@ export function CustomAccentPicker({ value, onApply, onPreview, rainbow, label =
 
   return <>
     <button ref={triggerRef} type="button" className={rainbow ? "appearance-color-chip rainbow-trigger" : "appearance-color-chip"}
-      aria-label={`Choose ${label.toLowerCase()}`} aria-expanded={open} aria-haspopup="dialog"
+      aria-label={`Choose ${label.toLowerCase()}`} aria-description={`Current color ${value.toUpperCase()}`} aria-expanded={open} aria-haspopup="dialog"
       onClick={() => { if (open) { commit(); closePicker(); } else openPicker(); }}>
       <span aria-hidden="true" style={rainbow ? undefined : { background: value }} />{rainbow ? "Custom" : value.toUpperCase()}
     </button>

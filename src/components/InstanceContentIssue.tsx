@@ -1,4 +1,4 @@
-import { WarningCircleIcon as CircleAlert, ArrowClockwiseIcon as RotateCw } from "@phosphor-icons/react";
+import { WarningCircleIcon as CircleAlert, ArrowClockwiseIcon as RotateCw } from "../launcher-icons";
 
 export function InstanceContentIssue({ title, details, onRetry, retryLabel = "Try again", checking = false }: {
   title: string;

@@ -1,0 +1,74 @@
+.app-shell.desktop-redesign {
+  --account-island-gap: 14px;
+  --account-island-height: 54px;
+  --account-island-avatar: 46px;
+  --account-island-clearance: calc(var(--account-island-height) + 2 * var(--account-island-gap));
+}
+.app-shell.desktop-redesign > .desktop-rail,
+.app-shell.desktop-redesign > .desktop-context { padding-bottom: var(--account-island-clearance); }
+.app-shell.desktop-redesign > .account-island {
+  position: fixed; z-index: 160;
+  bottom: var(--account-island-gap);
+  left: var(--account-island-gap);
+  margin: 0; width: max-content;
+}
+.account-island, .rail-player-flyout {
+  --account-glass: color-mix(in srgb, var(--desktop-island-color, #050505) 62%, transparent);
+  --text: var(--desktop-island-ink, #fff);
+  --muted: color-mix(in srgb, var(--text) 72%, var(--desktop-island-color, #050505));
+  --account-edge: color-mix(in srgb, var(--text) 16%, transparent);
+}
+.desktop-redesign .account-island .rail-account-trigger,
+.app-shell.desktop-redesign .account-island .profile-popover[role="menu"],
+.account-menu-actions.rail-player-flyout {
+  --account-menu-fill: url("./account-grain.png") repeat, var(--account-glass);
+  --launcher-menu-hover: color-mix(in srgb, var(--text) 10%, transparent);
+  --launcher-menu-line: var(--account-edge);
+  background: var(--account-menu-fill);
+  border: 1px solid var(--account-edge); color: var(--text);
+  backdrop-filter: blur(8px) saturate(.88);
+  box-shadow: 0 4px 16px #0003;
+}
+.desktop-redesign .account-island .rail-account-trigger {
+  display: grid; grid-template-columns: var(--account-island-avatar) minmax(0, 1fr) 15px; align-items: center; gap: 7px;
+  box-sizing: border-box; width: calc(3 * var(--account-island-height)); height: var(--account-island-height);
+  padding: 3px 8px 3px 3px; border-radius: 12px;
+}
+.account-island .rail-account-trigger :is(.account-skin-portrait,.account-island-guest) {
+  display: grid; place-items: center;
+  width: var(--account-island-avatar); height: var(--account-island-avatar); border-radius: 8px;
+}
+.account-island-guest { background: var(--launcher-menu-hover); }
+.account-island-copy { display: grid; min-width: 0; gap: 1px; text-align: start; line-height: 1.2; }
+.account-island-copy strong { font-size: 13px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-island-status { font-size: 11px; font-weight: 450; color: var(--muted); }
+.account-island-status:empty { display: none; }
+.account-island-arrow { transform: rotate(180deg); transition: transform 260ms cubic-bezier(.22,.8,.28,1); }
+.rail-account-trigger[aria-expanded="true"] .account-island-arrow { transform: rotate(0); }
+.account-island .rail-account-trigger:is(:hover,[aria-expanded="true"]) { border-color: color-mix(in srgb, var(--text) 32%, transparent); }
+.account-island :is(button,a):focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
+
+.app-shell.desktop-redesign .account-island .profile-popover[role="menu"] {
+  display: block; left: 0; right: auto; top: auto; bottom: calc(100% + 8px);
+  width: min(266px, calc(100vw - 18px)); max-height: calc(100dvh - var(--account-island-clearance) - var(--desktop-title-height, 32px) - 6px);
+  overflow: auto; overscroll-behavior: contain; padding: 8px; border-radius: 18px; clip-path: none;
+  opacity: 0; visibility: hidden; pointer-events: none; transform: translateY(9px);
+  transition: opacity 190ms ease-in, transform 190ms cubic-bezier(.4,0,.7,1), visibility 0s 190ms;
+  animation: none;
+}
+.app-shell.desktop-redesign .account-island .profile-popover.open {
+  visibility: visible; opacity: 1; transform: translateY(0); pointer-events: auto;
+  transition: opacity 200ms ease-out, transform 250ms cubic-bezier(.2,.8,.25,1), visibility 0s;
+}
+.account-island .account-menu-identity { display: grid; grid-template-columns: 54px minmax(0, 1fr); align-items: center; gap: 12px; padding: 11px 10px 13px; }
+.account-island .account-menu-identity .account-skin-portrait { width: 54px; height: 54px; border-radius: 12px; }
+.account-island .account-menu-player b { font-size: 17px; font-weight: 650; overflow-wrap: anywhere; }
+.account-island .account-menu-actions button, .account-menu-actions.rail-player-flyout button { min-height: 36px; border-radius: 9px; }
+.account-menu-actions.rail-player-flyout { border-radius: 13px; }
+:root[data-performance="ultra"] :is(.account-island,.rail-player-flyout) { --account-glass: var(--desktop-island-color,#050505); }
+:root[data-performance="ultra"] .account-island :is(.rail-account-trigger,.profile-popover),
+:root[data-performance="ultra"] .rail-player-flyout { backdrop-filter: none; }
+:root:is([data-performance="ultra"],[data-animations="off"]) .account-island :is(.profile-popover[role="menu"],.account-island-arrow) { transition: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .account-island :is(.profile-popover[role="menu"],.account-island-arrow) { transition: none !important; }
+}

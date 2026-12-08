@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "./invoke";
+import { startForegroundHeartbeat } from "./foreground-work";
 
 export type ContentDownload = {
   id: string; instanceId: string; instanceName: string; projectId: string;
@@ -11,7 +12,9 @@ export type ContentDownload = {
   completedAt?: number | null; revision: number;
 };
 type QueueSnapshot = { sessionId: string; revision: number; tasks: ContentDownload[] };
-export type ContentRequest = Pick<ContentDownload, "instanceId" | "projectId" | "category" | "title" | "version" | "iconUrl">;
+export type ContentRequest = Pick<ContentDownload, "instanceId" | "projectId" | "category" | "title" | "version" | "iconUrl"> & {
+  reviewed?: { versionId: string; name: string; size: number; sha512?: string | null };
+};
 export const contentPending = (task: ContentDownload) => ["queued", "installing", "cancelling"].includes(task.state);
 export const contentKind = (task: Pick<ContentDownload, "category">) => task.category === "mods" ? "mod" : task.category === "resourcepacks" ? "resourcepack" : "shaderpack";
 const CHECKPOINT = "bloom-content-queue-observed-v1";
@@ -51,31 +54,25 @@ export function useContentDownloads(options: {
   useEffect(() => {
     mounted.current = true;
     let disposed = false;
-    let polling = false;
-    let timer: number | undefined;
     let stop: (() => void) | undefined;
+    let stopHeartbeat: (() => void) | undefined;
     const refresh = async () => {
-      if (disposed || polling || document.hidden) return;
-      polling = true;
       try { const snapshot = await invoke<QueueSnapshot>("get_content_downloads"); if (!disposed) accept(snapshot); }
       catch { /* Preserve known tasks while native state is temporarily unavailable. */ }
-      finally { polling = false; }
-    };
-    const heartbeat = async () => {
-      await refresh();
-      if (!disposed) timer = window.setTimeout(heartbeat, tasksRef.current.some(contentPending) ? (latest.current.ultraPerformance ? 1200 : 600) : 3000);
     };
     void listen<QueueSnapshot>("content-downloads-changed", event => { if (!disposed) accept(event.payload); })
       .then(unlisten => { if (disposed) unlisten(); else stop = unlisten; })
-      .catch(() => {}).finally(() => { if (!disposed) void heartbeat(); });
-    const wake = () => { void refresh(); };
-    window.addEventListener("focus", wake);
-    document.addEventListener("visibilitychange", wake);
+      .catch(() => {}).finally(() => {
+        if (disposed) return;
+        stopHeartbeat = startForegroundHeartbeat(refresh, () => {
+          if (tasksRef.current.some(contentPending)) return latest.current.ultraPerformance ? 1200 : 600;
+          return stop ? 15_000 : 3000;
+        });
+      });
     return () => {
       disposed = true; mounted.current = false;
-      window.clearTimeout(timer); stop?.();
-      window.removeEventListener("focus", wake);
-      document.removeEventListener("visibilitychange", wake);
+      stopHeartbeat?.();
+      stop?.();
     };
   }, [accept]);
 

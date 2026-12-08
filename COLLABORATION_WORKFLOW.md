@@ -29,7 +29,7 @@ From the primary repository:
 powershell -ExecutionPolicy Bypass -File scripts/review-pr.ps1 -PullRequest 123
 ```
 
-This fetches PR 123 into a sibling review worktree for source inspection. A worktree shares the workstation, credentials, and permissions. Review changes to scripts and package metadata first. Use a disposable environment with no owner credentials, host mounts, or release access to build or launch contributor code. The optional `-Install` runs npm with lifecycle scripts disabled.
+This fetches PR 123 and prepares a source worktree for review. Install dependencies and launch contributor code only in a disposable environment with no host credentials or writable host checkout.
 
 After testing, leave an approval or requested changes on GitHub. New commits invalidate the earlier approval and should be tested again. Once checks, review, and hands-on testing all pass, use GitHub's **Squash and merge**, then delete the feature branch.
 

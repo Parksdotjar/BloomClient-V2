@@ -1,8 +1,8 @@
-import { FolderOpenIcon as FolderOpen } from "@phosphor-icons/react";
+import { FolderOpenIcon as FolderOpen } from "../launcher-icons";
 import { useEffect, useId, useRef, useState } from "react";
 import { invoke } from "../services/invoke";
-import { ArrowsLeftRightIcon as ArrowLeftRight, CopyIcon as Copy, ImageSquareIcon as ImageIcon, ArrowsClockwiseIcon as RefreshCw, XIcon as X } from "@phosphor-icons/react";
-import { DotsThreeIcon as MoreHorizontal } from "@phosphor-icons/react";
+import { ArrowsLeftRightIcon as ArrowLeftRight, CopyIcon as Copy, ImageSquareIcon as ImageIcon, ArrowsClockwiseIcon as RefreshCw, XIcon as X } from "../launcher-icons";
+import { DotsThreeIcon as MoreHorizontal } from "../launcher-icons";
 import { FilterMenu } from "./FilterMenu";
 import "./screenshot-shelf.css";
 import { ScreenshotComparison } from "./ScreenshotComparison";
@@ -145,7 +145,7 @@ export function ScreenshotShelf({ filter, libraryName, onMessage }: { filter: st
           else if (selectedShots.length < 2) cancelSelection();
           else if (!loading) setComparing(true);
         }}>
-        <ToolbarIconSwap active={showCancel} resting={<ArrowLeftRight size={17} />} engaged={<X size={17} weight="bold" />} />
+        <ToolbarIconSwap active={showCancel} resting={<ArrowLeftRight size={17} />} engaged={<X size={17} />} />
         <span key={compareLabel} className="toolbar-copy">{compareLabel}</span>
       </button></div>
       <span id={comparisonStatusId} className="shelf-selection-status" role="status">{selecting ? `${selectedShots.length} of 2 screenshots selected. ${selectedShots.length < 2 ? "Activate this button to cancel selection, or press Escape." : "Ready to compare."}` : ""}</span>

@@ -14,7 +14,8 @@
     "core:window:allow-set-background-color",
     "opener:default",
     "opener:allow-open-url",
-    "updater:default",
+    "updater:allow-download",
+    "updater:allow-install",
     "process:allow-restart"
   ]
 }

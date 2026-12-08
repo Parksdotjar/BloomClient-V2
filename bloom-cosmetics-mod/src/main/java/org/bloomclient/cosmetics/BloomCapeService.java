@@ -38,6 +38,8 @@ public final class BloomCapeService {
     private final AtomicBoolean started = new AtomicBoolean();
     private final AtomicBoolean refreshing = new AtomicBoolean();
     private final AtomicLong allocated = new AtomicLong();
+    // Each load owns at most one encoded response at a time, including animation fallback and elytra.
+    private final java.util.concurrent.Semaphore transfers = new java.util.concurrent.Semaphore(2);
     private final AtomicLong nextWarning = new AtomicLong();
     private volatile long nextRefresh;
     private int failures;
@@ -49,7 +51,7 @@ public final class BloomCapeService {
     public void start() {
         if (!started.compareAndSet(false, true)) return;
         BloomCosmeticsRuntime.scheduleRefresh(this::refreshObservedPlayers);
-        LOGGER.info("Delight Cosmetics is ready for live static and animated cape updates.");
+        LOGGER.info("Delight Cosmetics is ready for live static and animated cloak updates.");
     }
 
     public UUID observePlayer(UUID uuid) {
@@ -112,7 +114,7 @@ public final class BloomCapeService {
         long now = System.currentTimeMillis(), next = nextWarning.get();
         if (now >= next && nextWarning.compareAndSet(next, now + 60_000)) {
             // Never log signed URLs, response bodies, player UUIDs or session tokens.
-            LOGGER.warn("Delight cape lookup or texture download failed; retrying automatically. Check the cosmetics service connection if the cape stays missing.");
+            LOGGER.warn("Delight cloak lookup or texture download failed; retrying automatically. Check the cosmetics service connection if the cloak stays missing.");
         }
     }
 
@@ -178,7 +180,17 @@ public final class BloomCapeService {
     }
 
     private CompletableFuture<LoadedCape> loadCape(RemoteCape cape) {
-        return capeLoads.get(cape.assetKey(), () -> requestCape(cape));
+        return capeLoads.get(cape.assetKey(), () -> {
+            if (!transfers.tryAcquire()) {
+                return CompletableFuture.failedFuture(new IllegalStateException("Cloak transfers are busy"));
+            }
+            try {
+                return requestCape(cape).whenComplete((value, error) -> transfers.release());
+            } catch (Throwable error) {
+                transfers.release();
+                throw error;
+            }
+        });
     }
 
     private CompletableFuture<LoadedCape> requestCape(RemoteCape cape) {
@@ -202,7 +214,7 @@ public final class BloomCapeService {
     }
 
     private CompletableFuture<LoadedCape> requestAnimatedCape(RemoteCape cape, RemoteAnimation animation) {
-        if (!safeAssetUrl(animation.atlasUrl)) return CompletableFuture.failedFuture(new IllegalStateException("Untrusted cape asset URL"));
+        if (!safeAssetUrl(animation.atlasUrl)) return CompletableFuture.failedFuture(new IllegalStateException("Untrusted cloak asset URL"));
         var request = BloomCosmeticsRuntime.get(animation.atlasUrl, "image/png", 12);
         return CapeHttp.get(request, MAX_ATLAS_BYTES)
             .thenCompose(response -> decodeAnimationResponse(cape, animation, response.statusCode(), response.body()));
@@ -210,7 +222,7 @@ public final class BloomCapeService {
 
     private CompletableFuture<LoadedCape> requestStaticCape(RemoteCape cape) {
         if (cape.textureUrl != null && !cape.textureUrl.isBlank()) {
-            if (!safeAssetUrl(cape.textureUrl)) return CompletableFuture.failedFuture(new IllegalStateException("Untrusted cape asset URL"));
+            if (!safeAssetUrl(cape.textureUrl)) return CompletableFuture.failedFuture(new IllegalStateException("Untrusted cloak asset URL"));
             var request = BloomCosmeticsRuntime.get(cape.textureUrl, "image/png", 8);
             return CapeHttp.get(request, MAX_STATIC_BYTES)
                 .thenCompose(response -> decodeStaticResponse(cape, response.statusCode(), response.body()));
@@ -220,13 +232,13 @@ public final class BloomCapeService {
         var leaseRequest = BloomCosmeticsRuntime.get(leaseUrl, "application/json", 5);
         return CapeHttp.get(leaseRequest, 16 * 1024)
             .thenCompose(leaseResponse -> {
-                if (leaseResponse.statusCode() != 200) return CompletableFuture.failedFuture(new IllegalStateException("Cape lease unavailable"));
+                if (leaseResponse.statusCode() != 200) return CompletableFuture.failedFuture(new IllegalStateException("Cloak lease unavailable"));
                 JsonObject lease = JsonParser.parseString(new String(leaseResponse.body(), StandardCharsets.UTF_8)).getAsJsonObject();
                 if (!cape.revision.equals(lease.get("revision").getAsString())) {
-                    return CompletableFuture.failedFuture(new IllegalStateException("Cape revision changed"));
+                    return CompletableFuture.failedFuture(new IllegalStateException("Cloak revision changed"));
                 }
                 String url=lease.get("url").getAsString();
-                if (!safeAssetUrl(url)) return CompletableFuture.failedFuture(new IllegalStateException("Untrusted cape asset URL"));
+                if (!safeAssetUrl(url)) return CompletableFuture.failedFuture(new IllegalStateException("Untrusted cloak asset URL"));
                 var textureRequest = BloomCosmeticsRuntime.get(url, "image/png", 8);
                 return CapeHttp.get(textureRequest, MAX_STATIC_BYTES);
             })
@@ -263,18 +275,18 @@ public final class BloomCapeService {
 
     private CompletableFuture<LoadedCape> decodeStaticResponse(RemoteCape cape, int status, byte[] bytes) {
         if (status != 200 || !sha256(bytes,cape.textureSha256) || !safePng(bytes,4096,2048)) {
-            return CompletableFuture.failedFuture(new IllegalStateException("Cape texture unavailable"));
+            return CompletableFuture.failedFuture(new IllegalStateException("Cloak texture unavailable"));
         }
         try {
             NativeImage image = NativeImage.read(bytes);
             if (!validFrameDimensions(image.getWidth(), image.getHeight())) {
                 image.close();
-                return CompletableFuture.failedFuture(new IllegalStateException("Invalid cape dimensions"));
+                return CompletableFuture.failedFuture(new IllegalStateException("Invalid cloak dimensions"));
             }
             long size=(long)image.getWidth()*image.getHeight()*4;
-            if(!reserve(size)) { image.close(); return CompletableFuture.failedFuture(new IllegalStateException("Cape memory budget reached")); }
+            if(!reserve(size)) { image.close(); return CompletableFuture.failedFuture(new IllegalStateException("Cloak memory budget reached")); }
             return BloomCosmeticsRuntime.registerTexture(
-                    "capes", cape.capeId, cape.revision, "Delight cape " + cape.capeId, image)
+                    "capes", cape.capeId, cape.revision, "Delight cloak " + cape.capeId, image)
                 .thenApply(identifier -> new LoadedCape(List.of(identifier),0,false,size,allocated))
                 .whenComplete((result,error)->{if(error!=null)allocated.addAndGet(-size);});
         } catch (Exception error) {
@@ -293,7 +305,7 @@ public final class BloomCapeService {
                 return CompletableFuture.failedFuture(new IllegalStateException("Invalid elytra dimensions"));
             }
             long size=(long)image.getWidth()*image.getHeight()*4;
-            if(!reserve(size)) { image.close(); return CompletableFuture.failedFuture(new IllegalStateException("Cape memory budget reached")); }
+            if(!reserve(size)) { image.close(); return CompletableFuture.failedFuture(new IllegalStateException("Cloak memory budget reached")); }
             return BloomCosmeticsRuntime.registerTexture(
                     "elytra", cape.capeId, cape.revision, "Delight elytra " + cape.capeId, image)
                 .thenApply(identifier -> new LoadedTexture(identifier,size))
@@ -309,7 +321,7 @@ public final class BloomCapeService {
         int status, byte[] bytes
     ) {
         if (status != 200 || !animation.valid() || !sha256(bytes,animation.sha256) || !safePng(bytes,4096,4096)) {
-            return CompletableFuture.failedFuture(new IllegalStateException("Cape animation unavailable"));
+            return CompletableFuture.failedFuture(new IllegalStateException("Cloak animation unavailable"));
         }
         NativeImage atlas;
         try {
@@ -321,12 +333,12 @@ public final class BloomCapeService {
             || atlas.getHeight() != animation.rows * animation.frameHeight
             || atlas.getWidth() > 4096 || atlas.getHeight() > 4096) {
             atlas.close();
-            return CompletableFuture.failedFuture(new IllegalStateException("Invalid cape animation atlas"));
+            return CompletableFuture.failedFuture(new IllegalStateException("Invalid cloak animation atlas"));
         }
 
         List<CompletableFuture<Identifier>> registrations = new ArrayList<>(animation.frameCount);
         long size=(long)animation.frameWidth*animation.frameHeight*animation.frameCount*4;
-        if(!reserve(size)) { atlas.close(); return CompletableFuture.failedFuture(new IllegalStateException("Cape memory budget reached")); }
+        if(!reserve(size)) { atlas.close(); return CompletableFuture.failedFuture(new IllegalStateException("Cloak memory budget reached")); }
         try {
             for (int index = 0; index < animation.frameCount; index++) {
                 int sourceX = (index % animation.columns) * animation.frameWidth;
@@ -340,7 +352,7 @@ public final class BloomCapeService {
                 registrations.add(BloomCosmeticsRuntime.registerTexture(
                     "capes", cape.capeId,
                     animation.revision + "-frame-" + index,
-                    "Delight animated cape " + cape.capeId + " frame " + index,
+                    "Delight animated cloak " + cape.capeId + " frame " + index,
                     frame
                 ));
             }

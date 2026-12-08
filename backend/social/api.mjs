@@ -428,6 +428,9 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
     database.exec("ALTER TABLE social_sessions ADD COLUMN replaced_at INTEGER");
   }
   database.exec(`CREATE INDEX IF NOT EXISTS social_session_family ON social_sessions(user_id, device_id, family_id);
+    CREATE INDEX IF NOT EXISTS social_group_members_user ON social_group_members(user_id);
+    CREATE INDEX IF NOT EXISTS social_groups_owner ON social_groups(owner_id);
+    CREATE INDEX IF NOT EXISTS social_refresh_hour ON social_sessions(user_id,device_id,replaced_at);
     CREATE INDEX IF NOT EXISTS social_envelopes_sender ON social_envelopes(sender_id);
     CREATE INDEX IF NOT EXISTS social_envelope_capacity_conversation ON social_envelopes(conversation_id);
     CREATE INDEX IF NOT EXISTS social_envelope_capacity_group ON social_group_envelopes(group_id);
@@ -792,8 +795,16 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
   };
   const isBlocked = (first, second) => Boolean(database.prepare("SELECT 1 FROM social_blocks WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)").get(first, second, second, first));
   const acceptedFriends = (first, second) => friendship(first, second)?.status === "accepted" && !isBlocked(first, second);
+  function revokePairInvites(first, second) {
+    return database.prepare(`UPDATE social_instance_invites
+      SET status='revoked',claim_hash=NULL,claim_expires_at=NULL,updated_at=?
+      WHERE status IN ('pending','installing') AND share_mode='synced'
+      AND ((sender_id=? AND recipient_id=?) OR (sender_id=? AND recipient_id=?))
+      RETURNING share_code`).all(now(), first, second, second, first);
+  }
   const parties = createParties(database, {acceptedFriends, isBlocked});
   const groupMember = (groupId, userId) => database.prepare("SELECT * FROM social_group_members WHERE group_id = ? AND user_id = ?").get(groupId, userId);
+  const groupCapacity = userId => database.prepare("SELECT count(*) n FROM social_group_members WHERE user_id=?").get(userId).n < 32;
   const groupUserIds = (groupId) => database.prepare("SELECT user_id FROM social_group_members WHERE group_id = ?").all(groupId).map((row) => row.user_id);
   const identityAudience = (userId) => database.prepare(`SELECT DISTINCT user_id FROM (
     SELECT CASE WHEN user_low = ? THEN user_high ELSE user_low END user_id
@@ -844,6 +855,10 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
   };
 
   const issueTokens = (userId, deviceId, family = uuid(), familyExpiresAt = null) => {
+    if (!diskHasHeadroom(2048) || database.prepare("SELECT COUNT(*) n FROM social_sessions WHERE user_id=?").get(userId).n >= 16000 ||
+        database.prepare("SELECT COUNT(*) n FROM social_sessions").get().n >= 500000) {
+      throw Object.assign(new Error("session_storage_limit"), { status: 429 });
+    }
     const accessToken = randomToken(32);
     const refreshToken = randomToken(48);
     const timestamp = now();
@@ -894,16 +909,17 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
       const session = bearerSession(request);
       if (!session || typeof claimToken !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(claimToken)) return null;
       const claimHash = hash(claimToken);
-      const invite = database.prepare(`SELECT recipient_id,role FROM social_instance_invites WHERE share_code=?
+      const invite = database.prepare(`SELECT sender_id,recipient_id,role FROM social_instance_invites WHERE share_code=?
         AND recipient_id=? AND share_mode='synced' AND status='installing' AND claim_hash=? AND claim_expires_at>? AND expires_at>?`)
         .get(code, session.user_id, claimHash, now(), now());
-      return invite ? { recipientId: invite.recipient_id, role: invite.role, claimHash } : null;
+      return invite && acceptedFriends(invite.sender_id, invite.recipient_id) ? { recipientId: invite.recipient_id, role: invite.role, claimHash } : null;
     },
     packClaimCurrent(code, recipientId, claimHash) {
-      return Boolean(database.prepare(`SELECT 1 FROM social_instance_invites WHERE share_code=?
+      const invite = database.prepare(`SELECT sender_id,status FROM social_instance_invites WHERE share_code=?
         AND recipient_id=? AND share_mode='synced' AND claim_hash=?
         AND (status='accepted' OR (status='installing' AND claim_expires_at>? AND expires_at>?))`)
-        .get(code, recipientId, claimHash, now(), now()));
+        .get(code, recipientId, claimHash, now(), now());
+      return Boolean(invite && (invite.status === "accepted" || acceptedFriends(invite.sender_id, recipientId)));
     },
     packClaimAccepted(code, recipientId, claimHash) {
       return Boolean(database.prepare(`SELECT 1 FROM social_instance_invites WHERE share_code=?
@@ -1157,6 +1173,12 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
               database.exec("COMMIT");
               sendJson(response, 401, { error: "invalid_refresh_token" }); return true;
             }
+            const rotations = database.prepare("SELECT count(*) n FROM social_sessions WHERE user_id=? AND device_id=? AND replaced_at>?")
+              .get(current.user_id, current.device_id, timestamp - 3600000).n;
+            if (rotations >= 10) {
+              database.exec("ROLLBACK");
+              sendJson(response, 429, { error: "refresh_rate_limited" }); return true;
+            }
             const claimed = database.prepare(`UPDATE social_sessions SET revoked_at = ?, replaced_at = ?
               WHERE refresh_hash = ? AND revoked_at IS NULL AND refresh_expires_at > ?`)
               .run(timestamp, timestamp, current.refresh_hash, timestamp);
@@ -1366,7 +1388,18 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
         if ((requestDelete || friendDelete) && request.method === "DELETE") {
           const otherId = decodeURIComponent((requestDelete || friendDelete)[1]);
           const [low, high] = canonicalPair(session.user_id, otherId);
-          database.prepare("DELETE FROM social_friendships WHERE user_low = ? AND user_high = ? AND status = ?").run(low, high, requestDelete ? "pending" : "accepted");
+          let revoked = [];
+          database.exec("BEGIN IMMEDIATE");
+          try {
+            const removed = database.prepare("DELETE FROM social_friendships WHERE user_low = ? AND user_high = ? AND status = ?")
+              .run(low, high, requestDelete ? "pending" : "accepted");
+            if (friendDelete && removed.changes) {
+              revoked = revokePairInvites(session.user_id, otherId);
+            }
+            database.exec("COMMIT");
+          } catch (error) { database.exec("ROLLBACK"); throw error; }
+          for (const invite of revoked) onInstanceInviteClosed(invite.share_code);
+          if (revoked.length) signalUsers([session.user_id, otherId], "invites");
           signalUsers([session.user_id, otherId], "relationships");
           response.writeHead(204, { "cache-control": "no-store" }); response.end(); return true;
         }
@@ -1376,13 +1409,17 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
           const otherId = decodeURIComponent(blockMatch[1]);
           if (!findUser.get(otherId) || otherId === session.user_id) { sendJson(response, 404, { error: "user_not_found" }); return true; }
           const [low, high] = canonicalPair(session.user_id, otherId);
+          let revoked;
           database.exec("BEGIN IMMEDIATE");
           try {
             parties.separate(session.user_id, otherId);
             database.prepare("INSERT OR IGNORE INTO social_blocks(blocker_id, blocked_id, created_at) VALUES (?, ?, ?)").run(session.user_id, otherId, now());
             database.prepare("DELETE FROM social_friendships WHERE user_low = ? AND user_high = ?").run(low, high);
+            revoked = revokePairInvites(session.user_id, otherId);
             database.exec("COMMIT");
           } catch (error) { database.exec("ROLLBACK"); throw error; }
+          for (const invite of revoked) onInstanceInviteClosed(invite.share_code);
+          if (revoked.length) signalUsers([session.user_id, otherId], "invites");
           signalUsers([session.user_id, otherId], "relationships");
           response.writeHead(204, { "cache-control": "no-store" }); response.end(); return true;
         }
@@ -1468,6 +1505,9 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
           if (!invite || (invite.sender_id !== session.user_id && invite.recipient_id !== session.user_id)) { sendJson(response, 404, { error: "instance_invite_not_found" }); return true; }
           const timestamp = now();
           if (action === "claim") {
+            if (invite.share_mode === "synced" && !acceptedFriends(invite.sender_id, invite.recipient_id)) {
+              sendJson(response, 403, { error: "friendship_required" }); return true;
+            }
             if (invite.recipient_id !== session.user_id) { sendJson(response, 403, { error: "invite_recipient_required" }); return true; }
             if (invite.expires_at <= timestamp) {
               database.prepare("UPDATE social_instance_invites SET status = 'expired', updated_at = ? WHERE id = ?").run(timestamp, inviteId);
@@ -1485,6 +1525,9 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
           }
           const body = await readBody(request);
           if (action === "complete" || action === "release") {
+            if (action === "complete" && invite.status !== "accepted" && invite.share_mode === "synced" && !acceptedFriends(invite.sender_id, invite.recipient_id)) {
+              sendJson(response, 403, { error: "friendship_required" }); return true;
+            }
             const claimToken = text(body.claimToken, 128);
             const claimHash = hash(claimToken);
             if (action === "complete" && invite.recipient_id === session.user_id && invite.status === "accepted" && invite.claim_hash === claimHash) {
@@ -1528,7 +1571,7 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
           const otherId = decodeURIComponent(devicesMatch[1]);
           if (otherId !== session.user_id && (isBlocked(session.user_id, otherId) || (!acceptedFriends(session.user_id, otherId) && !sharedGroup(session.user_id, otherId)))) { sendJson(response, 403, { error: "friendship_or_group_required" }); return true; }
           const devices = database.prepare("SELECT id, curve25519_key, ed25519_key FROM social_devices WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at").all(otherId);
-          sendJson(response, 200, { devices: devices.map((device) => ({ deviceId: device.id, curve25519Key: device.curve25519_key, ed25519Key: device.ed25519_key })) }); return true;
+          sendJson(response, 200, { conversationId: acceptedFriends(session.user_id, otherId) ? conversationFor(session.user_id, otherId).id : null, devices: devices.map((device) => ({ deviceId: device.id, curve25519Key: device.curve25519_key, ed25519Key: device.ed25519_key })) }); return true;
         }
 
         const prekeyMatch = pathname.match(/^\/v1\/social\/users\/([^/]+)\/prekey-bundle$/);
@@ -1583,9 +1626,17 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
         }
 
         if (pathname === "/v1/social/groups" && request.method === "GET") {
-          const groups = database.prepare(`SELECT g.* FROM social_groups g JOIN social_group_members m ON m.group_id = g.id
-            WHERE m.user_id = ? ORDER BY g.updated_at DESC`).all(session.user_id);
-          sendJson(response, 200, { groups: groups.map((group) => publicGroup(group, session.user_id)) }); return true;
+          const offset = Number(url.searchParams.get("offset") || 0);
+          if (!Number.isSafeInteger(offset) || offset < 0 || offset >= 2048) {
+            sendJson(response, 400, { error: "invalid_group_page" }); return true;
+          }
+          const groups = database.prepare(`SELECT g.id, g.name, g.owner_id, g.updated_at,
+              CASE WHEN ? = 0 THEN g.icon_data_url END AS icon_data_url
+            FROM social_groups g JOIN social_group_members m ON m.group_id = g.id
+            WHERE m.user_id = ? ORDER BY g.updated_at DESC, g.id LIMIT 33 OFFSET ?`).all(offset, session.user_id, offset);
+          sendJson(response, 200, { groups: groups.slice(0, 32).map(group => publicGroup(group, session.user_id)),
+            nextOffset: groups.length > 32 ? offset + 32 : null });
+          return true;
         }
         if (pathname === "/v1/social/groups" && request.method === "POST") {
           if (!allowRate(`group-create:${session.user_id}`, 10, 60 * 60_000)) { sendJson(response, 429, { error: "group_creation_rate_limited" }); return true; }
@@ -1599,6 +1650,12 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
           const id = uuid();
           database.exec("BEGIN IMMEDIATE");
           try {
+            if (!diskHasHeadroom() || database.prepare("SELECT COUNT(*) n FROM social_groups").get().n >= 2048 ||
+                database.prepare("SELECT COUNT(*) n FROM social_groups WHERE owner_id=?").get(session.user_id).n >= 16 ||
+                ![session.user_id, ...memberIds].every(groupCapacity)) {
+              database.exec("ROLLBACK");
+              sendJson(response, 429, { error: "group_storage_limit" }); return true;
+            }
             database.prepare("INSERT INTO social_groups(id, name, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)").run(id, name, session.user_id, timestamp, timestamp);
             const insert = database.prepare("INSERT INTO social_group_members(group_id, user_id, added_by, joined_at) VALUES (?, ?, ?, ?)");
             insert.run(id, session.user_id, session.user_id, timestamp);
@@ -1624,6 +1681,7 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
           }
           if (Object.hasOwn(body, "iconDataUrl")) {
             const icon = typeof body.iconDataUrl === "string" ? body.iconDataUrl : "";
+            if (icon && !diskHasHeadroom(Buffer.byteLength(icon))) { sendJson(response, 507, { error: "group_storage_limit" }); return true; }
             if (icon && (icon.length > 160_000 || !/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(icon))) {
               sendJson(response, 400, { error: "invalid_group_icon" }); return true;
             }
@@ -1645,6 +1703,7 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
           const userId = text(body.userId, 64);
           const count = database.prepare("SELECT count(*) count FROM social_group_members WHERE group_id = ?").get(groupId).count;
           if (count >= 10) { sendJson(response, 409, { error: "group_member_limit" }); return true; }
+          if (!groupCapacity(userId) && !groupMember(groupId, userId)) { sendJson(response, 429, { error: "group_storage_limit" }); return true; }
           if (!acceptedFriends(session.user_id, userId)) { sendJson(response, 403, { error: "friendship_required" }); return true; }
           database.prepare("INSERT OR IGNORE INTO social_group_members(group_id, user_id, added_by, joined_at) VALUES (?, ?, ?, ?)").run(groupId, userId, session.user_id, now());
           signalUsers(groupUserIds(groupId), "groups");
@@ -1654,6 +1713,11 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
           const [groupId, targetId] = [groupMemberMatch[1], groupMemberMatch[2]];
           const group = database.prepare("SELECT * FROM social_groups WHERE id = ?").get(groupId);
           if (!group || !groupMember(groupId, session.user_id) || !groupMember(groupId, targetId)) { sendJson(response, 404, { error: "group_member_not_found" }); return true; }
+          if (targetId === session.user_id && group.owner_id === session.user_id && groupUserIds(groupId).length === 1) {
+            database.prepare("DELETE FROM social_groups WHERE id = ?").run(groupId);
+            signalUsers([session.user_id], "groups");
+            sendJson(response, 200, { group: null }); return true;
+          }
           if (targetId === group.owner_id || (targetId !== session.user_id && group.owner_id !== session.user_id)) { sendJson(response, 403, { error: "group_owner_required" }); return true; }
           const affectedUsers = groupUserIds(groupId);
           database.prepare("DELETE FROM social_group_members WHERE group_id = ? AND user_id = ?").run(groupId, targetId);
@@ -1702,7 +1766,7 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
               SELECT 1 FROM social_blocks b WHERE (b.blocker_id = e.sender_id AND b.blocked_id = e.recipient_id)
                 OR (b.blocker_id = e.recipient_id AND b.blocked_id = e.sender_id)
             ) ORDER BY e.sequence LIMIT 200`).all(session.user_id, session.device_id, after);
-          sendJson(response, 200, { envelopes: rows.map((row) => ({ sequence: row.sequence, conversationId: row.group_id, groupId: row.group_id, senderId: row.sender_id, senderDeviceId: row.sender_device_id, senderCurve25519Key: row.sender_curve25519_key, eventKind: row.event_kind, ciphertext: row.ciphertext, createdAt: row.created_at })) }); return true;
+          sendJson(response, 200, { envelopes: rows.map((row) => ({ sequence: row.sequence, conversationId: row.group_id, groupId: row.group_id, senderId: row.sender_id, senderDeviceId: row.sender_device_id, senderCurve25519Key: row.sender_curve25519_key, eventKind: row.event_kind, clientNonce: row.client_nonce, ciphertext: row.ciphertext, createdAt: row.created_at })) }); return true;
         }
 
         if (pathname === "/v1/social/conversations" && request.method === "GET") {
@@ -1719,7 +1783,7 @@ export function createSocialApi({ auth, database: accountDatabase, siteOrigin, s
               SELECT 1 FROM social_blocks b WHERE (b.blocker_id = e.sender_id AND b.blocked_id = e.recipient_id)
                 OR (b.blocker_id = e.recipient_id AND b.blocked_id = e.sender_id)
             ) ORDER BY e.sequence LIMIT 200`).all(session.device_id, after);
-          sendJson(response, 200, { envelopes: rows.map((row) => ({ sequence: row.sequence, conversationId: row.conversation_id, senderId: row.sender_id, senderDeviceId: row.sender_device_id, senderCurve25519Key: row.sender_curve25519_key, senderUsername: row.sender_username, eventKind: row.event_kind, ciphertext: row.ciphertext, createdAt: row.created_at })) }); return true;
+          sendJson(response, 200, { envelopes: rows.map((row) => ({ sequence: row.sequence, conversationId: row.conversation_id, senderId: row.sender_id, senderDeviceId: row.sender_device_id, senderCurve25519Key: row.sender_curve25519_key, senderUsername: row.sender_username, eventKind: row.event_kind, clientNonce: row.client_nonce, ciphertext: row.ciphertext, createdAt: row.created_at })) }); return true;
         }
         if (pathname === "/v1/social/envelopes" && request.method === "POST") {
           const body = await readBody(request, 512 * 1024);

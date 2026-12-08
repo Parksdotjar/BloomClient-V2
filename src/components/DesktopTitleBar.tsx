@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { CopyIcon as Copy, MinusIcon as Minus, SidebarSimpleIcon as PanelLeftOpen, SquareIcon as Square, XIcon as X } from "@phosphor-icons/react";
+import { CopyIcon as Copy, MinusIcon as Minus, SidebarSimpleIcon as PanelLeftOpen, SquareIcon as Square, XIcon as X } from "../launcher-icons";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "../services/invoke";
 import { DesktopNotificationCenter, type DesktopNotifications } from "./DesktopNotificationCenter";
@@ -158,9 +158,9 @@ export function DesktopTitleBar({
     <div className="desktop-title-end" ref={end}>
       {onExpand && <button className="desktop-frame-control" onClick={onExpand} aria-label="Expand sidebar" title="Expand sidebar"><PanelLeftOpen size={16} /></button>}
       <div className="desktop-frame-controls" role="group" aria-label="Window controls">
-        <button className="desktop-frame-control" aria-label="Minimize Delight Client" title="Minimize" onClick={() => void getCurrentWindow().minimize()}><Minus /></button>
-        <button className="desktop-frame-control" aria-label="Maximize or restore Delight Client" title={maximized ? "Restore" : "Maximize"} onClick={() => void getCurrentWindow().toggleMaximize()}>{maximized ? <Copy /> : <Square />}</button>
-        <button className="desktop-frame-control frame-close" aria-label="Close Delight Client" title="Close" onClick={() => void invoke("exit_application")}><X /></button>
+        <button className="desktop-frame-control" aria-label="Minimize Delight Launcher" title="Minimize" onClick={() => void getCurrentWindow().minimize()}><Minus /></button>
+        <button className="desktop-frame-control" aria-label="Maximize or restore Delight Launcher" title={maximized ? "Restore" : "Maximize"} onClick={() => void getCurrentWindow().toggleMaximize()}>{maximized ? <Copy /> : <Square />}</button>
+        <button className="desktop-frame-control frame-close" aria-label="Close Delight Launcher" title="Close" onClick={() => void invoke("exit_application")}><X /></button>
       </div>
     </div>
   </header>;

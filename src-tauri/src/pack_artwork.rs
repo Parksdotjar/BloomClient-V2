@@ -98,7 +98,7 @@ pub async fn get_pack_artwork(
         let Ok(response) = request.send().await.and_then(|r| r.error_for_status()) else {
             break;
         };
-        let Ok(versions) = response.json::<HashMap<String, Version>>().await else {
+        let Ok(versions) = crate::catalog_json::<HashMap<String, Version>>(response).await else {
             break;
         };
         let mut ids: Vec<_> = versions
@@ -116,7 +116,7 @@ pub async fn get_pack_artwork(
             let Ok(response) = request.send().await.and_then(|r| r.error_for_status()) else {
                 break;
             };
-            let Ok(projects) = response.json::<Vec<Project>>().await else {
+            let Ok(projects) = crate::catalog_json::<Vec<Project>>(response).await else {
                 break;
             };
             for project in projects {

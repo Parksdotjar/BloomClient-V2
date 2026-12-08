@@ -1,4 +1,4 @@
-import { CaretRightIcon as ChevronRight, DownloadIcon as Download, ArrowSquareOutIcon as ExternalLink, CircleNotchIcon as LoaderCircle } from "@phosphor-icons/react";
+import { CaretRightIcon as ChevronRight, DownloadIcon as Download, ArrowSquareOutIcon as ExternalLink, CircleNotchIcon as LoaderCircle } from "../launcher-icons";
 import { useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import catalog from "../../modpacks/delight-optimized/catalog.json";

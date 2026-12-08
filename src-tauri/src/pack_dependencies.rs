@@ -96,7 +96,7 @@ async fn read_catalog<T: serde::de::DeserializeOwned>(
     path: &str,
     query: &[(&str, String)],
 ) -> Result<T, String> {
-    crate::bloom_http_client()?
+    let response = crate::bloom_http_client()?
         .get(format!("https://api.modrinth.com/v2/{path}"))
         .query(query)
         .timeout(Duration::from_secs(12))
@@ -109,10 +109,8 @@ async fn read_catalog<T: serde::de::DeserializeOwned>(
             } else {
                 "Modrinth could not confirm that dependency. Check your connection and retry."
             }
-        })?
-        .json()
-        .await
-        .map_err(|_| "Modrinth returned invalid dependency information.".into())
+        })?;
+    crate::catalog_json(response).await
 }
 
 fn fabric_release(version: &ModrinthVersion, game: &str) -> bool {
@@ -376,7 +374,7 @@ async fn resolve_root(
             None
         };
         if protected_mod(protected, &file.file_name, Some(project)) {
-            return Err(format!("{title} is managed by the shared pack. Review its release in Pack Workspace."));
+            return Err(format!("{title} is pinned to the installed pack release. Review the pack before updating."));
         }
         if report.files.iter().any(|entry| {
             entry.category == "mods" && entry.file_name.eq_ignore_ascii_case(&file.file_name)

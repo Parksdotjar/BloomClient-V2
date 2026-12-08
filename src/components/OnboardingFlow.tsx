@@ -14,7 +14,7 @@ import { ArrowRightIcon as ArrowRight,
   ArrowsOutSimpleIcon as Maximize2,
   MinusIcon as Minus,
   ArrowsClockwiseIcon as RefreshCw,
-  XIcon as X } from "@phosphor-icons/react";
+  XIcon as X } from "../launcher-icons";
 import { accentPresets } from "../services/accent-preferences";
 import { CustomAccentPicker } from "./CustomAccentPicker";
 import { AppearanceThumbnail } from "./AppearanceThumbnail";
@@ -52,9 +52,9 @@ function safeMicrosoftUrl(value: string) {
 function OnboardingTitlebar() {
   return <header className="onboarding-titlebar" data-tauri-drag-region>
     <div className="onboarding-window-controls">
-      <button aria-label="Minimize Delight Client" onClick={() => void getCurrentWindow().minimize()}><Minus size={16} /></button>
-      <button aria-label="Maximize or restore Delight Client" onClick={() => void getCurrentWindow().toggleMaximize()}><Maximize2 size={15} /></button>
-      <button className="close" aria-label="Close Delight Client" onClick={() => void invoke("exit_application")}><X size={17} /></button>
+      <button aria-label="Minimize Delight Launcher" onClick={() => void getCurrentWindow().minimize()}><Minus size={16} /></button>
+      <button aria-label="Maximize or restore Delight Launcher" onClick={() => void getCurrentWindow().toggleMaximize()}><Maximize2 size={15} /></button>
+      <button className="close" aria-label="Close Delight Launcher" onClick={() => void invoke("exit_application")}><X size={17} /></button>
     </div>
   </header>;
 }
@@ -62,7 +62,7 @@ function OnboardingTitlebar() {
 export function OnboardingSplash() {
   return <div className="onboarding-shell onboarding-splash">
     <OnboardingTitlebar />
-    <main className="onboarding-main"><div className="onboarding-brand" aria-label="Starting Delight Client"><img src={new URL("delight-logo.png", document.baseURI).href} alt="" /></div></main>
+    <main className="onboarding-main"><div className="onboarding-brand" aria-label="Starting Delight Launcher"><img src={new URL("delight-logo.png", document.baseURI).href} alt="" /></div></main>
   </div>;
 }
 

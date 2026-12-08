@@ -1,16 +1,19 @@
 mod platform;
 mod runtime_archive;
 mod fabric_loader;
-mod featured_packs;
-mod featured_stage;
 mod catalog_filters;
 mod launch_cache;
+mod launcher_update;
+mod featured_packs;
+mod featured_stage;
 mod screenshots;
 mod eyedropper;
 mod pack_artwork;
 mod content_transfer;
 mod content_downloads;
 mod client_notice;
+#[cfg(windows)]
+mod character_preview_window;
 mod notifications;
 mod mod_duplicates;
 mod now_playing;
@@ -41,6 +44,7 @@ mod social;
 mod ask_delight;
 
 mod wardrobe;
+mod minecraft_news;
 
 mod instance_packs;
 
@@ -136,6 +140,8 @@ struct CatalogMod {
     version_number: String,
     file_name: String,
     file_size: u64,
+    #[serde(default)]
+    file_sha512: Option<String>,
     #[serde(default)]
     loaders: Vec<String>,
     #[serde(default)]
@@ -285,6 +291,34 @@ fn primary_modrinth_file(version: &ModrinthVersion) -> Option<&ModrinthFile> {
         .or_else(|| version.files.first())
 }
 
+async fn bounded_response_bytes(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, String> {
+    if response.content_length().is_some_and(|size| size > limit as u64) {
+        return Err("Response exceeds the download limit.".into());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+        if chunk.len() > limit - body.len() { return Err("Response exceeds the download limit.".into()); }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+async fn catalog_json<T: serde::de::DeserializeOwned>(response: reqwest::Response) -> Result<T, String> {
+    let bytes = bounded_response_bytes(response, 4 * 1024 * 1024).await?;
+    serde_json::from_slice(&bytes).map_err(|e| format!("Invalid catalog data: {e}"))
+}
+
+fn bounded_blocking_json<T: serde::de::DeserializeOwned>(response: reqwest::blocking::Response, limit: usize) -> Result<T, String> {
+    use std::io::Read;
+    if response.content_length().is_some_and(|size| size > limit as u64) {
+        return Err("Response exceeds the download limit.".into());
+    }
+    let mut bytes = Vec::new();
+    response.take(limit as u64 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if bytes.len() > limit { return Err("Response exceeds the download limit.".into()); }
+    serde_json::from_slice(&bytes).map_err(|e| e.to_string())
+}
+
 async fn direct_modrinth_search(
     query: String,
     game_version: String,
@@ -292,7 +326,7 @@ async fn direct_modrinth_search(
     category: &str,
     filters: Option<&catalog_filters::Filters>,
 ) -> Result<CatalogSearchResult, String> {
-    use futures_util::future::join_all;
+    use futures_util::{stream, StreamExt};
 
     let (project_type, loader_label, _) = catalog_category(category)?;
     let mut facets = vec![
@@ -335,10 +369,9 @@ async fn direct_modrinth_search(
         .await
         .map_err(|error| format!("The Modrinth catalog is unavailable: {error}"))?
         .error_for_status()
-        .map_err(|error| format!("Modrinth rejected the catalog search: {error}"))?
-        .json::<ModrinthSearchResponse>()
-        .await
-        .map_err(|error| format!("Modrinth returned invalid catalog data: {error}"))?;
+        .map_err(|error| format!("Modrinth rejected the catalog search: {error}"))?;
+    let result: ModrinthSearchResponse = catalog_json(result).await?;
+    if result.hits.len() > 50 { return Err("Modrinth returned too many results.".into()); }
 
     let requests = result.hits.into_iter().map(|hit| {
         let client = client.clone();
@@ -363,10 +396,8 @@ async fn direct_modrinth_search(
                 .await
                 .ok()?
                 .error_for_status()
-                .ok()?
-                .json::<Vec<ModrinthVersion>>()
-                .await
                 .ok()?;
+            let versions: Vec<ModrinthVersion> = catalog_json(versions).await.ok()?;
             let version = if filters.is_some() { catalog_filters::matching_version(&versions, &game_version, requested_loader) }
                 else { versions.iter().find(|version| version.version_type == "release").or_else(|| versions.first()) }?;
             let file = primary_modrinth_file(version)?;
@@ -387,12 +418,13 @@ async fn direct_modrinth_search(
                 version_number: version.version_number.clone(),
                 file_name: file.filename.clone(),
                 file_size: file.size,
+                file_sha512: file.hashes.get("sha512").cloned(),
                 loaders: version.loaders.clone(),
                 game_versions: version.game_versions.clone(),
             })
         }
     });
-    let items = join_all(requests).await.into_iter().flatten().collect();
+    let items = stream::iter(requests).buffered(6).filter_map(|item| async { item }).collect().await;
     Ok(CatalogSearchResult {
         items,
         offset: result.offset,
@@ -429,7 +461,7 @@ async fn search_modrinth_content(
     }
     let filters = filters.filter(|value| !value.is_default() || game_version.is_empty());
     let mut cache_key = format!(
-        "v2-50\n{category}\n{game_version}\n{offset}\n{}",
+        "v3-50\n{category}\n{game_version}\n{offset}\n{}",
         query.trim().to_ascii_lowercase()
     );
     if let Some(filters) = &filters { cache_key.push_str(&format!("\nfilters:{}", serde_json::to_string(filters).map_err(|error| error.to_string())?)); }
@@ -438,18 +470,16 @@ async fn search_modrinth_content(
         &cache_key,
         Some(std::time::Duration::from_secs(15 * 60)),
     ) {
-        cache::apply_cached_catalog_artwork(&mut cached.items);
+        prepare_catalog_page(&mut cached, &category);
         return Ok(cached);
     }
     if category != "mods" || filters.is_some() {
         let mut result = direct_modrinth_search(query, game_version, offset, &category, filters.as_ref()).await?;
         let _ = cache::write_json("catalog", &cache_key, &result);
-        let artwork = result.items.iter().filter_map(|item| item.icon_url.clone()).collect();
-        tauri::async_runtime::spawn(cache::warm_catalog_artwork(artwork));
-        cache::apply_cached_catalog_artwork(&mut result.items);
+        prepare_catalog_page(&mut result, &category);
         return Ok(result);
     }
-    let mut result = reqwest::Client::builder()
+    let response = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
         .user_agent(concat!("BloomClient/", env!("CARGO_PKG_VERSION")))
         .build()
@@ -468,15 +498,18 @@ async fn search_modrinth_content(
         .await
         .map_err(|error| format!("The Delight mod catalog is unavailable: {error}"))?
         .error_for_status()
-        .map_err(|error| format!("The Delight mod catalog rejected the search: {error}"))?
-        .json::<CatalogSearchResult>()
-        .await
-        .map_err(|error| format!("The Delight mod catalog returned invalid data: {error}"))?;
+        .map_err(|error| format!("The Delight mod catalog rejected the search: {error}"))?;
+    let mut result: CatalogSearchResult = catalog_json(response).await?;
+    if result.items.len() > 50 { return Err("The catalog returned too many results.".into()); }
     let _ = cache::write_json("catalog", &cache_key, &result);
-    let artwork = result.items.iter().filter_map(|item| item.icon_url.clone()).collect();
-    tauri::async_runtime::spawn(cache::warm_catalog_artwork(artwork));
-    cache::apply_cached_catalog_artwork(&mut result.items);
+    prepare_catalog_page(&mut result, &category);
     Ok(result)
+}
+
+fn prepare_catalog_page(page: &mut CatalogSearchResult, category: &str) {
+    let suffix = match category { "mods" => ".jar", "modpacks" => ".mrpack", _ => ".zip" };
+    page.items.retain(|item| workspace_player::safe_content_name(&item.file_name, suffix));
+    cache::apply_cached_catalog_artwork(&mut page.items);
 }
 
 #[tauri::command]
@@ -510,16 +543,14 @@ async fn get_modrinth_project_details(
         ))
         .build()
         .map_err(|error| error.to_string())?;
-    let project = client
+    let response = client
         .get(format!("https://api.modrinth.com/v2/project/{}", project_id.trim()))
         .send()
         .await
         .map_err(|error| format!("Delight could not load that project's details: {error}"))?
         .error_for_status()
-        .map_err(|error| format!("Modrinth rejected that project request: {error}"))?
-        .json::<ModrinthProject>()
-        .await
-        .map_err(|error| format!("Modrinth returned invalid project details: {error}"))?;
+        .map_err(|error| format!("Modrinth rejected that project request: {error}"))?;
+    let project: ModrinthProject = catalog_json(response).await?;
 
     let game_versions = serde_json::to_string(&[game_version.as_str()])
         .map_err(|error| error.to_string())?;
@@ -537,15 +568,13 @@ async fn get_modrinth_project_details(
         loaders = serde_json::to_string(&[loader.as_str()]).map_err(|error| error.to_string())?;
         request = request.query(&[("loaders", loaders.as_str())]);
     }
-    let versions = request
+    let response = request
         .send()
         .await
         .map_err(|error| format!("Delight could not load compatible versions: {error}"))?
         .error_for_status()
-        .map_err(|error| format!("Modrinth rejected that version request: {error}"))?
-        .json::<Vec<ModrinthVersion>>()
-        .await
-        .map_err(|error| format!("Modrinth returned invalid version data: {error}"))?;
+        .map_err(|error| format!("Modrinth rejected that version request: {error}"))?;
+    let versions: Vec<ModrinthVersion> = catalog_json(response).await?;
 
     let latest = if let Some(id) = version_id.as_deref() {
         Some(versions.iter().find(|version| version.id == id).ok_or("This mod version is no longer available. Refresh the search and try again.")?)
@@ -567,7 +596,7 @@ async fn get_modrinth_project_details(
             .await
         {
             Ok(response) => match response.error_for_status() {
-                Ok(response) => response.json::<Vec<ModrinthProject>>().await.unwrap_or_default(),
+                Ok(response) => catalog_json::<Vec<ModrinthProject>>(response).await.unwrap_or_default(),
                 Err(_) => Vec::new(),
             },
             Err(_) => Vec::new(),
@@ -639,7 +668,7 @@ async fn list_modrinth_modpack_releases(
         .build()
         .map_err(|error| error.to_string())?;
     let loaders = serde_json::to_string(&["fabric"]).map_err(|error| error.to_string())?;
-    let versions = client
+    let response = client
         .get(format!(
             "https://api.modrinth.com/v2/project/{project_id}/version"
         ))
@@ -651,10 +680,8 @@ async fn list_modrinth_modpack_releases(
         .await
         .map_err(|error| format!("Delight could not load that modpack's releases: {error}"))?
         .error_for_status()
-        .map_err(|error| format!("Modrinth rejected that modpack release request: {error}"))?
-        .json::<Vec<ModrinthVersion>>()
-        .await
-        .map_err(|error| format!("Modrinth returned invalid modpack release data: {error}"))?;
+        .map_err(|error| format!("Modrinth rejected that modpack release request: {error}"))?;
+    let versions: Vec<ModrinthVersion> = catalog_json(response).await?;
 
     Ok(versions
         .into_iter()
@@ -727,7 +754,7 @@ async fn join_minecraft_challenge(session: &MinecraftSession, server_id: &str) -
         return Err("Sign in to Minecraft again to verify this account.".into());
     }
     if response.status() != reqwest::StatusCode::NO_CONTENT {
-        return Err("Minecraft could not verify this account for Delight.".into());
+        return Err("Minecraft could not verify this account for Bloom.".into());
     }
     Ok(())
 }
@@ -744,7 +771,7 @@ fn join_minecraft_challenge_blocking(session: &MinecraftSession, server_id: &str
         return Err("Sign in to Minecraft again to verify this account.".into());
     }
     if response.status() != reqwest::StatusCode::NO_CONTENT {
-        return Err("Minecraft could not verify this account for Delight.".into());
+        return Err("Minecraft could not verify this account for Bloom.".into());
     }
     Ok(())
 }
@@ -1001,7 +1028,8 @@ fn write_account_store(store: &MinecraftAccountStore) -> Result<(), String> {
         path,
         serde_json::to_vec_pretty(store).map_err(|error| error.to_string())?,
     )
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 fn account_credential_name(uuid: &str) -> String {
@@ -1235,7 +1263,7 @@ async fn sign_out_minecraft(
 
 #[tauri::command]
 fn greet(name: &str) -> String {
-    format!("Welcome to Delight Client, {name}!")
+    format!("Welcome to Delight Launcher, {name}!")
 }
 
 #[tauri::command]
@@ -1778,10 +1806,8 @@ fn download_managed_java(
             .map_err(|error| format!("Java provider could not be reached: {error}"))?;
         // Some supported OS/Java combinations ship only a JDK, not a standalone JRE.
         if response.status() == reqwest::StatusCode::NOT_FOUND { continue; }
-        let assets: serde_json::Value = response.error_for_status()
-            .map_err(|error| format!("Java provider rejected the request: {error}"))?
-            .json()
-            .map_err(|error| format!("Java provider returned invalid data: {error}"))?;
+        let assets: serde_json::Value = bounded_blocking_json(response.error_for_status()
+            .map_err(|error| format!("Java provider rejected the request: {error}"))?, 4 * 1024 * 1024)?;
         package = assets
             .as_array()
             .and_then(|items| items.first())
@@ -1811,6 +1837,14 @@ fn download_managed_java(
     let archive = root.join(format!("temurin-{major}-{architecture}.{extension}"));
     let partial = root.join(format!("temurin-{major}-{architecture}.{extension}.part"));
     let client = managed_java_download_client(major)?;
+    // Verify the provider's catalog assertion independently against the publisher's release asset.
+    let checksum = client.get(format!("{url}.sha256.txt")).send().and_then(reqwest::blocking::Response::error_for_status)
+        .map_err(|e| format!("Could not verify the Temurin release checksum: {e}"))?;
+    let mut published = String::new();
+    checksum.take(1025).read_to_string(&mut published).map_err(|e| e.to_string())?;
+    if published.len() > 1024 || !published.split_whitespace().next().is_some_and(|hash| hash.eq_ignore_ascii_case(&expected)) {
+        return Err("The Java catalog and Temurin release checksums disagree.".into());
+    }
     let mut response = client
         .get(url)
         .send()
@@ -2249,8 +2283,10 @@ fn list_instances_blocking() -> Result<Vec<InstanceConfig>, String> {
     let mut entries = std::fs::read_dir(folder)
         .map_err(|error| error.to_string())?
         .flatten()
+        .filter(|entry| entry.path().extension().and_then(|extension| extension.to_str()) == Some("json"))
         .collect::<Vec<_>>();
-    entries.sort_by_key(|entry| {
+    // Read a directory entry's timestamp once and preserve the existing newest-first order.
+    entries.sort_by_cached_key(|entry| {
         std::cmp::Reverse(
             entry
                 .metadata()
@@ -2260,17 +2296,10 @@ fn list_instances_blocking() -> Result<Vec<InstanceConfig>, String> {
     });
     let mut instances = Vec::new();
     for entry in entries {
-        if entry
-            .path()
-            .extension()
-            .and_then(|extension| extension.to_str())
-            == Some("json")
-        {
-            if let Ok(bytes) = std::fs::read(entry.path()) {
-                if let Ok(instance) = serde_json::from_slice::<InstanceConfig>(&bytes) {
-                    if instance.visible {
-                        instances.push(instance);
-                    }
+        if let Ok(bytes) = std::fs::read(entry.path()) {
+            if let Ok(instance) = serde_json::from_slice::<InstanceConfig>(&bytes) {
+                if instance.visible {
+                    instances.push(instance);
                 }
             }
         }
@@ -2736,7 +2765,7 @@ async fn toggle_instance_content(
             if pins.iter().any(|pin| {
                 pin.file_name.trim_end_matches(".disabled").eq_ignore_ascii_case(file_name.trim_end_matches(".disabled"))
             }) {
-                return Err("This mod is managed by the shared pack. Open Releases to repair its files.".into());
+                return Err("This mod is pinned to the installed pack release. Change it through a pack update.".into());
             }
             if cosmetics::is_managed_file(&file_name)
                 && cosmetics::set_file_enabled(&config, &file_name, enabled)?
@@ -3078,19 +3107,11 @@ fn open_game_folder() -> Result<(), String> {
 }
 
 fn safe_pack_path(raw: &str) -> Result<std::path::PathBuf, String> {
-    use std::path::Component;
     // Modpacks move between operating systems. Interpret both separator styles
     // and reject Windows drive/stream syntax even when running on Unix.
     let normalized = raw.replace('\\', "/");
     let path = std::path::Path::new(&normalized);
-    if raw.contains(':') || raw.chars().any(char::is_control) || path.is_absolute()
-        || path.components().any(|component| {
-            matches!(
-                component,
-                Component::ParentDir | Component::RootDir | Component::Prefix(_)
-            )
-        })
-    {
+    if normalized.split('/').any(|name| !workspace_player::safe_path_component(name)) {
         return Err(format!("The modpack contains an unsafe path: {raw}"));
     }
     Ok(path.to_path_buf())
@@ -3292,7 +3313,7 @@ fn extract_pack_overrides(
             if relative.is_empty() {
                 continue;
             }
-            let relative = safe_pack_path(relative)?;
+            let relative = safe_pack_path(if entry.is_dir() { relative.strip_suffix('/').unwrap_or(relative) } else { relative })?;
             let target = destination.join(relative);
             if entry.is_dir() {
                 std::fs::create_dir_all(&target).map_err(|error| error.to_string())?;
@@ -3662,7 +3683,7 @@ async fn import_modrinth_modpack(
     project_id: String,
     version_id: String,
 ) -> Result<String, String> {
-    if project_id.trim().is_empty() || version_id.trim().is_empty() {
+    if ![&project_id, &version_id].iter().all(|id| !id.is_empty() && id.len() <= 64 && id.bytes().all(|c| c.is_ascii_alphanumeric())) {
         return Err("That Modrinth modpack selection is invalid.".into());
     }
     let client = reqwest::Client::builder()
@@ -3674,7 +3695,7 @@ async fn import_modrinth_modpack(
         ))
         .build()
         .map_err(|error| error.to_string())?;
-    let version = client
+    let response = client
         .get(format!(
             "https://api.modrinth.com/v2/version/{}",
             version_id.trim()
@@ -3683,10 +3704,11 @@ async fn import_modrinth_modpack(
         .await
         .map_err(|error| format!("Delight could not resolve that Modrinth pack: {error}"))?
         .error_for_status()
-        .map_err(|error| format!("Modrinth rejected that pack version: {error}"))?
-        .json::<ModrinthVersion>()
-        .await
-        .map_err(|error| format!("Modrinth returned invalid pack information: {error}"))?;
+        .map_err(|error| format!("Modrinth rejected that pack version: {error}"))?;
+    let version: ModrinthVersion = catalog_json(response).await?;
+    if version.id != version_id || version.project_id.as_deref() != Some(project_id.as_str()) {
+        return Err("The modpack release no longer matches the selected project.".into());
+    }
     let file = primary_modrinth_file(&version)
         .ok_or("That Modrinth release has no downloadable pack file.")?;
     if !file.filename.to_ascii_lowercase().ends_with(".mrpack") || !allowed_pack_download(&file.url)
@@ -3719,13 +3741,12 @@ async fn import_modrinth_modpack(
     }).await.map_err(|error| error.to_string())??;
     // Keep the canonical project artwork with the instance, including during installation.
     let icon = async {
-        let project: serde_json::Value = client
+        let response = client
             .get(format!("https://api.modrinth.com/v2/project/{}", project_id.trim()))
-            .send().await.ok()?.error_for_status().ok()?.json().await.ok()?;
+            .send().await.ok()?.error_for_status().ok()?;
+        let project: serde_json::Value = catalog_json(response).await.ok()?;
         let url = project["icon_url"].as_str()?.to_string();
-        cache::warm_catalog_artwork(vec![url.clone()]).await;
-        // Validate the source and persist its small URL, not base64 image bytes.
-        cache::get_cached_catalog_artwork(url.clone()).ok().map(|_| url)
+        cache::load_catalog_artwork(url.clone()).await.map(|_| url)
     }.await;
     import_fabric_modpack_path_with_icon(app, &state, pack_path, icon, false)
 }
@@ -3822,7 +3843,7 @@ fn install_fabric_api(config: &InstanceConfig) -> Result<(), String> {
     let loaders = serde_json::to_string(&["fabric"]).map_err(|error| error.to_string())?;
     let game_versions =
         serde_json::to_string(&[config.version.as_str()]).map_err(|error| error.to_string())?;
-    let versions: Vec<ModrinthVersion> = client
+    let response = client
         .get("https://api.modrinth.com/v2/project/fabric-api/version")
         .query(&[
             ("loaders", loaders),
@@ -3832,9 +3853,8 @@ fn install_fabric_api(config: &InstanceConfig) -> Result<(), String> {
         .send()
         .map_err(|error| format!("Fabric API version lookup failed: {error}"))?
         .error_for_status()
-        .map_err(|error| format!("Fabric API version lookup failed: {error}"))?
-        .json()
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| format!("Fabric API version lookup failed: {error}"))?;
+    let versions: Vec<ModrinthVersion> = bounded_blocking_json(response, 4 * 1024 * 1024)?;
     let version = versions
         .iter()
         .filter(|version| version.project_id.as_deref() == Some(FABRIC_API_PROJECT_ID))
@@ -3863,6 +3883,14 @@ fn install_fabric_api(config: &InstanceConfig) -> Result<(), String> {
     {
         return Err("Fabric API metadata returned an untrusted file.".into());
     }
+    let release = &version.version_number;
+    if release.is_empty() || release.len() > 128 || !release.bytes().all(|b| b.is_ascii_alphanumeric() || b".+-_".contains(&b))
+        || release.starts_with('.') || release.ends_with('.') {
+        return Err("Fabric API returned an invalid publisher version.".into());
+    }
+    let publisher_url = format!("https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/{release}/fabric-api-{release}.jar");
+    let published = fabric_library_checksum(&client, &publisher_url, true)?;
+    if !published.eq_ignore_ascii_case(digest) { return Err("Fabric and Modrinth disagree on the Fabric API download.".into()); }
     let download_client = reqwest::blocking::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(15))
         .timeout(std::time::Duration::from_secs(90))
@@ -3989,17 +4017,21 @@ fn execute_content_download_plan(
     end: u8,
     stage: &str,
     assets: bool,
-    content_task: Option<&str>,
+    content_task: Option<(&str, u64)>,
 ) -> Result<(), String> {
     use std::io::{Read, Write};
     let report = |progress: u8, message: String, received: u64, total: u64, speed: u64| {
-        if let Some(id) = content_task {
+        if let Some((id, _)) = content_task {
             content_downloads::progress(app, id, progress, message, received, total, speed);
         } else {
             emit_download(app, instance_id, progress, message, received, total, speed);
         }
     };
+    let file_limit = content_task.map_or(DOWNLOAD_FILE_LIMIT, |(_, size)| size.min(DOWNLOAD_FILE_LIMIT));
+    let restricted = content_task.is_some() || plan.tasks.iter().any(|task| trusted_fabric_artifact_url(&task.url));
+    let redirects = if restricted { reqwest::redirect::Policy::none() } else { reqwest::redirect::Policy::limited(10) };
     let client = reqwest::blocking::Client::builder()
+        .redirect(redirects)
         .connect_timeout(std::time::Duration::from_secs(15))
         .timeout(std::time::Duration::from_secs(10 * 60))
         .user_agent("BloomClient/0.1.0 (https://delightproductions.org)")
@@ -4049,7 +4081,7 @@ fn execute_content_download_plan(
                                 format!("Download failed for {}: {error}", task.label)
                             })?;
                         let total_bytes = response.content_length().unwrap_or(0);
-                        if total_bytes > DOWNLOAD_FILE_LIMIT {
+                        if total_bytes > file_limit {
                             return Err(format!("Download for {} is too large.", task.label));
                         }
                         let temporary = task.destination.with_extension("bloom-part");
@@ -4072,7 +4104,7 @@ fn execute_content_download_plan(
                             file.write_all(&buffer[..count])
                                 .map_err(|error| error.to_string())?;
                             received += count as u64;
-                            if received > DOWNLOAD_FILE_LIMIT {
+                            if received > file_limit {
                                 drop(file);
                                 let _ = std::fs::remove_file(&temporary);
                                 return Err(format!("Download for {} is too large.", task.label));
@@ -4186,7 +4218,7 @@ fn execute_content_download_plan(
             .error_for_status()
             .map_err(|error| format!("Download failed for {}: {error}", task.label))?;
         let total_bytes = response.content_length().unwrap_or(0);
-        if total_bytes > DOWNLOAD_FILE_LIMIT {
+        if total_bytes > file_limit {
             return Err(format!("Download for {} is too large.", task.label));
         }
         let temporary = task.destination.with_extension("bloom-part");
@@ -4209,7 +4241,7 @@ fn execute_content_download_plan(
             file.write_all(&buffer[..count])
                 .map_err(|error| error.to_string())?;
             received += count as u64;
-            if received > DOWNLOAD_FILE_LIMIT {
+            if received > file_limit {
                 drop(file);
                 let _ = std::fs::remove_file(&temporary);
                 return Err(format!("Download for {} is too large.", task.label));
@@ -4257,6 +4289,13 @@ fn execute_content_download_plan(
     Ok(())
 }
 
+fn confirm_catalog_files(title: &str, files: &str) -> Result<(), String> {
+    let choice = rfd::MessageDialog::new().set_title("Review Minecraft content")
+        .set_description(format!("Install these files for {title}?\n\n{files}"))
+        .set_buttons(rfd::MessageButtons::OkCancel).show();
+    if choice == rfd::MessageDialogResult::Ok { Ok(()) } else { Err("__cancelled__".into()) }
+}
+
 fn perform_modrinth_content_install(
     app: &tauri::AppHandle,
     task: &content_downloads::ContentDownload,
@@ -4271,74 +4310,40 @@ fn perform_modrinth_content_install(
     if task.category == "mods" {
         return pack_compatibility::dependencies::catalog::install_catalog(app, task, &config, cancel);
     }
-    let client = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
-        .user_agent(concat!("BloomClient/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|error| error.to_string())?;
-    let (title, file) = {
-        let versions: Vec<ModrinthVersion> = client
-            .get(format!(
-                "https://api.modrinth.com/v2/project/{}/version",
-                task.project_id
-            ))
-            .query(&[
-                (
-                    "game_versions",
-                    serde_json::to_string(&[config.version.as_str()])
-                        .map_err(|error| error.to_string())?,
-                ),
-                ("include_changelog", "false".into()),
-            ])
-            .send()
-            .map_err(|error| format!("Unable to resolve the Modrinth file: {error}"))?
-            .error_for_status()
-            .map_err(|error| format!("Modrinth could not provide compatible content: {error}"))?
-            .json()
-            .map_err(|error| format!("The Modrinth version response is invalid: {error}"))?;
-        let version = versions
-            .iter()
-            .find(|version| version.version_type == "release")
-            .or_else(|| versions.first())
-            .ok_or_else(|| {
-                format!(
-                    "No compatible {content_label} exists for Minecraft {}.",
-                    config.version
-                )
-            })?;
-        let file = primary_modrinth_file(version)
-            .ok_or_else(|| format!("The selected {content_label} has no downloadable file."))?;
-        let project: ModrinthProject = client
-            .get(format!(
-                "https://api.modrinth.com/v2/project/{}",
-                task.project_id
-            ))
-            .send()
-            .map_err(|error| format!("Unable to load the Modrinth project: {error}"))?
-            .error_for_status()
-            .map_err(|error| format!("Modrinth rejected the project request: {error}"))?
-            .json()
-            .map_err(|error| format!("The Modrinth project response is invalid: {error}"))?;
-        (project.title, file.clone())
-    };
+    let reviewed = task.reviewed.as_ref().ok_or("Refresh the catalog before installing this pack.")?;
+    if !valid_modrinth_project_id(&reviewed.version_id) { return Err("Invalid catalog version.".into()); }
+    let client = pack_http_client()?;
+    let response = client.get(format!("https://api.modrinth.com/v2/version/{}", reviewed.version_id))
+        .send().and_then(reqwest::blocking::Response::error_for_status).map_err(|e| e.to_string())?;
+    let version: ModrinthVersion = bounded_blocking_json(response, 4 * 1024 * 1024)?;
+    if version.project_id.as_deref() != Some(task.project_id.as_str()) || !version.game_versions.contains(&config.version) {
+        return Err("This pack does not match the selected project or Minecraft version.".into());
+    }
+    let file = primary_modrinth_file(&version).ok_or("This version has no downloadable file.")?;
+    let digest = file.hashes.get("sha512").ok_or("A verified pack checksum is required.")?;
+    reviewed.verify(&version.id, &file.filename, file.size, digest)?;
+    let title = task.title.clone();
+    if reviewed.sha512.is_none() { confirm_catalog_files(&title, &format!("{}  ({})", file.filename, version.id))?; }
     let destination = std::path::PathBuf::from(&config.directory).join(destination_folder);
     std::fs::create_dir_all(&destination).map_err(|error| error.to_string())?;
-    if std::path::Path::new(&file.filename)
-        .file_name()
-        .and_then(|name| name.to_str())
-        != Some(file.filename.as_str())
-    {
+    if !workspace_player::safe_content_name(&file.filename, ".zip") {
         return Err(format!("Modrinth returned an unsafe {content_label} filename."));
     }
     if !allowed_pack_download(&file.url) {
         return Err("Modrinth returned an untrusted download address.".into());
     }
+    let _edit = workspace_install::updates::edit_lease(&config.id)?;
+    let staging = destination.join(format!(".delight-install-{}", uuid::Uuid::new_v4()));
+    let _cleanup = workspace_install::Pending::create(staging.clone())?;
+    let staged = staging.join(&file.filename);
+    let target = destination.join(&file.filename);
+    if target.try_exists().map_err(|e| e.to_string())? { return Err("A pack with this filename is already installed.".into()); }
     let downloads = mc_launcher_core::net::download::DownloadPlan {
         tasks: vec![mc_launcher_core::net::download::DownloadTask {
-            url: file.url,
-            destination: destination.join(&file.filename),
+            url: file.url.clone(),
+            destination: staged.clone(),
             checksum: file.hashes.get("sha1").cloned().map(mc_launcher_core::net::download::Checksum::Sha1),
-            label: file.filename,
+            label: file.filename.clone(),
         }],
     };
     execute_content_download_plan(
@@ -4350,8 +4355,14 @@ fn perform_modrinth_content_install(
         99,
         &format!("Installing {title}"),
         false,
-        Some(&task.id),
+        Some((&task.id, file.size)),
     )?;
+    if std::fs::metadata(&staged).map_err(|e| e.to_string())?.len() != file.size ||
+        !content_transfer::hash(&staged)?.eq_ignore_ascii_case(digest) {
+        return Err("The pack does not match the reviewed file.".into());
+    }
+    // Both paths are on the same volume. Linking publishes only to a previously unused name.
+    std::fs::hard_link(staged, target).map_err(|e| format!("Could not install the pack without replacing an existing file: {e}"))?;
     Ok(title)
 }
 
@@ -4365,6 +4376,7 @@ fn install_modrinth_content(
     title: String,
     version: String,
     icon_url: Option<String>,
+    reviewed: Option<content_downloads::ReviewedFile>,
 ) -> Result<content_downloads::QueueSnapshot, String> {
     let config = load_instance(&instance_id)?;
     catalog_category(&category)?;
@@ -4382,15 +4394,7 @@ fn install_modrinth_content(
         return Err("That Modrinth project ID is invalid.".into());
     }
 
-    let icon_url = icon_url.filter(|value| {
-        value.len() <= 2048
-            && url::Url::parse(value)
-                .ok()
-                .filter(|url| url.scheme() == "https")
-                .and_then(|url| url.host_str().map(str::to_owned))
-                .map(|host| host == "cdn.modrinth.com" || host.ends_with(".modrinth.com"))
-                .unwrap_or(false)
-    });
+    let icon_url = icon_url.filter(|value| value.len() <= 2048 && cache::trusted_catalog_artwork_url(value));
     let mut queue = state.content_install_queue.lock().map_err(|_| "The content queue is busy.")?;
     if queue.contains(&instance_id, &project_id, &category) { return Ok(queue.snapshot()); }
     let task = content_downloads::ContentDownload {
@@ -4398,6 +4402,7 @@ fn install_modrinth_content(
         instance_id,
         instance_name: config.name,
         project_id,
+        reviewed,
         category,
         title: title.chars().take(160).collect(),
         version: version.chars().take(100).collect(),
@@ -4487,9 +4492,10 @@ fn extract_natives_cached(libraries: &[mc_launcher_core::core::version::Library]
     Ok(destination)
 }
 
-fn fabric_library_sha1(
+fn fabric_library_checksum(
     client: &reqwest::blocking::Client,
     artifact_url: &str,
+    sha512: bool,
 ) -> Result<String, String> {
     use std::io::Read;
 
@@ -4497,25 +4503,26 @@ fn fabric_library_sha1(
         return Err("Fabric returned an untrusted library location.".into());
     }
     let mut checksum_url = reqwest::Url::parse(artifact_url).map_err(|error| error.to_string())?;
-    checksum_url.set_path(&format!("{}.sha1", checksum_url.path()));
+    let (suffix, length) = if sha512 { ("sha512", 128) } else { ("sha1", 40) };
+    checksum_url.set_path(&format!("{}.{suffix}", checksum_url.path()));
     let response = client
         .get(checksum_url)
         .send()
         .map_err(|error| format!("Fabric library checksum lookup failed: {error}"))?;
     if !response.status().is_success()
         || !trusted_fabric_artifact_url(response.url().as_str())
-        || response.content_length().is_some_and(|length| length > 128)
+        || response.content_length().is_some_and(|length| length > 256)
     {
         return Err("Fabric returned an invalid library checksum response.".into());
     }
     let mut text = String::new();
     response
-        .take(129)
+        .take(257)
         .read_to_string(&mut text)
         .map_err(|error| error.to_string())?;
     let checksum = text.trim();
-    if !valid_pack_digest(checksum, 40) || text.len() > 128 {
-        return Err("Fabric returned an invalid library SHA-1 checksum.".into());
+    if !valid_pack_digest(checksum, length) || text.len() > 256 {
+        return Err("Fabric returned an invalid library checksum.".into());
     }
     Ok(checksum.to_ascii_lowercase())
 }
@@ -4566,7 +4573,7 @@ fn fabric_profile_artifacts(
     }
     let libraries = profile["libraries"]
         .as_array()
-        .filter(|libraries| !libraries.is_empty())
+        .filter(|libraries| !libraries.is_empty() && libraries.len() <= 64)
         .ok_or("Fabric did not return any loader libraries.")?;
     let mut artifacts = Vec::with_capacity(libraries.len());
     for library in libraries {
@@ -4592,6 +4599,15 @@ fn fabric_profile_artifacts(
                     })
             })
             .ok_or("Fabric returned an invalid library coordinate.")?;
+        let coordinate_parts: Vec<_> = name.split(':').collect();
+        let recognized = match coordinate_parts.as_slice() {
+            ["net.fabricmc", "fabric-loader", v] => *v == loader_version,
+            ["net.fabricmc", "intermediary", v] => *v == minecraft_version,
+            ["net.fabricmc", "sponge-mixin" | "tiny-remapper" | "access-widener" | "tiny-mappings-parser", _] => true,
+            ["org.ow2.asm", "asm" | "asm-analysis" | "asm-commons" | "asm-tree" | "asm-util" | "asm-all", _] => true,
+            _ => false,
+        };
+        if !recognized { return Err("The Fabric profile requested an unrecognized loader library.".into()); }
         let repository = library["url"]
             .as_str()
             .filter(|repository| trusted_fabric_repository(repository))
@@ -4634,7 +4650,7 @@ fn plan_fabric_profile_downloads(
         .map_err(|error| error.to_string())?;
     let mut tasks = Vec::with_capacity(artifacts.len());
     for (label, path, url) in artifacts {
-        let checksum = fabric_library_sha1(&client, &url)?;
+        let checksum = fabric_library_checksum(&client, &url, false)?;
         tasks.push(mc_launcher_core::net::download::DownloadTask {
             url,
             destination: minecraft_dir.join("libraries").join(path),
@@ -4803,7 +4819,7 @@ fn java_selection_key(config: &InstanceConfig, required: u32) -> String {
     if config.featured_pack.is_some() {
         return format!("featured-java-v2:{required}:{}:{}", config.java, std::env::consts::ARCH);
     }
-    format!("java-v1:{required}:{}:{}", config.java, std::env::consts::ARCH)
+    format!("java-v2:{required}:{}:{}", config.java, std::env::consts::ARCH)
 }
 fn cached_selected_java(config: &InstanceConfig, required: u32) -> Option<std::path::PathBuf> {
     let receipt = cache::read_json::<launch_cache::Receipt>("launch-java", &java_selection_key(config, required), None)?;
@@ -4979,7 +4995,7 @@ async fn launch_minecraft(
                 &instance_id,
                 "error",
                 0,
-                format!("Could not restore this instance’s pack folders: {error}"),
+                error,
             );
             if let Ok(mut value) = active.lock() {
                 *value = false;
@@ -5380,14 +5396,16 @@ pub fn run() {
     };
     builder
         .setup(|app| {
+            #[cfg(windows)]
+            character_preview_window::listen(app.handle());
             #[cfg(desktop)]
             player_links::listen(app.handle())?;
             use tauri::{
                 menu::{Menu, MenuItem},
                 tray::TrayIconBuilder,
             };
-            let show = MenuItem::with_id(app, "show", "Show Delight Client", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Quit Delight Client", true, None::<&str>)?;
+            let show = MenuItem::with_id(app, "show", "Show Delight Launcher", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit Delight Launcher", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
             let mut tray = TrayIconBuilder::new()
                 .menu(&menu)
@@ -5410,6 +5428,7 @@ pub fn run() {
         })
         .invoke_handler(social::partner::restrict_commands(tauri::generate_handler![
             social::partner::partner_session,
+            social::partner::character_preview_minimized,
             social::partner::open_partner_studio,
             social::partner::close_inactive_partner_windows,
             social::partner::partner_request,
@@ -5428,6 +5447,8 @@ pub fn run() {
             cache::get_cached_thumbnail,
             cache::save_cached_thumbnail,
             cache::get_cached_catalog_artwork,
+            cache::load_catalog_artwork,
+            cache::get_cloak_artwork,
             cosmetics::cosmetics_request,
             cosmetics::get_cosmetics_preferences,
             cosmetics::set_cosmetics_preferences,
@@ -5537,7 +5558,6 @@ pub fn run() {
             modpack_sharing::revoke_pack_member,
             modpack_sharing::invalidate_pack_invite,
             modpack_sharing::list_pack_channel_memberships,
-            modpack_sharing::apply_pack_channel_update,
             install_modrinth_content,
             content_downloads::get_content_downloads,
             content_downloads::cancel_content_download,
@@ -5548,6 +5568,7 @@ pub fn run() {
             init_onboarding_storage,
             exit_application,
             reserve_launcher_update,
+            launcher_update::check_launcher_update,
             get_minecraft_launch_status,
             get_minecraft_process_running,
             cancel_minecraft_launch,
@@ -5557,6 +5578,7 @@ pub fn run() {
             get_saved_minecraft_profile,
             get_minecraft_skin,
             wardrobe::get_minecraft_wardrobe,
+            minecraft_news::get_minecraft_news,
             wardrobe::set_official_cape,
             wardrobe::import_locker_skin,
             wardrobe::import_skin_by_username,
@@ -5606,7 +5628,7 @@ pub fn run() {
             social::social_sign_out
         ]))
         .run(context)
-        .expect("error while running Delight Client");
+        .expect("error while running Delight Launcher");
 }
 
 #[cfg(test)]
@@ -5664,6 +5686,10 @@ mod tests {
     #[test]
     fn modpack_paths_stay_inside_the_instance() {
         assert!(safe_pack_path("mods/example.jar").is_ok());
+        assert!(safe_pack_path("config/.settings/a.json").is_ok());
+        for name in ["mods./example.jar", "mods /example.jar", "config/AUX.txt", "config//file"] {
+            assert!(safe_pack_path(name).is_err(), "{name}");
+        }
         assert!(safe_pack_path("../outside.jar").is_err());
         assert!(safe_pack_path("C:\\outside.jar").is_err());
         assert!(safe_pack_path("C:/outside.jar").is_err());

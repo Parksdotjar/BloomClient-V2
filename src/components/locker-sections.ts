@@ -1,7 +1,7 @@
 import {
   BackpackIcon, BaseballCapIcon, FeatherIcon, FlagIcon, PersonArmsSpreadIcon,
   StackIcon, StorefrontIcon, TShirtIcon, UsersIcon,
-} from "@phosphor-icons/react";
+} from "../launcher-icons";
 
 export const shopCategories = [
   { label: "Cloaks", icon: StackIcon },

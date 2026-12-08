@@ -1,6 +1,6 @@
 import { useEffect, useState, type ComponentType } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowCounterClockwiseIcon as RotateCcw } from "@phosphor-icons/react";
+import { ArrowCounterClockwiseIcon as RotateCcw } from "../launcher-icons";
 import { catalogFilterLabel, type CatalogFilters } from "../services/catalog-filters";
 
 type Choices = { categories: string[]; loaders: string[]; versions: string[] };

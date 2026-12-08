@@ -78,7 +78,9 @@ public final class EmoteWheelScreen extends Screen {
         }
         graphics.drawCenteredTextWithShadow(textRenderer,EmoteCatalog.entries().isEmpty()?"No emotes":BloomEmotes.isActive()?"Stop":"Emotes",cx,cy-4,0xFFF4F1F3);
         graphics.drawCenteredTextWithShadow(textRenderer,(page+1)+" / "+pages(),cx,cy+radius+9,0xFFBBBBBB);
-        graphics.drawCenteredTextWithShadow(textRenderer,"C: Auto camera "+(EmoteSettings.autoThirdPerson?"on":"off"),cx,cy+radius+23,0xFFBBBBBB);
+        String options = "C: Auto camera " + (EmoteSettings.autoThirdPerson ? "on" : "off")
+            + "   V: Share emotes " + (EmoteSettings.multiplayer ? "on" : "off");
+        graphics.drawCenteredTextWithShadow(textRenderer,options,cx,cy+radius+23,0xFFBBBBBB);
     }
     @Override public boolean mouseClicked(Click click,boolean doubled){
         if(BloomEmotes.key.matchesMouse(click))return true;
@@ -105,6 +107,7 @@ public final class EmoteWheelScreen extends Screen {
         if(BloomEmotes.key.matchesKey(input))return true; // Ignore hold-key repeat.
         if(code>=InputUtil.GLFW_KEY_1&&code<=InputUtil.GLFW_KEY_8){choose(code-InputUtil.GLFW_KEY_1);return true;}
         if(code==InputUtil.GLFW_KEY_C){EmoteSettings.toggleCamera();return true;}
+        if(code==InputUtil.GLFW_KEY_V){EmoteSettings.toggleMultiplayer();return true;}
         if(code==InputUtil.GLFW_KEY_LEFT||code==InputUtil.GLFW_KEY_RIGHT||code==InputUtil.GLFW_KEY_UP||code==InputUtil.GLFW_KEY_DOWN){navigate(code==InputUtil.GLFW_KEY_RIGHT||code==InputUtil.GLFW_KEY_DOWN?1:-1);return true;}
         if(code==InputUtil.GLFW_KEY_PAGE_UP||code==InputUtil.GLFW_KEY_PAGE_DOWN){page=Math.floorMod(page+(code==InputUtil.GLFW_KEY_PAGE_DOWN?1:-1),pages());selected=-1;return true;}
         if(code==InputUtil.GLFW_KEY_ENTER){if(selected>=0)choose(selected);else{BloomEmotes.stopLocal();dismiss();}return true;}

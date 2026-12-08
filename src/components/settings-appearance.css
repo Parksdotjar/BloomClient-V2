@@ -1,0 +1,121 @@
+.desktop-redesign .settings-content .setting-row > .segmented-control { width: 100%; }
+.desktop-redesign .settings-content .setting-row > .appearance-accent-controls {
+  display: flex;
+  width: fit-content;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.settings-content .appearance-accent-controls .select-wrap {
+  flex: 0 1 110px;
+  width: 110px;
+  min-width: 0;
+}
+
+.desktop-redesign .settings-content .settings-group .appearance-presets .setting-row > .select-wrap {
+  width: max-content;
+  min-width: min(110px, 100%);
+  max-width: min(100%, 26ch);
+}
+
+/* Use the same footprint for palette, canvas and cosmetic colors, including the editor. */
+:root {
+  --hex-control-width: 124px;
+  --hex-control-height: 30px;
+}
+
+.desktop-redesign .appearance-color-chip:not(.rainbow-trigger) {
+  display: inline-grid;
+  grid-template-columns: 18px 7ch auto;
+  align-items: center;
+  justify-content: center;
+  justify-self: end;
+  flex: none;
+  box-sizing: border-box;
+  width: var(--hex-control-width);
+  max-width: 100%;
+  min-width: 0;
+  height: var(--hex-control-height);
+  padding: 0 6px;
+  gap: 6px;
+  border: 1px solid var(--settings-control-border);
+  border-radius: 7px;
+  background: var(--settings-control);
+  color: var(--text);
+  box-shadow: none;
+  font: 14px/1 Consolas, ui-monospace, monospace;
+  white-space: nowrap;
+}
+
+.desktop-redesign .appearance-color-chip:not(.rainbow-trigger):hover {
+  border-color: var(--muted);
+}
+
+.desktop-redesign .appearance-color-chip:not(.rainbow-trigger) > span {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border: 1px solid var(--settings-control-border);
+  border-radius: 4px;
+}
+
+.desktop-redesign .appearance-color-chip:not(.rainbow-trigger)::after {
+  content: "HEX" / "";
+  color: var(--muted);
+  font: 10px/1 var(--interface-font, "Segoe UI"), sans-serif;
+}
+
+.desktop-redesign .appearance-options .setting-commit-slider {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 56px;
+  align-items: start;
+  gap: 15px;
+  width: 100%;
+}
+
+.appearance-options .size-track {
+  min-width: 0;
+}
+
+.desktop-redesign .appearance-options .size-track input {
+  height: 30px;
+}
+
+.desktop-redesign .appearance-options .setting-commit-slider .select-wrap {
+  width: 100%;
+}
+
+.desktop-redesign .settings-group .setting-commit-slider .select-trigger {
+  justify-content: center;
+  min-height: 30px;
+  padding: 2px 3px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.desktop-redesign .appearance-options .setting-commit-slider .select-trigger > svg {
+  display: none;
+}
+
+.desktop-redesign .appearance-options .setting-commit-slider .select-value {
+  flex: none;
+  text-align: center;
+}
+
+.desktop-redesign .appearance-options .appearance-extra {
+  margin: 8px 0 0;
+  border-top: 1px solid var(--settings-border);
+}
+
+.desktop-redesign .appearance-options .appearance-extra > summary {
+  gap: 8px;
+  padding: 8px 2px;
+  min-height: 34px;
+  font-weight: 500;
+}
+
+.desktop-redesign .appearance-options .character-motion-setting {
+  justify-content: flex-end;
+}

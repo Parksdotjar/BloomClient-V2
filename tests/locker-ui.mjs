@@ -12,6 +12,8 @@ await page.addInitScript(() => {
   const profile = { id: "fixture-account", name: "Wardrobe Test" };
   const otherProfile = { id: "other-account", name: "Other player" };
   let activeProfile = profile;
+  const now = Date.now.bind(Date);
+  Date.now = () => now() + (window.lockerTest?.elapsed ?? 0);
   localStorage.setItem("bloom-profile", JSON.stringify(profile));
   localStorage.setItem("bloom-onboarding-complete-v1", "complete");
   localStorage.setItem("bloom-settings", JSON.stringify({ theme: "oled", accent: "#f24f54", animations: true, buttonPressDuration: 0 }));
@@ -23,6 +25,22 @@ await page.addInitScript(() => {
   const capeCanvas = document.createElement("canvas"); capeCanvas.width = 64; capeCanvas.height = 32;
   capeCanvas.getContext("2d").drawImage(canvas, 0, 0);
   const capeTexture = capeCanvas.toDataURL();
+  function banner(width, height, margin) {
+    const image = document.createElement("canvas");
+    image.width = width;
+    image.height = height;
+    const paint = image.getContext("2d");
+    paint.fillStyle = "white";
+    paint.fillRect(0, 0, width, height);
+    const art = paint.createLinearGradient(0, 0, width, 0);
+    art.addColorStop(0, "#cc641f");
+    art.addColorStop(1, "#ea9a32");
+    paint.fillStyle = art;
+    paint.fillRect(0, margin, width, height - 2 * margin);
+    return image.toDataURL();
+  }
+  const wideBanner = banner(960, 540, 78);
+  const tallBanner = banner(170, 430, 0);
   const cloaks = Array.from({ length: 3 }, (_, i) => ({ id: `cloak-${i}`, name: i === 0 ? "Beta Cape" : `Cloak ${i}`, textureUrl: capeTexture, textureRevision: "1" }));
   cloaks[0].partner = { id: "00000000000000000000000000000001", name: "Juniper" };
   cloaks[1].partner = { id: "00000000000000000000000000000002", name: "PrivatePartner" };
@@ -31,6 +49,7 @@ await page.addInitScript(() => {
     currentSkin: { id: "current", name: "Current skin", texture, variant: "slim" },
     skins: Array.from({ length: 10 }, (_, i) => { ctx.fillStyle = `rgb(${i+1},0,0)`; ctx.fillRect(0, 0, 1, 1); return {id:`skin-${i}`, name:`Saved skin ${i}`, texture:canvas.toDataURL(), variant:i === 0 ? "slim" : "classic"}; }),
   };
+  window.artFixture = { banner: wideBanner, avatar: texture };
   const control = window.lockerTest = { calls: [], holds: {}, pending: {}, me: { capeId: "cloak-1", badgeVisible: true }, wardrobe, cloaks,
     release(kind) { this.holds[kind] = false; for (const resolve of this.pending[kind] || []) resolve(); this.pending[kind] = []; } };
   const gate = async kind => { if (control.holds[kind]) await new Promise(resolve => (control.pending[kind] ||= []).push(resolve)); };
@@ -44,13 +63,41 @@ await page.addInitScript(() => {
       if (command === "published_partners") {
         const items = [cloaks[0], cloaks[2]].map(item => ({ ...item, capeId: item.id, type: "cloak" }));
         const partner = { partnerId: cloaks[0].partner.id, handle: "juniper", displayName: "Juniper", bio: "Fixture partner",
-          accent: "#909090", socials: [], coverUrl: null, avatarUrl: null, items, catalog: items.map(item => item.id), featuredId: items[0].id };
-        if (args.lookup === "directory") return { items: "juniper".includes(args.query?.toLowerCase() ?? "") ? [partner] : [], nextCursor: null };
-        if (args.value === partner.handle || args.value === partner.partnerId) return partner;
+          socials: [{ label:"Watch live", url:"https://www.twitch.tv/juniper" }],
+          accent: "#909090", coverUrl: "https://media.test/v1/partners/media/" + (control.newCover ? "c" : "a").repeat(64), coverCrop: { x: 50, y: 50, zoom: 1 }, avatarUrl: "https://media.test/v1/partners/media/" + "b".repeat(64), items, catalog: items.map(item => item.id), featuredId: items[0].id };
+        if (args.lookup === "directory") {
+          await gate("directory");
+          const others = !args.query ? [
+            { ...partner, partnerId: "pine", handle: "pine", displayName: "Pine".repeat(12), coverUrl: tallBanner,
+              coverCrop: { x: -10, y: 120, zoom: 0.4 }, items: items.slice(0, 1), catalog: [items[0].id] },
+            { ...partner, partnerId: "birch", handle: "birch", displayName: "Birch", coverUrl: null, items: [], catalog: [], featuredId: null },
+          ] : args.query === "jun" ? Array.from({length: 23}, (_, i) => ({
+            ...partner, partnerId: "directory-" + i, handle: "jun-" + i, displayName: "Jun Studio " + i,
+          })) : [];
+          const matches = !control.unlisted && "juniper".includes(args.query?.toLowerCase() ?? "");
+          return { items: matches ? [...others, partner] : others, nextCursor: null };
+        }
+        if (args.value === partner.handle || args.value === partner.partnerId) {
+          await gate("profile");
+          return { ...partner, bio: control.revisedBio ?? partner.bio };
+        }
         throw new Error("This partner page is unavailable.");
       }
       if (command === "cosmetics_request") {
-        if (/^\/v1\/(wings|hats)\/(shop|locker)$/.test(args.path)) return { items: [], equipped: null };
+        if (args.path === "/v1/wings/locker") {
+          await gate("wings");
+          if (control.wingsUnavailable) throw new Error("Wings service unavailable");
+        }
+        if (/^\/v1\/(wings|hats)\/(shop|locker)$/.test(args.path)) {
+          const type = args.path.split("/")[2];
+          return { items: control.models?.filter(item => (item.slot === "hat") === (type === "hats")) ?? [], equipped: control.gear?.[type] ?? null };
+        }
+        if (/^\/v1\/(wings|hats)\/equipped$/.test(args.path)) {
+          const type = args.path.split("/")[2];
+          control.gear ??= {};
+          control.gear[type] = args.body.id === null ? null : args.body;
+          return { equipped: control.gear[type] };
+        }
         if (args.path === "/v1/capes/shop") return { items: structuredClone(cloaks).filter(cape => cape.id !== "cloak-1").map(cape => ({...cape, owned:cape.id !== "cloak-2" || control.claimed})), featuredId:cloaks[0]?.id };
         if (args.path === "/v1/capes/claim") {control.claimed=true;return null;}
         if (args.path === "/v1/capes/redeem") {
@@ -97,25 +144,165 @@ const shot = async name => { if (output) await page.locator(".locker-workspace")
 const nav = async name => { await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name, exact: true }).click(); };
 const lockerTab = name => page.getByRole("navigation",{name:"Locker categories"}).getByRole("button", { name, exact: true });
 const tab = name => lockerTab(name).click();
+const expirePanels = () => page.evaluate(() => { window.lockerTest.elapsed = (window.lockerTest.elapsed ?? 0) + 130_000; });
 const hold = kind => page.evaluate(kind => { window.lockerTest.holds[kind] = true; }, kind);
 const waiting = kind => page.waitForFunction(kind => window.lockerTest.pending[kind]?.length, kind);
 const release = kind => page.evaluate(kind => window.lockerTest.release(kind), kind);
 const settle = () => page.waitForTimeout(520);
+async function bannerFillsFrame(card) {
+  const cover = card.locator(".published-cover");
+  const frame = await cover.screenshot({ style: ".published-entry::after, .published-entry-body { visibility: hidden !important; }" });
+  const edgePixels = await page.evaluate(async encoded => {
+    const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    return [[.5,.025],[.5,.975],[.025,.5],[.975,.5]].map(([x,y]) =>
+      Array.from(ctx.getImageData(Math.floor(x*canvas.width), Math.floor(y*canvas.height), 1, 1).data));
+  }, frame.toString("base64"));
+  return edgePixels.every(([r,g,b]) => r > 150 && r > g && g > b + 30);
+}
 try {
-  await page.goto(url); await nav("Locker");
+  const pictureReads = [];
+  await page.route("https://media.test/**", async route => {
+    const address = route.request().url();
+    pictureReads.push(address);
+    const encoded = await page.evaluate(avatar => window.artFixture[avatar ? "avatar" : "banner"], address.endsWith("b"));
+    await route.fulfill({ contentType: "image/png", headers: { "cache-control": "no-store", "access-control-allow-origin": "*" },
+      body: Buffer.from(encoded.split(",")[1], "base64") });
+  });
+  await page.goto(url);
+  await hold("wings");
+  await page.evaluate(()=>{window.lockerTest.wingsUnavailable=true;});
+  await nav("Locker");
   await page.getByRole("heading",{name:"Equipped look"}).waitFor();
   await page.getByRole("button",{name:"Delight cloak Cloak 1"}).waitFor();
+  await waiting("wings");
+  const equippedCharacter=page.getByRole("complementary",{name:"Equipped character"});
+  await equippedCharacter.locator("canvas").first().waitFor();
+  await page.getByRole("button",{name:"Wings Loading…",exact:true}).waitFor();
+  await release("wings");
+  await page.getByRole("button",{name:"Wings Unavailable",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Back Unavailable",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Skin Current skin",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Hat None equipped",exact:true}).waitFor();
+  const wardrobeCalls=()=>page.evaluate(()=>window.lockerTest.calls.filter(c=>c.command==="get_minecraft_wardrobe").length);
+  const beforeRetry=await wardrobeCalls();
+  await page.evaluate(()=>{window.lockerTest.wingsUnavailable=false;});
+  await page.getByRole("button",{name:"Retry unavailable slots"}).click();
+  await page.getByRole("button",{name:"Wings None equipped",exact:true}).waitFor();
+  assert.equal(await wardrobeCalls(),beforeRetry,"Retry preserves the loaded wardrobe");
+  const modelReads = () => page.evaluate(() => window.lockerTest.calls.filter(call => /\/(wings|hats)\/locker$/.test(call.args?.path)).length);
+  const seen = await modelReads();
+  for (const category of ["Wings", "Back", "Hats", "Skins", "Minecraft capes", "Equipped look"]) await tab(category);
+  assert.equal(await modelReads(), seen, "Warm model shelves share the Equipped look reads");
+  assert.equal(await wardrobeCalls(), beforeRetry, "Skin previews share the same warm wardrobe");
   await shot("equipped-look");
   await tab("Partners");
   const directory = page.getByRole("region", { name: "Partner directory" });
-  await directory.getByRole("button", { name: "View Juniper's partner page" }).waitFor();
-  assert.ok(await directory.locator(".published-entry-sample img").evaluate(el => el.naturalWidth > 0), "Directory card displays published cloak artwork");
+  const entry = name => directory.locator('[data-partner-handle="' + name + '"]:not(.partner-outgoing)');
+  const partnerCard = entry("juniper");
+  await partnerCard.waitFor();
+  const layouts = directory.getByRole("group", { name: "Partner directory layout" });
+  const rows = layouts.getByRole("button", { name: "Rows", exact: true });
+  const grid = layouts.getByRole("button", { name: "Grid", exact: true });
+  for (const button of [rows, grid]) {
+    assert.equal(await button.innerText(), "");
+    assert.equal(await button.locator("svg").count(), 1);
+  }
+  assert.equal(await rows.getAttribute("aria-pressed"), "true");
+  const reloadBox = await directory.getByRole("button", { name: "Refresh partners" }).boundingBox();
+  const switchBox = await layouts.boundingBox();
+  assert.ok(switchBox.x >= reloadBox.x + reloadBox.width && Math.abs(switchBox.y - reloadBox.y) <= 2);
+  await grid.focus();
+  await grid.press("Space");
+  assert.equal(await grid.getAttribute("aria-pressed"), "true");
+  const cards = directory.locator(".published-entry");
+  const positions = await cards.evaluateAll(nodes => nodes.slice(0, 3).map(node => {
+    const { x, y } = node.getBoundingClientRect(); return { x, y };
+  }));
+  assert.equal(positions.length, 3);
+  assert.ok(positions.every(p => Math.abs(p.y - positions[0].y) < 1));
+  assert.ok(positions[0].x < positions[1].x && positions[1].x < positions[2].x);
+  assert.ok(await partnerCard.evaluate(card => {
+    const cover = card.querySelector(".published-cover").getBoundingClientRect();
+    const caption = card.querySelector(".published-entry-body").getBoundingClientRect();
+    return Math.abs(cover.height - card.clientHeight) < 1 && Math.abs(cover.width - card.clientWidth) < 1 &&
+      caption.top >= cover.top && caption.bottom <= cover.bottom + 1 &&
+      getComputedStyle(card, "::after").backgroundImage.includes("linear-gradient");
+  }), "Grid uses the full banner behind the caption and its fade");
+  await shot("partner-directory-grid");
+  await partnerCard.click();
+  const twitch = page.getByRole("button", { name:"Watch live · Twitch" });
+  await twitch.locator("img").evaluate(img => img.decode());
+  assert.match(await twitch.locator("img").getAttribute("src"), /social-twitch\.tv\.png$/);
+  assert.equal(await twitch.innerText(), "");
+  await twitch.click();
+  assert.ok(await page.evaluate(() => window.lockerTest.calls.some(call =>
+    call.command === "plugin:opener|open_url" && call.args.url === "https://www.twitch.tv/juniper")));
+  await page.getByRole("button", { name: "Copy partner link" }).press("Escape");
+  await grid.waitFor();
+  assert.equal(await grid.getAttribute("aria-pressed"), "true");
+  await partnerCard.locator(".published-avatar img").evaluate(image => image.decode());
+  assert.equal(pictureReads.length, 2, "Directory and profile reuse the same two no-store images");
+  const directoryReads = () => page.evaluate(() => window.lockerTest.calls.filter(call => call.command === "published_partners" && call.args.lookup === "directory").length);
+  assert.equal(await directoryReads(), 1, "A warm return does not re-fetch Partner rows");
+  await rows.click();
+  for (const [name, count] of [["juniper", "2 cosmetics"], ["pine", "1 cosmetic"], ["birch", "0 cosmetics"]]) {
+    assert.equal(await entry(name).getByText(count, { exact: true }).count(), 1);
+    assert.equal(await entry(name).locator("img:not(.published-cover img, .published-avatar img),canvas").count(), 0,
+      "Directory card does not load individual cosmetic artwork");
+  }
+  for (const width of [900, 1440]) {
+    await page.setViewportSize({ width, height: 1000 });
+    for (const name of ["juniper", "pine", "birch"]) {
+      const card = entry(name);
+      const size = await card.boundingBox();
+      assert.ok(size.width / size.height > 2.5, "Wide banner row at " + width);
+      assert.ok(Math.abs(size.width - (await directory.locator(".published-directory-grid").boundingBox()).width) <= 1);
+      assert.equal(await card.locator(".published-entry-chevron").count(), 1);
+      assert.ok(await card.evaluate(el => parseFloat(getComputedStyle(el).borderTopLeftRadius) > 0 &&
+        el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1), "Card contents fit at " + width);
+      if (name !== "birch") {
+        await card.locator(".published-cover img").evaluate(img => img.decode());
+        await card.scrollIntoViewIfNeeded();
+        assert.ok(await bannerFillsFrame(card), "Banner reaches all four edges for " + name + " at " + width);
+      }
+    }
+  }
+  assert.equal(await partnerCard.locator(".published-entry-label small").innerText(), "Fixture partner");
+  await shot("partner-directory");
   assert.equal(await directory.getByText("PrivatePartner").count(), 0, "Only publicly listed creations populate the directory");
   await directory.getByRole("textbox", { name: "Search partners" }).fill("Jun");
-  await directory.getByRole("button", { name: "View Juniper's partner page" }).click();
-  await page.getByRole("heading", { name: "Juniper" }).waitFor();
+  await directory.getByRole("button", { name: "View Jun Studio 22's partner page" }).waitFor();
+  const scrollOffset = () => partnerCard.evaluate(card => {
+    for (let p = card.parentElement; p; p = p.parentElement)
+      if (p.scrollHeight > p.clientHeight && /auto|scroll/.test(getComputedStyle(p).overflowY)) return p.scrollTop;
+    return document.scrollingElement.scrollTop;
+  });
+  await partnerCard.scrollIntoViewIfNeeded();
+  const directoryScroll = await scrollOffset();
+  assert(directoryScroll > 0, "Fixture opens a partner below the fold");
+  await partnerCard.focus();
+  await expirePanels();
+  await hold("profile");
+  await partnerCard.press("Enter");
+  await waiting("profile");
+  assert.ok(await page.getByRole("heading", { name: "Juniper" }).isVisible(), "Reopened profile is usable during revalidation");
+  assert.equal(await page.getByText("Loading partner page…").count(), 0);
+  await page.evaluate(() => { window.lockerTest.revisedBio = "Updated public bio"; });
+  await release("profile");
+  await page.getByText("Updated public bio",{exact:true}).waitFor();
   await shot("partner-collection");
   const published = page.getByRole("region", { name: "Partner collection" });
+  const profileCover = published.locator(".published-cover");
+  await profileCover.locator(".changed-value-current img").evaluate(image => image.decode());
+  assert.ok(await profileCover.evaluate(frame => {
+    const image = frame.querySelector(".changed-value-current img");
+    return image.offsetWidth === frame.clientWidth && image.offsetHeight === frame.clientHeight;
+  }), "The expanded banner applies the saved crop inside its visible frame");
   assert.equal(await published.locator(".published-selection,canvas").count(),0,"Landing shows a lightweight gallery");
   assert.ok(await published.locator(".published-catalog button").first().evaluate(card => card.clientWidth >= 215));
   await published.getByRole("button", { name: "Beta Cape", exact: true }).click();
@@ -141,9 +328,11 @@ try {
   assert.equal(await page.evaluate(() => window.lockerTest.me.capeId), "cloak-2");
   await published.getByRole("button", { name: "Unequip" }).click();
   await page.waitForFunction(() => window.lockerTest.me.capeId === null);
+  await expirePanels();
   await page.evaluate(() => { window.lockerTest.me.capeId="cloak-2"; window.dispatchEvent(new Event("focus")); });
   await published.getByRole("button", { name: "Unequip" }).waitFor();
   await published.getByRole("button",{name:"Try on",exact:true}).click();
+  await expirePanels();
   await hold("me"); await page.evaluate(() => window.dispatchEvent(new Event("focus"))); await waiting("me");
   const switchAccount = async (from,to) => {
     await page.getByRole("button",{name:"Account: "+from,exact:true}).click();
@@ -156,8 +345,24 @@ try {
   await switchAccount("Other player","Wardrobe Test");
   await published.getByRole("button",{name:"Unequip",exact:true}).click();
   await page.waitForFunction(() => window.lockerTest.me.capeId === null);
+  await expirePanels();
+  await hold("directory");
   await page.getByRole("button", { name: "Back to partners" }).click();
+  await waiting("directory");
   assert.equal(await directory.getByRole("textbox", { name: "Search partners" }).inputValue(), "Jun");
+  assert.ok(await partnerCard.isVisible(), "Back restores the cached result before the network responds");
+  assert.equal(await partnerCard.evaluate(el => el === document.activeElement), true);
+  assert.ok(Math.abs(await scrollOffset() - directoryScroll) <= 1, "Restores the same scroll position");
+  await page.evaluate(() => { window.lockerTest.unlisted = true; });
+  await release("directory");
+  await partnerCard.waitFor({state:"detached"});
+  await expirePanels();
+  await hold("directory");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await waiting("directory");
+  assert.ok(await directory.getByRole("button", { name: "View Jun Studio 22's partner page" }).isVisible(), "Focus refresh keeps current results on screen");
+  assert.equal(await partnerCard.count(), 0, "Unlisted partner stays removed");
+  await release("directory");
   await tab("Shop");
   await page.getByRole("button", { name: "Preview Beta Cape", exact: true }).click();
   const inspector = page.getByRole("article", { name: "Beta Cape" });
@@ -203,6 +408,7 @@ try {
   await page.waitForFunction(() => window.lockerTest.me.capeId === "cloak-1");
   await inventorySearch.fill("");
   await settle();
+  await expirePanels();
   await nav("Home"); await hold("me"); await nav("Locker"); await tab("Cloaks"); await waiting("me");
   await shot("before-account-ready");
 
@@ -214,9 +420,11 @@ try {
   const firstCard = page.locator(".locker-cape").first();
   const previousWrites = await page.evaluate(() => window.lockerTest.calls.filter(c => c.args?.path === "/v1/capes/equipped").length);
   await hold("equip");
+  const galleryPlayer = await page.locator(".locker-skin-preview canvas").elementHandle();
   const wearFirst = firstCard.getByRole("button", { name: "Wear Beta Cape", exact: true });
   await wearFirst.click();
-  assert.equal(await page.locator(".cloak-gallery canvas").count(),0,"Quick Wear does not allocate a player renderer");
+  assert.equal(await page.locator(".cloak-gallery canvas").count(),1);
+  assert.ok(await galleryPlayer.evaluate(canvas => canvas.isConnected), "Quick Wear reuses the gallery's skin preview");
   await page.getByRole("button",{name:"Wear Cloak 2",exact:true}).click();
   await wearFirst.click();
   assert.equal(await wearFirst.getAttribute("aria-pressed"),"true");
@@ -312,10 +520,51 @@ try {
     assert.equal(await page.locator(".locker-cape-identity").first().evaluate(el => getComputedStyle(el).opacity),"1");
   }
   await page.setViewportSize({ width: 900, height: 900 });
-  for (const category of ["Cloaks", "Minecraft capes", "Skins"]) {
+  for (const category of ["Cloaks", "Minecraft capes", "Skins", "Wings", "Back", "Hats"]) {
     await tab(category); await settle();
+    await page.locator('.locker-skin-preview canvas[data-ready="true"][data-skin="true"]').waitFor();
     assert.ok(await page.locator(".locker-workspace").evaluate(el => el.scrollWidth <= el.clientWidth), `${category} fits the compact viewport`);
   }
+  await expirePanels();
+  const models = await page.evaluate(async () => {
+    const { entries } = await (await fetch("./delight-wings/catalog.json")).json();
+    window.lockerTest.models = entries.map(item => ({ ...item, owned: true }));
+    return entries;
+  });
+  await tab("Equipped look");
+  for (const model of models) {
+    const type = model.slot === "hat" ? "hats" : "wings";
+    await tab(model.slot === "hat" ? "Hats" : model.slot === "back" ? "Back" : "Wings");
+    await page.getByRole("button", { name: "Wear " + model.name, exact: true }).click();
+    const detail = page.getByRole("complementary", { name: model.name + " preview" });
+    await detail.locator('canvas[data-ready="true"][data-skin="true"]').waitFor();
+    const chips = detail.locator(".appearance-color-chip");
+    assert.equal(await chips.count(), Object.keys(model.defaults).length, model.name + " editable regions");
+    for (const chip of await chips.all()) {
+      const box = await chip.boundingBox();
+      assert.deepEqual([box.width, box.height].map(Math.round), [124, 30]);
+    }
+    await chips.first().click();
+    await page.getByRole("textbox", { name: "Hex color" }).fill("#4C739A");
+    await page.getByRole("button", { name: "Apply color" }).click();
+    await page.waitForFunction(type => Object.values(window.lockerTest.gear[type].colors).includes("#4c739a"), type);
+    await tab("Equipped look");
+    await page.locator(".look-slot").filter({ hasText: model.name }).waitFor();
+    await page.locator('.locker-detail canvas[data-ready="true"][data-skin="true"]').waitFor();
+  }
+  await tab("Shop");
+  await page.getByRole("textbox", { name: "Search Shop" }).fill("");
+  await page.getByRole("button", { name: "Refresh Shop" }).click();
+  await page.getByRole("group", { name: "Shop categories" }).getByRole("button", { name: "Hats", exact: true }).click();
+  const wornHat = await page.evaluate(() => window.lockerTest.gear.hats);
+  const hat = models.find(model => model.revision === wornHat.revision);
+  await page.getByRole("button", { name: "Preview " + hat.name, exact: true }).click();
+  const tryOn = page.getByRole("group", { name: "Preview colors" });
+  await tryOn.locator(".appearance-color-chip").first().click();
+  await page.getByRole("textbox", { name: "Hex color" }).fill("#F0AA28");
+  await page.getByRole("button", { name: "Apply color" }).click();
+  await tryOn.getByText("#F0AA28", { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.lockerTest.gear.hats), wornHat, "Shop try-ons preserve equipped colors");
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.evaluate(() => {
     document.documentElement.dataset.animations = "on";
@@ -403,11 +652,38 @@ try {
   await tab("Cloaks"); await settle();
   await page.evaluate(()=>{window.lockerTest.cloaks.length=3;});
   await page.getByRole("button", { name: "Refresh cloaks" }).click(); await settle();
+  await expirePanels();
   await page.evaluate(() => { window.lockerTest.cloaks[0].name = "Published cape update"; window.dispatchEvent(new Event("focus")); });
   await page.getByRole("button", { name: "Wear Published cape update", exact: true }).waitFor();
   await settle();
   await page.evaluate(() => { window.lockerTest.cloaks[0].name = "Polling cape update"; });
   await page.getByRole("button", { name: "Wear Polling cape update", exact: true }).waitFor({ timeout: 25000 });
+  await page.reload();
+  await nav("Locker"); await tab("Partners");
+  await entry("juniper").locator(".published-avatar img").evaluate(image => image.decode());
+  await entry("juniper").locator(".published-cover img").evaluate(image => image.decode());
+  assert.equal(pictureReads.length, 2, "A fresh app document restores both images from disk");
+  const partnerImage = entry("juniper").locator(".published-cover .changed-value-current img");
+  const avatar = entry("juniper").locator(".published-avatar img");
+  const oldImage = await partnerImage.getAttribute("src");
+  const oldAvatar = await avatar.getAttribute("src");
+  let allowReplacement;
+  const heldImage = new Promise(resolve => { allowReplacement = resolve; });
+  const replacementUrl = "**/media/" + "c".repeat(64);
+  await page.route(replacementUrl, async route => {
+    await heldImage;
+    await route.fallback();
+  });
+  await page.evaluate(() => { window.lockerTest.newCover = true; });
+  await Promise.all([page.waitForRequest(replacementUrl), directory.getByRole("button", { name: "Refresh partners" }).click()]);
+  assert.equal(await partnerImage.getAttribute("src"), oldImage, "The current banner stays visible during replacement");
+  allowReplacement();
+  await page.waitForFunction(old => {
+    const image = document.querySelector('[data-partner-handle="juniper"]:not(.partner-outgoing) .published-cover .changed-value-current img');
+    return image?.complete && image.naturalWidth > 0 && image.src !== old;
+  }, oldImage);
+  assert.equal(await avatar.getAttribute("src"), oldAvatar);
+  assert.equal(pictureReads.length, 3, "Only the revised banner transfers");
   assert.deepEqual(errors, []);
   console.log("Passed Locker interactions: immediate equipment selection, coalesced saves, imports, redemption, Cosmetic unlocked confetti and Locker handoff, reduced motion, and compact layouts. Native calls simulated.");
 } catch (error) { await shot("failure"); throw error; }

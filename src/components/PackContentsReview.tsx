@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowRightIcon as ArrowRight, WarningCircleIcon as CircleAlert, PackageIcon as PackagePlus, ArrowsClockwiseIcon as RefreshCw } from "@phosphor-icons/react";
+import { ArrowRightIcon as ArrowRight, WarningCircleIcon as CircleAlert, PackageIcon as PackagePlus, ArrowsClockwiseIcon as RefreshCw } from "../launcher-icons";
 import { invoke } from "../services/invoke";
 import { matchCheckedFiles, packFileKey, type CheckedPackFile, type ExcludedLocalPackFile, type PackCompatibility } from "../services/pack-compatibility";
 import { InstalledContentRow, usePackArtwork, type ContentCategory, type InstanceContentItem } from "./InstalledContentRow";

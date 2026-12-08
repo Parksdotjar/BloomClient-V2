@@ -1,0 +1,144 @@
+.desktop-redesign .instance-manager.instance-preferences {
+  width: min(100%, 932px);
+}
+
+@media (max-width: 1200px) {
+  .desktop-redesign[data-workspace-rail="off"] .instance-manager.instance-preferences {
+    width: min(calc(100% - 36px), 932px);
+  }
+}
+
+.desktop-redesign .instance-preferences > .settings-section-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+  padding-block: 16px 19px;
+}
+
+.instance-preferences > .settings-section-heading h2 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -.025em;
+}
+
+.desktop-redesign .instance-preferences .settings-section-heading > .instance-preferences-save {
+  min-height: 34px;
+  border: 1px solid var(--settings-control-border);
+  border-radius: 9px;
+  background: var(--settings-control);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+
+.desktop-redesign .instance-preferences-fields {
+  padding: 0 0 16px;
+}
+
+.desktop-redesign .instance-preferences .instance-preference-row {
+  grid-template-columns: fit-content(40%) minmax(24px, 1fr) minmax(0, 47.5%);
+  align-items: center;
+  min-height: 42px;
+  gap: 4px;
+  padding: 4px 0;
+  border: 0;
+}
+
+:root[data-spacing="compact"] .instance-preferences .instance-preference-row {
+  min-height: 36px;
+  padding-block: 3px;
+}
+
+.instance-preferences .instance-preference-row > :is(label, .instance-preference-label) {
+  grid-area: 1 / 1;
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.35;
+}
+
+.desktop-redesign .instance-preferences .instance-preference-row > :nth-child(2) {
+  grid-area: 1 / 3;
+  justify-self: end;
+  min-width: 0;
+}
+
+.desktop-redesign .instance-preferences .instance-preference-row > .info-tip-trigger {
+  grid-area: 1 / 2;
+  justify-self: start;
+  width: 23px;
+  height: 23px;
+}
+
+@media (hover: hover) {
+  .instance-preferences .instance-preference-row:not(:hover, :focus-within) > .info-tip-trigger {
+    opacity: 0;
+  }
+}
+
+.desktop-redesign .instance-preferences :is(.instance-preference-row > input, .instance-java-editor textarea) {
+  min-height: 34px;
+  padding: 5px 11px;
+  border: 1px solid var(--settings-control-border);
+  border-radius: 9px;
+  background: var(--settings-control);
+  font-size: 14px;
+}
+
+.desktop-redesign .instance-preferences .instance-preference-row > .settings-action {
+  width: fit-content;
+}
+
+.instance-preferences .instance-mod-maintenance-controls {
+  justify-items: end;
+}
+
+.instance-preferences .mod-maintenance-actions {
+  justify-content: flex-end;
+}
+
+.desktop-redesign .instance-preferences .instance-java-advanced {
+  margin: 6px 0 0;
+  border-color: var(--settings-border);
+}
+
+.desktop-redesign .instance-preferences .instance-java-advanced > summary {
+  padding: 10px 0 3px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.desktop-redesign .instance-preferences .instance-java-editor {
+  padding: 12px 0 0;
+}
+
+.desktop-redesign .instance-preferences .instance-java-editor textarea {
+  min-height: 100px;
+}
+
+.desktop-redesign .instance-preferences :is(input, textarea, summary, button):focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+
+@container (max-width: 470px) {
+  .desktop-redesign .instance-preferences .instance-preference-row {
+    grid-template-columns: auto minmax(24px, 1fr);
+    padding-block: 6px;
+  }
+
+  .desktop-redesign .instance-preferences .instance-preference-row > :nth-child(2) {
+    grid-area: 2 / 1 / auto / -1;
+    justify-self: start;
+  }
+
+  .instance-preferences .instance-mod-maintenance-controls {
+    justify-items: start;
+  }
+
+  .instance-preferences .mod-maintenance-actions {
+    justify-content: flex-start;
+  }
+}

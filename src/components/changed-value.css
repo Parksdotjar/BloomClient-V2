@@ -1,0 +1,13 @@
+.changed-value { display: inline-grid; align-items: center; justify-items: start; }
+.changed-value > span { grid-area: 1 / 1; display: inline-flex; align-items: center; }
+.changed-value-old { pointer-events: none; visibility: hidden; }
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-animations="on"]:not([data-performance="ultra"]) .changed-value[data-changing] > .changed-value-old {
+    visibility: visible; animation: changed-value-out 200ms ease both;
+  }
+  :root[data-animations="on"]:not([data-performance="ultra"]) .changed-value[data-changing] > .changed-value-current {
+    animation: changed-value-in 200ms ease both;
+  }
+}
+@keyframes changed-value-out { to { opacity: 0; } }
+@keyframes changed-value-in { from { opacity: 0; } }

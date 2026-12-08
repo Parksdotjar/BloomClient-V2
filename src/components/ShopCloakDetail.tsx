@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
-import { ArrowRightIcon, CaretLeftIcon, PersonArmsSpreadIcon, StackIcon } from "@phosphor-icons/react";
+import { ArrowRightIcon, CaretLeftIcon, PersonArmsSpreadIcon, StackIcon } from "../launcher-icons";
 import { CapeDisplay } from "./CapeDisplay";
 import { CapePreview, type CapeAnimation } from "./CapePreview";
+import { SegmentedControl } from "./SegmentedControl";
 import "./shop-cloak-detail.css";
 
 type DetailProps = {
@@ -36,10 +37,8 @@ export function ShopCloakDetail({ item, accountId, motion, action, onBack, backL
         {action}
       </div>
       <section className="cloak-inspector-stage cosmetic-preview-surface" aria-label="Cloak preview">
-        <div className="cloak-preview-modes" role="group" aria-label="Preview mode">
-          <button type="button" aria-pressed={preview === "player"} onClick={() => setPreview("player")}><PersonArmsSpreadIcon size={15}/>On player</button>
-          <button type="button" aria-pressed={preview === "artwork"} onClick={() => setPreview("artwork")}><StackIcon size={15}/>Cloak only</button>
-        </div>
+        <SegmentedControl className="cloak-preview-modes" label="Preview mode" value={preview} onChange={setPreview}
+          options={[{ value: "player", label: "On player", icon: PersonArmsSpreadIcon }, { value: "artwork", label: "Cloak only", icon: StackIcon }]} />
         <div className="cloak-inspector-object">
           {preview === "player"
             ? <CapePreview skinUuid={accountId} texture={item.textureUrl} animation={item.animation} motion={motion}/>

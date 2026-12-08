@@ -8,7 +8,6 @@ export function KeyboardShortcuts({ saved, change }: { saved: Bindings; change: 
   const [error, setError] = useState("");
   function begin(id: ShortcutId) { setEditing(id); setPreview(""); setError(""); }
   return <div className="shortcut-settings">
-    <p>Double-click a shortcut, or focus it and press Enter. Then press the new keys.</p>
     {shortcuts.map(row => <div className="shortcut-row" key={row[0]} data-setting-help="Keyboard shortcut" aria-label={row[1]}>
       <span>{row[1]}</span>
       <button type="button" aria-label={`Shortcut for ${row[1]}`} data-recording-shortcut={editing === row[0] || undefined}

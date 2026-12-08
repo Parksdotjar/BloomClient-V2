@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { fixedWindowLimit } from "../client-ip.mjs";
 
 const route = /^\/v1\/workspace-packs\/([23456789A-HJ-NP-Z]{8})\/drafts(?:\/([0-9a-f-]{36}))?$/;
 const authorStates = new Set(["saved", "returned"]);
@@ -28,7 +29,8 @@ function linkedMinecraftAvatarUrl(value) {
 }
 
 export function workspaceDrafts({ database, authenticate, authorProfile, byCode, byRevision, roleFor, append, admit,
-  checkCapacity, now, reject, send, read, normalizeManifest, resolveManifest, plainText, uuidPattern, receipt }) {
+  checkCapacity, checkHeadroom, now, reject, send, read, normalizeManifest, resolveManifest, plainText, uuidPattern, receipt }) {
+  const allowMutation = fixedWindowLimit({ max: 120, duration: 60_000, now });
   database.exec(`
     CREATE TABLE IF NOT EXISTS workspace_pack_drafts (
       code TEXT NOT NULL REFERENCES workspace_packs(code),
@@ -50,6 +52,18 @@ export function workspaceDrafts({ database, authenticate, authorProfile, byCode,
     CREATE INDEX IF NOT EXISTS workspace_drafts_author ON workspace_pack_drafts(code, author_id, state, updated_at);
   `);
   const find = database.prepare("SELECT * FROM workspace_pack_drafts WHERE code=? AND id=?");
+  function reserveDraft(userId, manifest, current) {
+    const bytes = Buffer.byteLength(manifest);
+    const delta = bytes - (current ? Buffer.byteLength(current.manifest_json) : 0);
+    if (current && delta <= 0) return;
+    checkHeadroom(Math.max(0, delta) + 1024);
+    // Discarded IDs retain their idempotency guarantee for thirty days.
+    database.prepare("DELETE FROM workspace_pack_drafts WHERE state='discarded' AND updated_at<?").run(now() - 30 * 86400000);
+    const owner = database.prepare("SELECT count(*) n,coalesce(sum(octet_length(manifest_json)),0) bytes FROM workspace_pack_drafts WHERE author_id=?").get(userId);
+    const global = database.prepare("SELECT count(*) n,coalesce(sum(octet_length(manifest_json)),0) bytes FROM workspace_pack_drafts").get();
+    if ((!current && (owner.n >= 512 || global.n >= 20000)) || owner.bytes + delta > 16 * 1024 * 1024 ||
+        global.bytes + delta > 256 * 1024 * 1024) reject(429, "draft_storage_limit");
+  }
   const columns = `id, author_id, author, base_revision, version, note, state, review_note,
     submitted_at, published_revision, updated_at`;
   const order = "ORDER BY updated_at DESC, id";
@@ -142,6 +156,7 @@ export function workspaceDrafts({ database, authenticate, authorProfile, byCode,
           reject(409, "draft_limit");
         }
         const author = String(user.username || "Delight editor").slice(0, 80);
+        reserveDraft(user.id, manifest);
         create.run(code, id, user.id, author, body.baseRevision, note, manifest, now());
       } else {
         if (current.author_id !== user.id) reject(404, "draft_not_found");
@@ -151,6 +166,7 @@ export function workspaceDrafts({ database, authenticate, authorProfile, byCode,
           return summary(current, head, role, true);
         }
         if (!authorStates.has(current.state) || current.version !== body.version) reject(409, "draft_changed");
+        reserveDraft(user.id, manifest, current);
         save.run(body.baseRevision, note, manifest, now(), code, id);
       }
       return summary(find.get(code, id), head, role, true);
@@ -269,6 +285,7 @@ export function workspaceDrafts({ database, authenticate, authorProfile, byCode,
         (body.version != null && (!Number.isSafeInteger(body.version) || body.version < 1))) reject(400, "invalid_draft");
     if (body.action !== "save" && (body.id == null || body.version == null)) reject(400, "invalid_draft");
     if (body.id) body.id = body.id.toLowerCase();
+    if (!allowMutation(user.id)) reject(429, "draft_rate_limited");
     if (body.action === "save") return send(response, 200, saveDraft(code, user, body));
     if (body.action === "publish") {
       const {status, value} = await publishDraft(request, code, user, body);

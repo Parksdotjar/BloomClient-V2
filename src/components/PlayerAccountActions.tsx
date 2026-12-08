@@ -1,21 +1,33 @@
 import { AccountSkinPortrait } from "./SkinThumbnail";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowsLeftRightIcon as ArrowRightLeft, CheckIcon as Check, CaretRightIcon as ChevronRight, CopyIcon as Copy, ArrowSquareOutIcon as ExternalLink, LinkIcon as Link2, UserCircleIcon as UserRound } from "@phosphor-icons/react";
+import { ArrowsLeftRightIcon as ArrowRightLeft, CheckIcon as Check, CaretRightIcon as ChevronRight, CopyIcon as Copy, ArrowSquareOutIcon as ExternalLink, LinkIcon as Link2, UserCircleIcon as UserRound } from "../launcher-icons";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { invoke } from "../services/invoke";
 
+import { accountKey, readVisibility, setVisibility, visibility, websiteLinks } from "../services/account-panels";
+import { usePanel } from "../services/panel-cache";
+import { ChangedValue } from "./ChangedValue";
+
 type Player = { id: string; name: string };
 type Panel = "status" | "link" | "switch";
-type Props = { player: string; accounts: Player[]; switching: boolean; onSwitch: (account: Player) => void;
+type Props = { open: boolean; player: string; accounts: Player[]; switching: boolean; onSwitch: (account: Player) => void;
   onSettings: () => void; onNotify: (message: string, kind: "error") => void };
 
-export function PlayerAccountActions({player, accounts, switching, onSwitch, onSettings, onNotify}: Props) {
+export function PlayerAccountActions({open, player, accounts, switching, onSwitch, onSettings, onNotify}: Props) {
   const [panel, setPanel] = useState<Panel | null>(null);
-  const [hidden, setHidden] = useState<boolean | null>(null);
+  useEffect(() => { if (!open) setPanel(null); }, [open]);
+  const key = accountKey(player);
+  const loadVisibility = useCallback(() => readVisibility(player), [player]);
+  const { value: hidden } = usePanel(visibility, key, loadVisibility);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
-  const [linked, setLinked] = useState(false);
+  const loadLink = useCallback(async () => {
+    const result = await invoke<{ linked: boolean }>("social_player_settings", { player, action: "linkStatus" });
+    if (typeof result?.linked !== "boolean") throw Error("Link status unavailable");
+    return result.linked;
+  }, [player]);
+  const { value: linked, retry: checkLink } = usePanel(websiteLinks, panel === "link" ? key : null, loadLink);
   const [copied, setCopied] = useState(false);
   const anchor = useRef<HTMLButtonElement | null>(null);
   const popup = useRef<HTMLDivElement>(null);
@@ -41,61 +53,35 @@ export function PlayerAccountActions({player, accounts, switching, onSwitch, onS
   }, [panel]);
 
   useEffect(() => {
-    let live = true;
-    async function load() {
-      try {
-        await invoke("social_session_state");
-        const result = await invoke<{hidden:boolean}>("social_player_settings", {player, action:"visibility"});
-        if (live) setHidden(result.hidden);
-      } catch { if (live) setHidden(null); }
-    }
-    void load();
-    return () => { live = false; };
-  }, [player]);
-  useEffect(() => {
     if (!code) return;
     const timer = setTimeout(() => setCode(""), 300000);
     return () => clearTimeout(timer);
   }, [code]);
 
   useEffect(() => {
-    if (panel !== "link") return;
-    let live = true, checking = false;
-    const check = async () => {
-      if (checking) return;
-      checking = true;
-      try {
-        const result = await invoke<{linked:boolean}>("social_player_settings", {player, action:"linkStatus"});
-        if (live) {
-          setLinked(result.linked);
-          if (result.linked) setCode("");
-        }
-      } catch { /* Retry on focus or while a code is pending. */ }
-      finally { checking = false; }
-    };
-    void check();
-    window.addEventListener("focus", check);
-    const timer = code ? window.setInterval(check, 4000) : undefined;
-    return () => { live = false; window.clearInterval(timer); window.removeEventListener("focus", check); };
-  }, [panel, player, code]);
+    if (linked) setCode("");
+    if (!code || linked || panel !== "link") return;
+    const timer = window.setInterval(checkLink, 4000);
+    return () => window.clearInterval(timer);
+  }, [panel, linked, code, checkLink]);
 
   async function act(task: () => Promise<void>) {
     setBusy(true);
     try { await task(); } catch (error) { onNotify(String(error), "error"); }
     finally { setBusy(false); }
   }
-  function row(id: Panel, icon: ReactNode, label: string) {
+  function row(id: Panel, icon: ReactNode, label: ReactNode) {
     return <button role="menuitem" aria-haspopup="menu" aria-expanded={panel === id}
       onClick={event => { anchor.current = event.currentTarget; setPanel(panel === id ? null : id); }}>
       {icon}<span>{label}</span><ChevronRight size={14}/></button>;
   }
-  const status = hidden === null ? "Player status" : hidden ? "Invisible" : "Online";
+  const status = hidden === undefined ? "Player status" : hidden ? "Invisible" : "Online";
   return <div className="account-menu-actions rail-player-rows">
-    {row("status", <i className={`social-status-dot ${hidden === false ? "online" : ""}`}/>, status)}
+    {row("status", <ChangedValue identity={hidden === undefined ? undefined : status}><i className={`social-status-dot ${hidden === false ? "online" : ""}`}/></ChangedValue>, <ChangedValue identity={hidden === undefined ? undefined : status}>{status}</ChangedValue>)}
     {row("link", <Link2 size={16}/>, "Link website account")}
     <button role="menuitem" onClick={onSettings}><UserRound size={16}/><span>Account settings</span></button>
     {row("switch", <ArrowRightLeft size={16}/>, "Switch account")}
-    {panel && createPortal(<div ref={popup} className="account-menu-actions rail-player-flyout" role="menu"
+    {open && panel && createPortal(<div ref={popup} className="account-menu-actions rail-player-flyout" role="menu"
       aria-label={{status:"Player status",link:"Link website account",switch:"Switch account"}[panel]}
       onClick={e => e.stopPropagation()} onKeyDown={e => {
         if (["Escape","ArrowLeft"].includes(e.key)) { e.stopPropagation(); e.preventDefault(); close(); }
@@ -108,8 +94,7 @@ export function PlayerAccountActions({player, accounts, switching, onSwitch, onS
       }}>
       {panel === "status" && [false,true].map(value => <button key={String(value)} role="menuitemradio" aria-checked={hidden === value} disabled={busy}
         onClick={() => void act(async () => {
-          const result = await invoke<{hidden:boolean}>("social_player_settings", {player, action:"setVisibility", hidden:value});
-          setHidden(result.hidden); close();
+          await setVisibility(player, value); close();
         })}><i className={`social-status-dot ${value ? "" : "online"}`}/><span>{value ? "Invisible" : "Online"}</span>{hidden === value && <Check size={14}/>}</button>)}
       {panel === "switch" && accounts.map(account => <button key={account.id} role="menuitemradio" aria-checked={account.id === player}
         disabled={switching || account.id === player} onClick={() => onSwitch(account)}><AccountSkinPortrait accountId={account.id}/>{account.name}{account.id === player && <Check size={14}/>}</button>)}

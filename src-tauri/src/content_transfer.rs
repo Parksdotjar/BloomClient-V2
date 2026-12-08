@@ -47,11 +47,7 @@ fn identifier(value: &str) -> Result<(), String> {
 }
 
 fn filename(value: &str) -> Result<(), String> {
-    if value.is_empty()
-        || value.starts_with('.')
-        || value.ends_with(['.', ' '])
-        || value.chars().any(|c| c.is_control() || "/\\:<>\"|?*".contains(c))
-    {
+    if !super::workspace_player::safe_content_name(value, "") {
         return Err("Invalid content filename.".into());
     }
     Ok(())

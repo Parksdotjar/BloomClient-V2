@@ -79,7 +79,19 @@ const modrinth = async (path, parameters = {}) => {
   }
   const response = await fetch(url, { headers: { "user-agent": userAgent }, signal: AbortSignal.timeout(15_000) });
   if (!response.ok) throw new Error(`Modrinth returned HTTP ${response.status}`);
-  return response.json();
+  const limit = 4 * 1024 * 1024;
+  if (!response.body || Number(response.headers.get("content-length")) > limit) {
+    await response.body?.cancel();
+    throw new Error("Catalog response exceeds the supported size");
+  }
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of response.body) {
+    bytes += chunk.byteLength;
+    if (bytes > limit) throw new Error("Catalog response exceeds the supported size");
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks, bytes).toString("utf8"));
 };
 
 const validGameVersion = (value) => typeof value === "string" && /^[0-9A-Za-z._+-]{1,32}$/.test(value);
@@ -111,6 +123,7 @@ const searchCatalog = async ({ query, gameVersion, offset }) => {
     offset,
   });
   const items = [];
+  if (!Array.isArray(result.hits) || result.hits.length > 50) throw new Error("Invalid catalog page");
   for (let start = 0; start < result.hits.length; start += catalogVersionBatchSize) {
     const batch = await Promise.all(result.hits.slice(start, start + catalogVersionBatchSize).map(async (hit) => {
       const version = await chooseVersion(hit.project_id, gameVersion);
@@ -131,6 +144,7 @@ const searchCatalog = async ({ query, gameVersion, offset }) => {
         versionNumber: version.version_number,
         fileName: file.filename,
         fileSize: file.size,
+        fileSha512: file.hashes?.sha512,
       };
     }));
     items.push(...batch.filter(Boolean));

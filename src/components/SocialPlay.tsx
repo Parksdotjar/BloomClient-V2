@@ -1,6 +1,6 @@
 import { publishPartySnapshot } from "../services/use-party-invite-island";
 import { useEffect, useRef, useState } from "react";
-import { CheckIcon as Check, PlusIcon as Plus, UsersIcon as UsersRound, XIcon as X } from "@phosphor-icons/react";
+import { CheckIcon as Check, PlusIcon as Plus, UsersIcon as UsersRound, XIcon as X } from "../launcher-icons";
 import { invoke } from "../services/invoke";
 import { Avatar, type SocialUser } from "./SocialPage";
 import "./social-play.css";
@@ -91,15 +91,15 @@ export function SocialPlay({me, friends, instances, onFriends, onJoinServer, lau
     {state?.invites.map(invite => <div className="play-invite" key={invite.id}>
       <UsersRound size={16} aria-hidden="true"/>
       <span className="play-invite-message"><strong title={invite.name}>{invite.name}</strong><span> invited you to a party</span></span>
-      <button className="play-accept" disabled={busy} aria-label={`Accept party invite from ${invite.name}`} title="Accept invitation" onClick={()=>void change("accept",{partyId:invite.id})}><Check size={17} weight="bold"/></button>
-      <button className="play-decline" disabled={busy} aria-label={`Decline party invite from ${invite.name}`} title="Decline invitation" onClick={()=>void change("decline",{partyId:invite.id})}><X size={16} weight="bold"/></button>
+      <button className="play-accept" disabled={busy} aria-label={`Accept party invite from ${invite.name}`} title="Accept invitation" onClick={()=>void change("accept",{partyId:invite.id})}><Check size={17}/></button>
+      <button className="play-decline" disabled={busy} aria-label={`Decline party invite from ${invite.name}`} title="Decline invitation" onClick={()=>void change("decline",{partyId:invite.id})}><X size={16}/></button>
     </div>)}
     <>
     <section className="party-card party-roster" aria-busy={!state && !error}>
       <header><UsersRound size={22}/><h2>Party roster</h2>{host && party && <div className="party-invite-anchor" ref={inviteAnchor} onKeyDown={e=>{
         if(e.key==="Escape" && inviting){e.stopPropagation();setInviting(false);inviteAnchor.current?.querySelector("button")?.focus();}
       }}>
-        <button className="party-add" aria-label="Invite players" aria-haspopup="dialog" aria-expanded={inviting} disabled={party.members.length>=8} onClick={()=>{setSentFeedback("");setInviting(value=>!value);}}><Plus size={17}/></button>
+        <button className="party-add" aria-label="Invite players" aria-haspopup="dialog" aria-expanded={inviting} disabled={party.members.length>=8} onClick={()=>{setSentFeedback("");setInviting(value=>!value);}}><Plus size={20}/></button>
         {inviting && <div className="party-invite-menu" role="dialog" aria-label="Invite players">
       {friends.map(friend=>{
         const name = friend.minecraftUsername || friend.displayName || friend.username;

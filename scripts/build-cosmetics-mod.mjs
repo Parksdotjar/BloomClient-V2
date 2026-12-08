@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, delimiter, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -9,6 +9,9 @@ import { check as checkWings } from "./delight-wings.mjs";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const wrapper = resolve(root, "benchmark-mod", process.platform === "win32" ? "gradlew.bat" : "gradlew");
 const project = resolve(root, "bloom-cosmetics-mod");
+if (!existsSync(resolve(project, "gradle", "verification-metadata.xml"))) {
+  throw new Error("The reviewed Gradle dependency checksums are required to build Delight Cosmetics.");
+}
 const emotes = readCatalog();
 console.log("Validated", checkWings(), "wing revisions.");
 console.log(`Preparing Delight Cosmetics for 1.21.11, 26.1, 26.2 and 26.3. Emotes: ${emotes.length}${emotes.length ? ` (${emotes.map(({entry})=>entry.name).join(', ')})` : ' (empty library)'}.`);
@@ -34,13 +37,13 @@ const result = process.platform === "win32"
       "-NoProfile",
       "-NonInteractive",
       "-Command",
-      `& '${wrapper.replaceAll("'", "''")}' -p '${project.replaceAll("'", "''")}' chiseledBuild --no-daemon; exit $LASTEXITCODE`,
+      `& '${wrapper.replaceAll("'", "''")}' -p '${project.replaceAll("'", "''")}' chiseledBuild --dependency-verification strict --no-daemon; exit $LASTEXITCODE`,
     ], {
       cwd: root,
       stdio: "inherit",
       env: buildEnv,
     })
-  : spawnSync("sh", [wrapper, "-p", project, "chiseledBuild", "--no-daemon"], {
+  : spawnSync("sh", [wrapper, "-p", project, "chiseledBuild", "--dependency-verification", "strict", "--no-daemon"], {
       cwd: root,
       stdio: "inherit",
       env: buildEnv,

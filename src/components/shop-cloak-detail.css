@@ -29,9 +29,7 @@
   position: relative; isolation: isolate; min-width: 0; overflow: hidden;
   display: grid; place-items: center; background: var(--cosmetic-art); border: 1px solid var(--cosmetic-line); border-radius: 10px;
 }
-.cloak-preview-modes { display: flex; gap: 2px; margin: 12px 0 0; z-index: 1; padding: 3px; background: var(--cosmetic-card); border: 1px solid var(--cosmetic-line); border-radius: 8px; }
-.cloak-preview-modes button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; font-size: 12px; }
-.cloak-preview-modes button[aria-pressed=true] { background: var(--control); color: var(--text); }
+.cloak-preview-modes { margin: 12px 0 0; z-index: 1; }
 .cloak-inspector-object { display: grid; place-items: center; width: 100%; height: clamp(270px,48vh,430px); margin: 4px 0 28px; }
 .cloak-inspector-object .cape-preview { min-height: 0; grid-template: minmax(0,1fr) / minmax(0,1fr); }
 .cloak-inspector-object .cape-preview canvas { max-width: 100%; width: auto !important; height: 100% !important; aspect-ratio: 32 / 43; }
