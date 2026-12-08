@@ -3,6 +3,10 @@
    <configuration>
       <verify-metadata>true</verify-metadata>
       <verify-signatures>false</verify-signatures>
+      <trusted-artifacts>
+         <trust group="remapped[.].+" regex="true" reason="Loom local remapping of verified external artifacts"/>
+         <trust group="net[.]minecraft" name="minecraft-merged(-[a-zA-Z0-9]+)?" regex="true" reason="Locally merged game jar"/>
+      </trusted-artifacts>
    </configuration>
    <components>
       <component group="at.yawk.lz4" name="lz4-java" version="1.10.1">

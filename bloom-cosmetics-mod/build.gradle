@@ -13,6 +13,19 @@ repositories {
     maven { url = 'https://repo.redlance.org/public' }
 }
 
+// Loom generates these coordinates from verified inputs in local file repositories.
+repositories.configureEach { repo ->
+    def remaps = repo.name == 'LoomLocalRemappedMods'
+    def merged = repo.name == 'LoomLocalMinecraft' || repo.name == 'LoomGlobalMinecraft'
+    if ((remaps || merged) && repo.url.scheme != 'file') {
+        throw new GradleException("Expected a local Loom repository: ${repo.name}")
+    }
+    repo.content {
+        if (!remaps) excludeGroupByRegex('remapped[.].+')
+        if (!merged) excludeModuleByRegex('net[.]minecraft', 'minecraft-merged(-[a-zA-Z0-9]+)?')
+    }
+}
+
 def palVersion = modern ? "1.2.8+mc.${minecraftVersion}" : '1.1.10+mc.1.21.11'
 def apiVersion = ['1.21.11': '0.141.6+1.21.11', '26.1': '0.145.1+26.1',
                   '26.2': '0.161.0+26.2', '26.3': '0.163.0+26.3'][minecraftVersion]
