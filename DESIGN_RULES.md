@@ -487,3 +487,10 @@ The drawer grows from the fixed right divider. Both corner returns grow from tha
 2026-11-27 — Keep party invitations on one row with smaller text. Truncate the sender name with an ellipsis, preserve the invitation wording, and use filled borderless lime check and red X buttons.
 
 2026-11-27 — Incoming party invitations expand the title-bar island for ten seconds. One-line invitation text, ellipsized sender, circular lime accept and red decline actions, and a one-pixel white countdown shrinking toward the left. Timeout hides the island invite while leaving the pending request in Party. Verified both response actions, timeout and screenshot at 95%.
+
+
+## December 8, 2026 — Microsoft sign-in and pack downgrades
+
+Keep Microsoft authorization in the native client, retaining Copy code and Open Microsoft sign-in in onboarding and Accounts. Browser handoff must keep the pending flow alive; explicit dismissal cancels it. Explain when an existing account needs reconnecting without removing it.
+
+Downgrade pack belongs in the three-dot menu beside Play. Use the Partner confirmation pattern: a larger centered rounded dialog over the retained, blurred instance page, with an older-version chooser, named omissions, I agree and Cancel. Local mods that cannot be downgraded automatically are non-blocking omissions with instructions to find and add the target version manually. Create a separate instance; preserve the original pack and worlds. See [pack downgrade contract](docs/pack-downgrade.md) and [authentication migration](docs/microsoft-auth/MIGRATION.md).

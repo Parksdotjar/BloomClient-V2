@@ -4,7 +4,7 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright")
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined });
 const url = process.env.BLOOM_TEST_URL || "http://127.0.0.1:1420";
 try {
-  for (const preview of [true, false]) {
+  for (const preview of process.env.ONBOARDING_FIRST_LAUNCH_ONLY === "1" ? [false] : [true, false]) {
     const page = await browser.newPage();
     await page.route("**/*", route => route.request().url().startsWith(url) ? route.continue() : route.abort());
     await page.addInitScript(preview => {
@@ -12,6 +12,7 @@ try {
       if (preview) localStorage.setItem("bloom-onboarding-complete-v1", "complete");
       window.calls = [];
       let callback = 0;
+      let loginAttempt = 0;
       window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
       window.__TAURI_INTERNALS__ = {
         metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
@@ -24,7 +25,8 @@ try {
             case "onboarding_storage": return {defaultPath:"P:/Default",path:null,existing:preview};
             case "init_onboarding_storage": return;
             case "choose_game_directory": return "P:/Fixture instances";
-            case "request_microsoft_device_code": return { user_code:"TEST1234", verification_uri:"https://microsoft.com/devicelogin", device_code:"fixture", interval:1, expires_in:600 };
+            case "request_microsoft_device_code": return { attempt_id:"fixture-" + (++loginAttempt), user_code:"TEST1234", verification_uri:"https://www.microsoft.com/link" };
+            case "cancel_microsoft_login": return;
             case "complete_microsoft_login": return new Promise(resolve => {
               window.finishLogin = () => { active = { id: "fixture", name: "Fixture" }; resolve(active); };
             });
@@ -84,6 +86,18 @@ try {
       assert.equal(await card.evaluate(el => getComputedStyle(el).borderTopLeftRadius === getComputedStyle(el.parentElement).borderTopLeftRadius), true);
       await card.click();
       assert.notEqual(await page.evaluate(()=>localStorage.getItem("bloom-onboarding-complete-v1")),"complete");
+      assert.deepEqual(await page.evaluate(()=>window.calls.filter(x=>x.cmd==="request_microsoft_device_code").map(x=>x.args)),[{}]);
+      assert.deepEqual(await page.evaluate(()=>window.calls.filter(x=>x.cmd==="complete_microsoft_login").map(x=>x.args)),[{attemptId:"fixture-1"}]);
+      await page.getByRole("button", { name: /Open Microsoft sign-in/ }).click();
+      assert.equal(await page.evaluate(() => window.calls.find(x => x.cmd === "plugin:opener|open_url").args.url), "https://www.microsoft.com/link");
+      await button("Cancel sign-in").click();
+      await button("Connect Microsoft").waitFor();
+      await page.waitForFunction(()=>window.calls.some(x=>x.cmd==="cancel_microsoft_login" && x.args.attemptId==="fixture-1"));
+      await page.evaluate(()=>window.finishLogin());
+      assert.equal(await button("Continue to launcher").count(),0,"Cancelled completion must not activate onboarding");
+      await button("Connect Microsoft").click();
+      await button(/Copy Microsoft code/).click();
+      await page.waitForFunction(()=>window.calls.some(x=>x.cmd==="complete_microsoft_login" && x.args.attemptId==="fixture-2"));
       await page.evaluate(()=>window.finishLogin());
       await button("Continue to launcher").click();
       await open("Settings");

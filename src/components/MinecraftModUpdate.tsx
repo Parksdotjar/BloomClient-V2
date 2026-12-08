@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ComponentType } from "react";
 import { ArrowLeftIcon as ArrowLeft, DownloadIcon as Download, ArrowsClockwiseIcon as RefreshCw } from "../launcher-icons";
 import { invoke } from "../services/invoke";
 import { userError } from "../services/user-error";
+import "./account-role.css";
 
 type Preview = {
   token: string | null;
@@ -11,6 +12,7 @@ type Preview = {
   issues: string[];
   backsUpWorlds: boolean;
   createCopy?: boolean;
+  downgrade?: boolean;
 };
 
 type VersionSelect = ComponentType<{
@@ -23,7 +25,7 @@ type VersionSelect = ComponentType<{
 }>;
 
 export function MinecraftModUpdate<T>({ instanceId, current, busy,
-  Select, onBusy, onUpdated, onBack }: {
+  Select, onBusy, onUpdated, onBack, downgradeOnly = false }: {
   instanceId: string;
   current: string;
   busy: boolean;
@@ -31,6 +33,7 @@ export function MinecraftModUpdate<T>({ instanceId, current, busy,
   onBusy: (busy: boolean) => void;
   onUpdated: (instance: T) => void;
   onBack: () => void;
+  downgradeOnly?: boolean;
 }) {
   const [target, setTarget] = useState(current);
   const [versions, setVersions] = useState<string[]>([]);
@@ -43,8 +46,17 @@ export function MinecraftModUpdate<T>({ instanceId, current, busy,
   const [recovery, setRecovery] = useState<{ previous: string } | null>(null);
   const [recoveryError, setRecoveryError] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
   const otherVersion = target !== current;
-  useEffect(() => { heading.current?.focus({ preventScroll: true }); }, []);
+  const downgrade = downgradeOnly || Boolean(preview?.downgrade);
+  const currentIndex = versions.indexOf(current);
+  const choices = downgradeOnly ? (currentIndex < 0 ? [] : versions.slice(currentIndex + 1)) : versions;
+  useEffect(() => {
+    const prompt = dialog.current;
+    if (downgradeOnly) prompt?.showModal();
+    heading.current?.focus({ preventScroll: true });
+    return () => { if (prompt?.open) prompt.close(); };
+  }, [downgradeOnly]);
   useEffect(() => {
     let live = true;
     void invoke<{ previous: string } | null>("get_minecraft_mod_recovery", { instanceId }).then(
@@ -64,11 +76,13 @@ export function MinecraftModUpdate<T>({ instanceId, current, busy,
   useEffect(() => {
     if (target === current) return;
     let live = true;
-    void invoke<Preview>("preview_minecraft_mod_update", { instanceId, target }).then(result => {
+    setPreview(undefined);
+    setPreviewError("");
+    void invoke<Preview>("preview_minecraft_mod_update", { instanceId, target, downgradeOnly }).then(result => {
       if (live) setPreview(result);
     }, error => { if (live) setPreviewError(userError(error)); });
     return () => { live = false; };
-  }, [target, current, instanceId, attempt]);
+  }, [target, current, instanceId, attempt, downgradeOnly]);
 
   const choose = (next: string) => {
     if (next === target) return;
@@ -84,12 +98,12 @@ export function MinecraftModUpdate<T>({ instanceId, current, busy,
     setAttempt(count => count + 1);
   };
   const apply = async () => {
-    if (!preview?.token || busy || writing) return;
+    if (!preview?.token || preview.target !== target || preview.issues.length || busy || writing) return;
     setWriting(true);
     onBusy(true);
     setApplyError("");
     try {
-      onUpdated(await invoke<T>("apply_minecraft_mod_update", { instanceId, target, token: preview.token }));
+      onUpdated(await invoke<T>("apply_minecraft_mod_update", { instanceId, target, token: preview.token, downgradeOnly }));
     } catch (error) {
       setApplyError(userError(error));
     } finally {
@@ -113,18 +127,21 @@ export function MinecraftModUpdate<T>({ instanceId, current, busy,
   };
   const removals = preview?.changes.filter(change => change.kind === "remove") ?? [];
   const changes = preview?.changes.filter(change => change.kind !== "remove") ?? [];
-  return <section className="minecraft-mod-update" aria-label="Change Minecraft version">
+  const content = <section className="minecraft-mod-update" aria-label={downgradeOnly ? undefined : "Change Minecraft version"}>
     <div className="minecraft-mod-update-header">
-      <h2 ref={heading} tabIndex={-1}>Change Minecraft version</h2>
-      <button type="button" className="settings-action" disabled={writing} onClick={onBack}>
+      <h2 id="minecraft-version-review-title" ref={heading} tabIndex={-1}>{downgradeOnly ? "Downgrade pack" : "Change Minecraft version"}</h2>
+      {!downgradeOnly && <button type="button" className="settings-action" disabled={writing} onClick={onBack}>
         <ArrowLeft size={15} aria-hidden="true" />Back to settings
-      </button>
+      </button>}
     </div>
+    <div className="minecraft-mod-update-content">
     <div className="minecraft-mod-update-version">
       <span>Minecraft version</span>
-      <Select value={target} options={[...new Set([current, ...versions])]} onChange={choose}
+      <Select value={target} options={[...new Set([current, ...choices])]} onChange={choose}
         ariaLabel="Minecraft version" disabled={writing} showCheckmark={false} />
     </div>
+    {downgradeOnly && !otherVersion && <p>Choose an earlier Minecraft version. We'll check the mods and required dependencies before downloading.</p>}
+    {downgradeOnly && versions.length > 0 && choices.length === 0 && <p role="status">No earlier supported releases are available for this instance.</p>}
     {(versionsError || previewError || applyError) && <div className="minecraft-mod-update-error">
       <p role="alert">{applyError || previewError || versionsError}</p>
       <button type="button" className="settings-action" onClick={retry}><RefreshCw size={14} />Check again</button>
@@ -134,12 +151,13 @@ export function MinecraftModUpdate<T>({ instanceId, current, busy,
       {preview.issues.map(issue => <li key={issue}>{issue}</li>)}
     </ul>}
     {!!removals.length && <>
-      <h3>{preview?.createCopy ? "Left out of the copy" : "Will be removed from this instance"}</h3>
-      <ul className="minecraft-mod-update-list">
-        {removals.map(change => <li key={change.name}><strong>{change.name}</strong><span>{change.detail}</span></li>)}
+      <h3>{downgrade ? "Mods that can't be downgraded automatically" : preview?.createCopy ? "Left out of the copy" : "Will be removed from this instance"}</h3>
+      <ul className="minecraft-mod-update-list" aria-label="Mods left out">
+        {removals.map((change, index) => <li key={change.name + index}><strong>{change.name}</strong><span>{change.detail}</span></li>)}
       </ul>
     </>}
-    {preview?.createCopy && <p>Creates a separate instance. Worlds stay with the original.</p>}
+    {preview?.createCopy && <p>Downloads the compatible mods and required dependencies into a separate instance. Your original pack and worlds stay unchanged.</p>}
+    {downgrade && preview?.token && !removals.length && <p>All enabled mods have a compatible version.</p>}
     {preview?.token && preview.backsUpWorlds &&
       <p>Your worlds will be backed up before the update.{removals.length ? " Removing mods can change worlds when you open them." : ""}</p>}
     {!!changes.length && <details className="minecraft-mod-update-changes">
@@ -150,13 +168,17 @@ export function MinecraftModUpdate<T>({ instanceId, current, busy,
         </li>)}
       </ul>
     </details>}
-    {otherVersion && preview?.token && <button type="button"
-      className="instance-play ceramic-action"
-      disabled={busy || writing}
+    </div>
+    {(downgrade || (otherVersion && preview?.token)) && <footer className="minecraft-mod-update-actions">
+    {downgrade && <button type="button" className="settings-action" disabled={writing} onClick={onBack}>Cancel</button>}
+    {(downgradeOnly || (otherVersion && preview?.token)) && <button type="button"
+      className={downgradeOnly ? "settings-action" : "instance-play ceramic-action"}
+      disabled={busy || writing || !preview?.token || preview.target !== target || preview.issues.length > 0}
       onClick={() => void apply()}>
-      <Download size={16} aria-hidden="true" />{writing ? "Updating\u2026" : preview.createCopy ? "Create " + target + " copy" : "Update to " + target}
+      {!downgradeOnly && <Download size={16} aria-hidden="true" />}{writing ? (downgrade ? "Downloading\u2026" : "Updating\u2026") : downgrade ? "I agree" : preview?.createCopy ? "Create " + target + " copy" : "Update to " + target}
     </button>}
-    {!otherVersion && recovery && <details className="minecraft-mod-update-changes">
+    </footer>}
+    {!downgradeOnly && !otherVersion && recovery && <details className="minecraft-mod-update-changes">
       <summary>Previous version</summary>
       <div className="minecraft-mod-recovery">
         <button type="button" className="settings-action" disabled={busy || writing}
@@ -169,4 +191,9 @@ export function MinecraftModUpdate<T>({ instanceId, current, busy,
       {recoveryError && <p role="alert">{recoveryError}</p>}
     </details>}
   </section>;
+  return downgradeOnly ? <dialog ref={dialog}
+    className="partner-window-prompt pack-downgrade-prompt" aria-labelledby="minecraft-version-review-title"
+    onCancel={event => { event.preventDefault(); if (!writing) onBack(); }}>
+    {content}
+  </dialog> : content;
 }

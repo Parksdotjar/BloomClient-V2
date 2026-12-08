@@ -958,12 +958,19 @@ mod tests {
         }
         if let Ok(target) = std::env::var("DELIGHT_READ_ONLY_TARGET") {
             let result = tauri::async_runtime::block_on(
-                dependencies::maintenance::minecraft_update::preview_minecraft_mod_update(id.clone(), target),
+                dependencies::maintenance::minecraft_update::preview_minecraft_mod_update(id.clone(), target, None),
             ).unwrap();
             let preview = serde_json::to_value(result).unwrap();
             eprintln!("Minecraft {} preview: {} changes, {} blockers, ready: {}",
                 preview["target"], preview["changes"].as_array().unwrap().len(),
                 preview["issues"].as_array().unwrap().len(), !preview["token"].is_null());
+            for issue in preview["issues"].as_array().unwrap() {
+                eprintln!("Version preview issue: {}", issue.as_str().unwrap_or("Unknown issue"));
+            }
+            for change in preview["changes"].as_array().unwrap().iter().filter(|change|
+                matches!(change["name"].as_str(), Some("Iris" | "Sodium" | "Chunkline" | "Delight Insights" | "Delight Optimizations"))) {
+                eprintln!("Version preview selection: {change}");
+            }
         }
         match tauri::async_runtime::block_on(preview_pack_publication(id)) {
             Ok(review) => {
