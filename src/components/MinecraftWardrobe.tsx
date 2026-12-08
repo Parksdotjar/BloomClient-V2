@@ -1,10 +1,12 @@
+import { useChangedRows } from "./useChangedRows";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { chooseEquipment, equipmentSlot, readEquipment, useEquipment } from "../services/locker-equipment";
 import { invoke } from "../services/invoke";
-import { CaretLeftIcon as ChevronLeft, CaretRightIcon as ChevronRight, PlusIcon as Plus, ArrowClockwiseIcon as RotateCw, XIcon } from "@phosphor-icons/react";
+import { CaretLeftIcon as ChevronLeft, CaretRightIcon as ChevronRight, PlusIcon as Plus, ArrowClockwiseIcon as RotateCw, XIcon } from "../launcher-icons";
 import { LockerInlineAction } from "./LockerInlineAction";
 import { CloakThumbnail } from "./CloakThumbnail";
-import { CapePreview, type CapeAnimation } from "./CapePreview";
+import { CapePreview, LockerSkinPreview, type CapeAnimation } from "./CapePreview";
+import { wardrobe } from "../services/locker-panels";
 import { SkinThumbnail } from "./SkinThumbnail";
 import { filterLockerItems, LockerSearch } from "./LockerSearch";
 import "./wardrobe-gallery.css";
@@ -14,9 +16,6 @@ type Cape = { id: string; name: string; texture: string; active: boolean };
 export type Wardrobe = { capes: Cape[]; currentSkin: Skin | null; skins: Skin[] };
 type PreviewCloak = {textureUrl: string; animation?: CapeAnimation | null};
 type Props = { getCloak: (id: string) => Promise<PreviewCloak | undefined>; heading?: ReactNode; accountId: string; tab: "capes" | "skins"; motion: boolean; onNotify: (message: string, kind?: "success" | "error") => void };
-const wardrobeMemoryCache = new Map<string, Wardrobe>();
-window.addEventListener("bloom-clear-transient-caches", () => wardrobeMemoryCache.clear());
-
 function skinLibrary(data: Wardrobe | null) {
   const saved = data?.skins || [];
   const current = data?.currentSkin;
@@ -44,8 +43,8 @@ function scheduleSkin(accountId: string, sync: SkinSync) {
         await invoke("apply_locker_skin", { accountId, skinId: item.id, variant: item.variant,
           currentTexture: item.id === "current" ? item.texture : null });
         sync.confirmed = item;
-        const cached = wardrobeMemoryCache.get(accountId);
-        if (cached) wardrobeMemoryCache.set(accountId, { ...cached, currentSkin: { ...item, id: "current", name: "Current skin" } });
+        const cached = wardrobe.read(accountId).value;
+        if (cached) wardrobe.set(accountId, { ...cached, currentSkin: { ...item, id: "current", name: "Current skin" } });
         window.dispatchEvent(new CustomEvent("locker-skin-saved", { detail: accountId }));
       }
     } catch (error) {
@@ -70,53 +69,29 @@ export function MinecraftWardrobe({ accountId, tab, motion, onNotify, heading, g
     void getCloak(accountId).then(item => { if (current) setCloak(item); }).catch(() => {});
     return () => { current = false; };
   }, [accountId, tab, getCloak]);
-  const cachedWardrobe = wardrobeMemoryCache.get(accountId) || null;
-  const [data, setData] = useState<Wardrobe | null>(cachedWardrobe);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(!cachedWardrobe);
-  const [refreshing, setRefreshing] = useState(true);
+  const panel = wardrobe.useValue(accountId);
+  const data = panel.value ?? null;
+  const error = data ? undefined : panel.error;
+  const loading = !data && !error;
+  const refreshing = panel.busy;
   const [operation, setOperation] = useState<"import" | "equip" | null>(null);
   const busy = operation !== null;
-  const [selected, setSelected] = useState(() => tab === "skins" ? (skinSync.get(accountId)?.wanted.id || skinLibrary(cachedWardrobe).worn || cachedWardrobe?.skins[0]?.id || "") : cachedWardrobe?.capes.find(cape => cape.active)?.id || cachedWardrobe?.capes[0]?.id || "");
+  const [selected, setSelected] = useState(() => tab === "skins" ? (skinSync.get(accountId)?.wanted.id || skinLibrary(data).worn || data?.skins[0]?.id || "") : data?.capes.find(cape => cape.active)?.id || data?.capes[0]?.id || "");
   const [localPick, setLocalPick] = useState<Skin | null>(() => skinSync.get(accountId)?.wanted || null);
-  useEffect(() => {
-    const saved = (event: Event) => {
-      if ((event as CustomEvent).detail === accountId) setData(wardrobeMemoryCache.get(accountId) || null);
-    };
-    window.addEventListener("locker-skin-saved", saved);
-    return () => window.removeEventListener("locker-skin-saved", saved);
-  }, [accountId]);
   const [page, setPage] = useState(1);
   const [query, setQuery] = useState("");
   const [inspecting, setInspecting] = useState(false);
   const alive = useRef(true);
   const working = useRef(false);
-  const request = useRef(0);
-  const reload = async (selectId?: string, refresh = false) => {
-    const version = ++request.current;
-    const capeRevision = equipmentSlot(capeSlot).revision;
-    if (!wardrobeMemoryCache.has(accountId)) setLoading(true);
-    setRefreshing(true); setError("");
-    try {
-      const result = await invoke<Wardrobe>("get_minecraft_wardrobe", { accountId, refresh });
-      if (!alive.current || version !== request.current) return;
-      wardrobeMemoryCache.set(accountId, result);
-      setData(result);
-      readEquipment(capeSlot, capeRevision, result.capes.find(item => item.active)?.id || null);
-      const available = tab === "skins" ? skinLibrary(result).items : result.capes;
-      const fallback = tab === "skins" ? skinLibrary(result).worn || available[0]?.id || "" : result.capes.find(cape => cape.active)?.id || available[0]?.id || "";
-      setSelected(previous => available.some(item => item.id === (selectId || previous)) ? selectId || previous : fallback);
-      const importedIndex = selectId ? available.findIndex(item => item.id === selectId) : -1;
-      setPage(previous => importedIndex >= 0 ? Math.floor(importedIndex / 9) + 1 : Math.min(previous, Math.max(1, Math.ceil(available.length / 9))));
-    } catch (reason) {
-      if (alive.current && version === request.current) {
-        if (wardrobeMemoryCache.has(accountId)) onNotify(String(reason), "error");
-        else setError(String(reason));
-      }
-    }
-    finally { if (alive.current && version === request.current) { setLoading(false); setRefreshing(false); } }
-  };
-  useEffect(() => { alive.current = true; void reload(); return () => { alive.current = false; ++request.current; }; }, [accountId, tab]);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  useEffect(() => {
+    if (!data) return;
+    const available = tab === "skins" ? skinLibrary(data).items : data.capes;
+    const active = tab === "skins" ? skinLibrary(data).worn : data.capes.find(item => item.active)?.id;
+    readEquipment(capeSlot, equipmentSlot(capeSlot).revision, data.capes.find(item => item.active)?.id ?? null);
+    setSelected(previous => available.some(item => item.id === previous) ? previous : active ?? available[0]?.id ?? "");
+    setPage(previous => Math.min(previous, Math.max(1, Math.ceil(available.length / 9))));
+  }, [data, tab, capeSlot]);
   const addSkin = async (username?: string) => {
     if (working.current) return null;
     working.current = true;
@@ -125,7 +100,15 @@ export function MinecraftWardrobe({ accountId, tab, motion, onNotify, heading, g
       const id = username === undefined
         ? await invoke<string | null>("import_locker_skin", { accountId })
         : await invoke<string>("import_skin_by_username", { accountId, username });
-      if (id && alive.current) { setQuery(""); setLocalPick(null); setInspecting(true); await reload(id); }
+      if (id) {
+        wardrobe.invalidate(accountId);
+        const fresh = await wardrobe.get(accountId, true);
+        if (alive.current) {
+          setQuery(""); setLocalPick(null); setInspecting(true); setSelected(id);
+          const index = skinLibrary(fresh).items.findIndex(item => item.id === id);
+          setPage(Math.max(1, 1 + Math.floor(index / 9)));
+        }
+      }
       return id ? "Skin added" : null;
     } finally {
       working.current = false;
@@ -139,6 +122,7 @@ export function MinecraftWardrobe({ accountId, tab, motion, onNotify, heading, g
   const skin = localPick || skins.find(item => item.id === selected);
   const variant = localPick?.variant || (skin?.id === worn ? data?.currentSkin?.variant : skin?.variant);
   const list = tab === "skins" ? skins : capes;
+  const listRef = useChangedRows<Skin | Cape>(data ? list : undefined, accountId + tab);
   const visible = filterLockerItems<Skin | Cape>(list, query);
   const pages = Math.max(1, Math.ceil(visible.length / 9));
   const visiblePage = Math.min(page, pages);
@@ -147,11 +131,11 @@ export function MinecraftWardrobe({ accountId, tab, motion, onNotify, heading, g
     setInspecting(id !== null);
     chooseEquipment(capeSlot, id, async capeId => {
       await invoke("set_official_cape", { accountId, capeId });
-      const cached = wardrobeMemoryCache.get(accountId);
+      const cached = wardrobe.read(accountId).value;
       if (cached) {
         const next = { ...cached, capes: cached.capes.map(item => ({...item, active: item.id === capeId})) };
-        wardrobeMemoryCache.set(accountId, next);
-        if (alive.current) setData(next);
+        wardrobe.set(accountId, next);
+
       }
     }, message => { if (alive.current) { setSelected(equipmentSlot(capeSlot).saved || ""); onNotify(message, "error"); } });
   };
@@ -165,27 +149,27 @@ export function MinecraftWardrobe({ accountId, tab, motion, onNotify, heading, g
     sync.failed = message => {
       if (alive.current) {
         setLocalPick(null);
-        setSelected(skinLibrary(wardrobeMemoryCache.get(accountId) || null).worn || "");
+        setSelected(skinLibrary(wardrobe.read(accountId).value || null).worn || "");
         onNotify(message, "error");
       }
     };
     skinSync.set(accountId, sync);
     scheduleSkin(accountId, sync);
   };
-  return <div className={`locker-content wardrobe-gallery ${inspecting ? "inspecting" : ""} ${tab === "skins" ? "skin-workspace" : ""}`}>
+  return <div ref={listRef} className={`locker-content wardrobe-gallery ${inspecting ? "inspecting" : ""} ${tab === "skins" ? "skin-workspace" : ""}`}>
     <div className="locker-collection">
       <div className="locker-collection-heading wardrobe-heading">
         <div className="locker-wardrobe-tools">{list.length ? <LockerSearch label={tab === "skins" ? "Search owned skins" : "Search Minecraft capes"}
           placeholder={tab === "skins" ? "Find a skin" : "Find a Minecraft cape"} query={query} count={visible.length}
           onChange={value => { setQuery(value); setPage(1); }}/> : heading || <h2>{tab === "skins" ? "Skins" : "Minecraft capes"}</h2>}
-          <button className="locker-refresh" title="Reload from Minecraft" aria-label="Reload wardrobe from Minecraft" disabled={busy || refreshing} onClick={() => void reload(undefined, true)}><RotateCw size={16} className={refreshing ? "spin" : ""}/></button>
+          <button className="locker-refresh" title="Reload from Minecraft" aria-label="Reload wardrobe from Minecraft" disabled={busy || refreshing} onClick={panel.retry}><RotateCw size={16} className={refreshing ? "spin" : ""}/></button>
         </div>
         {tab === "skins" && <LockerInlineAction label="Add skin" icon={Plus} field="Minecraft Java username" placeholder="Minecraft username"
           submitLabel="Add by username" maxLength={16} pending="Adding…" disabled={busy || refreshing}
           submit={addSkin} upload={() => addSkin()} onError={message => { onNotify(message, "error"); return "Couldn’t add skin"; }}/>}
       </div>
-      {loading ? <div className="locker-inline-state" role="status">Loading your Minecraft wardrobe…</div> : error ? <div className="locker-inline-state" role="alert">{error}<button className="locker-state-action" onClick={() => void reload()}>Try again</button></div> : <>
-        <div className={`locker-grid ${tab === "skins" ? "skin-grid" : ""}`}>{visible.slice((visiblePage - 1) * 9, visiblePage * 9).map(item => <article key={item.id} className={`locker-cape ${(tab==="skins" ? highlightedSkin : wornCape) === item.id ? "selected" : ""}`}>
+      {loading ? <div className="locker-inline-state" role="status">Loading your Minecraft wardrobe…</div> : error ? <div className="locker-inline-state" role="alert">{error}<button className="locker-state-action" onClick={panel.retry}>Try again</button></div> : <>
+        <div className={`locker-grid ${tab === "skins" ? "skin-grid" : ""}`}>{visible.slice((visiblePage - 1) * 9, visiblePage * 9).map(item => <article data-collection-id={item.id} key={item.id} className={`locker-cape ${(tab==="skins" ? highlightedSkin : wornCape) === item.id ? "selected" : ""}`}>
           <button id={`wardrobe-${tab}-${item.id}`} className="locker-art cosmetic-preview-surface" aria-label={`Wear ${item.name}`} aria-pressed={tab === "skins" ? highlightedSkin === item.id : wornCape === item.id} aria-description={(tab === "capes" && wornCape === item.id) || (tab === "skins" && item.id === worn) ? "Equipped" : undefined} title={item.id === "current" ? "Equipped skin" : item.name} onClick={() => "variant" in item ? wearSkin(item, item.id === worn ? data?.currentSkin?.variant || item.variant : item.variant) : wearCape(item.id)}>{"variant" in item ? <SkinThumbnail texture={item.texture} variant={item.variant} /> : <CloakThumbnail texture={item.texture}/>}</button>
           <div className="locker-cape-name"><label htmlFor={`wardrobe-${tab}-${item.id}`}><strong>{item.name}</strong></label>{!inspecting && tab==="capes" && wornCape===item.id &&
             <button type="button" className="wardrobe-quick-action" onClick={()=>wearCape(null)}>Unequip</button>}</div>
@@ -195,6 +179,9 @@ export function MinecraftWardrobe({ accountId, tab, motion, onNotify, heading, g
         {pages > 1 && <div className="locker-pagination"><button aria-label="Previous page" disabled={visiblePage === 1} onClick={() => setPage(visiblePage - 1)}><ChevronLeft /></button><span>{visiblePage} / {pages}</span><button aria-label="Next page" disabled={visiblePage >= pages} onClick={() => setPage(visiblePage + 1)}><ChevronRight /></button></div>}
       </>}
     </div>
+    {!inspecting && <LockerSkinPreview skinUuid={accountId} motion={motion} skinTexture={data?.currentSkin?.texture}
+      variant={data?.currentSkin?.variant} texture={tab === "capes" ? capes.find(item => item.id === wornCape)?.texture : cloak?.textureUrl}
+      front={tab === "skins" || !wornCape}/>}
     {inspecting && <aside className="locker-detail">
       <button type="button" className="wardrobe-close" aria-label="Close preview" title="Close preview" onClick={()=>setInspecting(false)}><XIcon size={16}/></button>
       <div className="locker-preview cosmetic-preview-surface"><CapePreview focus={tab === "skins" ? "body" : "back"} texture={tab === "capes" ? cape?.texture : cloak?.textureUrl || capes.find(item => item.active)?.texture} animation={tab === "skins" ? cloak?.animation : undefined} skinTexture={tab === "skins" ? skin?.texture : data?.currentSkin?.texture} skinUuid={accountId} variant={tab === "skins" ? variant : data?.currentSkin?.variant} front={tab === "skins"} motion={motion} /></div>

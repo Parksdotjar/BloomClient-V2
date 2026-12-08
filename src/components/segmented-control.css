@@ -1,0 +1,48 @@
+.segmented-control {
+  --segment-face: #fff;
+  --segment-ink: #151515;
+  display: inline-grid;
+  grid-template-columns: repeat(var(--segment-count), minmax(0, 1fr));
+  align-items: stretch;
+  flex: none;
+  padding: 2px;
+  border: 1px solid var(--settings-control-border, var(--border));
+  border-radius: 9px;
+  background: var(--settings-control, var(--control));
+}
+.segmented-control::before {
+  content: "";
+  grid-area: 1 / 1;
+  pointer-events: none;
+  border-radius: 6px;
+  background: var(--segment-face);
+  transform: translateX(calc(100% * var(--segment-index)));
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-animations="on"]:not([data-performance="ultra"]) .segmented-control::before {
+    transition: transform 280ms cubic-bezier(.4, 0, .2, 1);
+  }
+}
+.desktop-redesign .segmented-control > button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 3px 8px;
+  min-width: 0;
+  min-height: 27px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+.desktop-redesign .segmented-control > button:enabled:hover { background-color: var(--desktop-selection); }
+.desktop-redesign .segmented-control > button[aria-pressed="true"],
+.desktop-redesign .segmented-control > button[aria-pressed="true"]:enabled:hover {
+  color: var(--segment-ink); background: transparent;
+}
+.segmented-control[data-icon-only] { width: 69px; }
+.desktop-redesign .segmented-control[data-icon-only] > button { padding: 3px; }

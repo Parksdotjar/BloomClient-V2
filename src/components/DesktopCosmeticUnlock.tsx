@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties } from "react";
-import { StackIcon as Layers } from "@phosphor-icons/react";
+import { StackIcon as Layers } from "../launcher-icons";
 import { CapeDisplay } from "./CapeDisplay";
 import type { CosmeticUnlock } from "./Locker";
 

@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { ArrowSquareOutIcon as ExternalLink, FileZipIcon as FileArchive, PuzzlePieceIcon as Puzzle, ArrowsClockwiseIcon as RefreshCw, ShieldCheckIcon as ShieldCheck, XIcon as X } from "@phosphor-icons/react";
+import { ArrowSquareOutIcon as ExternalLink, FileZipIcon as FileArchive, PuzzlePieceIcon as Puzzle, ArrowsClockwiseIcon as RefreshCw, ShieldCheckIcon as ShieldCheck, XIcon as X } from "../launcher-icons";
 import "./mod-detail-drawer.css";
 
 export type ModProjectDetails = {

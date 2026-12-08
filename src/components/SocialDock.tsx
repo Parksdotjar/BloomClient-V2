@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChatCircleIcon as MessageCircle } from "@phosphor-icons/react";
+import { ChatCircleIcon as MessageCircle } from "../launcher-icons";
 
 export type SocialDockMode = "closed" | "pinned";
 

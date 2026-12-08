@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { invoke as invokeNative } from "@tauri-apps/api/core";
-import { ArrowCounterClockwiseIcon as RotateCcw } from "@phosphor-icons/react";
+import { ArrowCounterClockwiseIcon as RotateCcw } from "../launcher-icons";
 import { invoke } from "../services/invoke";
 import { userError } from "../services/user-error";
 import { connectDelightAccount, socialDirectoryChanged } from "../services/connect-delight-account";

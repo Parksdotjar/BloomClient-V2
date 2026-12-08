@@ -1,4 +1,4 @@
-import { ArrowRightIcon as ArrowRight } from "@phosphor-icons/react";
+import { ArrowRightIcon as ArrowRight } from "../launcher-icons";
 import { workspaceChangeCategories, type WorkspaceChange } from "../services/workspace-release-changes";
 import "./follow-updates.css";
 

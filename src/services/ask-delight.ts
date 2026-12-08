@@ -119,7 +119,7 @@ export function localAnswer(question: string, context: Context, inConversation: 
   if (inConversation && !intent.test(query)) return undefined;
   const exact = (query.match(intent) ? query.replace(intent, "") : query)
     .replace(/^(?:(?:find|add|install|open|change|set|create|manage|enable|adjust|allocate|view)\s+)+/, "")
-    .replace(/^(?:the|my)\s+/, "").replace(/\s+(?:settings|in delight|in delight client)$/, "");
+    .replace(/^(?:the|my)\s+/, "").replace(/\s+(?:settings|in delight(?: client| launcher)?)$/, "");
   return help.find(entry => entryFor(entry.action, context)
     && (normalize(entry.question) === query || entry.aliases.includes(exact)))
     ?? playerGuide.find(entry => entry.aliases.some(alias => [query, query.replace(intent, ""), exact].includes(normalize(alias))));

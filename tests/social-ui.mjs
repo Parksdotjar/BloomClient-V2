@@ -20,7 +20,6 @@ await page.addInitScript(() => {
     groups: [{ id: "crew", name: "Build crew", updatedAt: 5, ownerId: self.id, canManage: true, members: [self, friend] }],
     invites: [{ id: "invite", recipient: self, sender: friend, instanceName: "Meadow", minecraftVersion: "1.21", loader: "Fabric", status: "pending", createdAt: 1 }],
     messages: [], syncWarning: null };
-  let needsPairing = true;
   let party;
   let callback = 0;
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
@@ -39,16 +38,7 @@ await page.addInitScript(() => {
         if (args.change?.action === "leave") party = undefined;
         return structuredClone({party, invites:[],currentServer:{server:"shared.example.net",visit:"fixture"}});
       }
-      if (command === "social_pairing_request") return "fixture-device-request";
-      if (command === "social_approve_pairing") {
-        if (args.request !== "fixture-device-request") throw Error("Wrong test device");
-        return "fixture-approval";
-      }
-      if (command === "social_session_state") {
-        if (args?.deviceApproval === "fixture-approval") needsPairing = false;
-        if (needsPairing) throw "device_approval_required";
-        return session;
-      }
+      if (command === "social_session_state") return session;
       if (command === "social_wait_for_updates") return new Promise(() => {});
       if (command === "social_encryption_details") return {
         friendId: args.friendId, status: "not_verified", firstSeenAt: Date.now(), friendDeviceCount: 1,
@@ -71,7 +61,7 @@ await page.addInitScript(() => {
       }
       if (command === "list_minecraft_accounts") return { accounts: [], activeId: null };
       if (command === "list_instances") return [{id:"survival",name:"Survival",visible:true,version:"1.21.1",loader:"Fabric"}];
-      if (command === "list_pack_channel_memberships") return [];
+      if (command === "list_pack_channel_memberships" || command === "list_managed_java_runtimes") return [];
       if (command === "launch_minecraft") { window.fixtureLaunch = args; return; }
       if (command === "plugin:event|listen") return ++callback;
       if (command === "plugin:app|version") return "1.1.8";
@@ -83,6 +73,21 @@ await page.addInitScript(() => {
 });
 try {
   await page.goto(url);
+  const rail = page.getByRole("navigation", { name: "Main navigation" });
+  assert.equal(await rail.getByRole("button", { name: "Utilities", exact: true }).count(), 0);
+  const downloads = rail.getByRole("button", { name: "Downloads", exact: true });
+  const railGlyph = await downloads.locator("svg").innerHTML();
+  await downloads.click();
+  assert.equal(await downloads.getAttribute("aria-current"), "page");
+  assert.equal(await downloads.locator("svg").innerHTML(), railGlyph);
+  await rail.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("navigation", { name: "Settings sections" }).waitFor();
+  await rail.getByRole("button", { name: "Home", exact: true }).click();
+  await page.keyboard.press("Control+k");
+  const quick = page.getByRole("dialog",{name:"Quick switcher"});
+  await quick.getByRole("combobox").fill("Utilities");
+  assert.equal(await quick.getByRole("option").count(),0);
+  await page.keyboard.press("Escape");
   const social = page.locator(".social-dock-tab");
   const workspace = page.locator("main[data-desktop-page]");
   const underlying = await workspace.getAttribute("data-desktop-page");
@@ -90,11 +95,6 @@ try {
   await social.hover();
   const panel = page.locator("#social-dock-panel");
   const main = panel.locator(".social-main");
-  const enroll = panel.locator("details").filter({hasText:"Connect this device to Friends"});
-  await enroll.getByRole("button",{name:"Get device request"}).click();
-  assert.equal(await enroll.getByLabel("Copy this request to your trusted device").inputValue(),"fixture-device-request");
-  await enroll.getByLabel("Signed approval").fill("fixture-approval");
-  await enroll.getByRole("button",{name:"Connect device"}).click();
   await main.getByRole("button",{name:"Create party"}).waitFor();
   await page.mouse.move(4,100);
   await page.waitForTimeout(320);
@@ -105,6 +105,19 @@ try {
   await page.keyboard.press("Enter");
   const sidebar = main.locator(".social-rail");
   const views = panel.getByRole("navigation", {name:"Social views"});
+  const tabs = views.getByRole("button");
+  assert.equal(await tabs.count(), 4);
+  for (const label of ["Party", "Messages", "Friends", "Inbox"]) {
+    const tab = views.getByRole("button",{name:label,exact:true});
+    assert.equal(await tab.getAttribute("title"),label);
+    assert.equal(await tab.locator("svg").count(),1);
+    const iconSize = await tab.locator("svg").evaluate(icon => {
+      const { width, height } = getComputedStyle(icon);
+      return [width, height];
+    });
+    assert.deepEqual(iconSize, ["22px", "22px"]);
+    assert.equal(await tab.locator("span").count(),0);
+  }
   await main.getByRole("button",{name:"Create party"}).click();
   await page.waitForFunction(() => {
     const panel = document.querySelector("#social-dock-panel");
@@ -112,6 +125,49 @@ try {
     return getComputedStyle(panel.closest(".social-dock")).transform === "none" && Math.abs(rect.right - innerWidth) < 1 &&
       [0.2,0.5,0.8].every(y => panel.contains(document.elementFromPoint(rect.left + 100, rect.top + rect.height*y)));
   });
+  assert.ok((await panel.boundingBox()).width <= 401, "Social should use the narrower drawer");
+  const surfaceColors = await panel.evaluate(drawer => {
+    const root = document.documentElement;
+    const rail = document.querySelector(".desktop-rail");
+    const dock = drawer.closest(".social-dock");
+    const body = drawer.querySelector(".social-page");
+    const track = drawer.querySelector(".social-workspace-nav");
+    const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    function color(element, pseudo) {
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = getComputedStyle(element, pseudo).backgroundColor;
+      context.fillRect(0, 0, 1, 1);
+      return Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3);
+    }
+    const colors = () => ({
+      rail: color(rail),
+      drawer: [color(drawer), color(body), color(dock, "::before"), color(dock, "::after")],
+      track: color(track),
+    });
+    const initial = colors();
+    const originalStyle = root.getAttribute("style");
+    const customSidebar = root.getAttribute("data-custom-sidebar");
+    try {
+      root.setAttribute("data-custom-sidebar", "");
+      const custom = ["#345678", "#d6ccbe"].map(value => {
+        root.style.setProperty("--user-sidebar", value);
+        return colors();
+      });
+      return [initial, ...custom];
+    } finally {
+      if (originalStyle === null) root.removeAttribute("style");
+      else root.setAttribute("style", originalStyle);
+      if (customSidebar === null) root.removeAttribute("data-custom-sidebar");
+      else root.setAttribute("data-custom-sidebar", customSidebar);
+    }
+  });
+  assert.deepEqual(surfaceColors.slice(1).map(({ rail }) => rail), [[52, 86, 120], [214, 204, 190]]);
+  for (const { rail: base, drawer, track } of surfaceColors) {
+    assert.deepEqual(drawer, [base, base, base, base]);
+    assert.deepEqual(track, base.map(channel => Math.round(channel * 0.78)));
+  }
+  if (process.env.DELIGHT_SOCIAL_SCREENSHOT)
+    await panel.screenshot({path:process.env.DELIGHT_SOCIAL_SCREENSHOT});
   assert.equal(await main.getByLabel("Server address").count(),0);
   async function verifyPendingRoster(open) {
     await page.evaluate(()=>{window.holdPartyRead=true;window.releasePartyRead=null;});
@@ -122,18 +178,23 @@ try {
     await page.evaluate(()=>{window.holdPartyRead=false;window.releasePartyRead();});
     await main.getByRole("button",{name:"End party"}).waitFor();
   }
-  await views.getByRole("button",{name:"Friends",exact:true}).click();
-  const approve = main.locator("details").filter({hasText:"Approve another device"});
-  await approve.locator("summary").click();
-  await approve.getByLabel("Device request",{exact:true}).fill("fixture-device-request");
-  await approve.getByRole("button",{name:"Approve device",exact:true}).click();
-  assert.equal(await approve.getByLabel("Copy this approval to your new device").inputValue(),"fixture-approval");
-  await approve.locator("summary").click();
+  const friendsTab = views.getByRole("button", { name: "Friends", exact: true });
+  const friendsGlyph = await friendsTab.locator("svg").innerHTML();
+  await friendsTab.click();
+  assert.equal(await friendsTab.getAttribute("aria-current"), "page");
+  assert.equal(await friendsTab.locator("svg").innerHTML(), friendsGlyph);
   await verifyPendingRoster(()=>views.getByRole("button",{name:"Party",exact:true}).click());
   await workspace.click({position:{x:15,y:120}});
   await panel.locator(".social-page").waitFor({state:"detached"});
   await verifyPendingRoster(()=>social.hover());
-  await main.getByRole("button",{name:"Invite players"}).click();
+  const invitePlayers = main.getByRole("button", { name: "Invite players", exact: true });
+  assert.deepEqual(await invitePlayers.locator("svg").evaluate(svg => {
+    const path = svg.querySelector("path");
+    const { x, y, width, height } = svg.viewBox.baseVal;
+    const point = (rx, ry) => path.isPointInFill(new DOMPoint(x + width * rx, y + height * ry));
+    return [point(.5, .5), point(.5, .3), point(.3, .5), point(.3, .3), point(.7, .7)];
+  }), [true, true, true, false, false], "Invite action should have a bare plus glyph");
+  await invitePlayers.click();
   await main.getByRole("button",{name:"Invite Alex"}).click();
   const acknowledged = main.getByRole("button",{name:"Invited",exact:true});
   await acknowledged.waitFor();
@@ -154,7 +215,7 @@ try {
   await stopSharing.click();
   assert.equal(await page.evaluate(() => window.fixtureLaunch),undefined);
   const joinServer = main.getByRole("button",{name:"Join",exact:true});
-  assert.deepEqual(await joinServer.evaluate(actionColors), ["rgb(117, 171, 11)", "rgb(255, 255, 255)", "0px"]);
+  assert.deepEqual(await joinServer.evaluate(actionColors), ["rgb(92, 130, 9)", "rgb(255, 255, 255)", "0px"]);
   await joinServer.click();
   await page.waitForFunction(() => !!window.fixtureLaunch);
   const launched = await page.evaluate(() => window.fixtureLaunch);

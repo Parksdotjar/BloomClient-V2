@@ -690,32 +690,6 @@ nav button.active svg {
   width: 220px;
   padding-right: 12px;
 }
-.toggle {
-  width: 45px;
-  height: 25px;
-  border: 0;
-  border-radius: 99px;
-  background: var(--theme-raised, #374044);
-  padding: 4px;
-  position: relative;
-  flex: 0 0 auto;
-}
-.toggle.on {
-  background: var(--accent);
-}
-.toggle span {
-  display: block;
-  width: 17px;
-  height: 17px;
-  background: var(--bright-control, #f4f4f4);
-  border-radius: 50%;
-  transform: translate3d(0, 0, 0) !important;
-  transition: transform 220ms cubic-bezier(.22, .72, .2, 1);
-}
-.toggle:disabled {
-  cursor: default;
-  opacity: .45;
-}
 .cosmetics-settings-message {
   padding: 12px 23px;
   border-top: 1px solid var(--line);
@@ -725,8 +699,8 @@ nav button.active svg {
   white-space: pre-line;
 }
 .accent-picker-popover {
-  position: fixed; z-index: 12000; display: grid; grid-template-columns: minmax(0, 1fr) 34px auto;
-  gap: 12px; width: min(296px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto;
+  position: fixed; z-index: 12000; display: grid; grid-template-columns: var(--hex-control-width) 34px minmax(0, 1fr);
+  gap: 10px; width: min(308px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto;
   padding: 9px 10px 11px; border: 1px solid var(--launcher-menu-line); border-radius: 10px;
   background: var(--launcher-menu); color: var(--text); box-shadow: 0 8px 24px var(--theme-shadow-soft);
   font: 14px/1.3 var(--interface-font, "Segoe UI"), system-ui, sans-serif;
@@ -754,13 +728,15 @@ nav button.active svg {
   width: 9px; height: 17px; border: 2px solid #fff; border-radius: 4px; background: var(--picker-hue);
 }
 .accent-hex-control {
-  display: flex; align-items: center; gap: 9px; min-width: 0; padding: 0 9px; height: 34px;
+  box-sizing: border-box; display: flex; align-items: center; justify-content: center; align-self: center; gap: 6px;
+  width: var(--hex-control-width); max-width: 100%; min-width: 0; height: var(--hex-control-height); padding: 0 6px;
   border: 1px solid var(--launcher-menu-line); border-radius: 6px;
 }
-.accent-hex-control .hex-preview { flex: none; width: 13px; height: 13px; border-radius: 3px; background: var(--picker-color); border: 1px solid var(--launcher-menu-line); }
+.accent-hex-control .hex-preview { flex: none; width: 18px; height: 18px; border-radius: 4px; background: var(--picker-color); border: 1px solid var(--launcher-menu-line); }
 .accent-hex-control input {
-  width: 100%; min-width: 0; padding: 0; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-variant-numeric: tabular-nums;
+  width: 7.5ch; min-width: 0; padding: 0; border: 0; outline: 0; background: transparent; color: var(--text); font: 14px/1 Consolas, ui-monospace, monospace;
 }
+.accent-hex-control::after { content: "HEX" / ""; color: var(--muted); font-size: 10px; }
 .accent-hex-control:has(input[aria-invalid="true"]) { border-color: var(--theme-danger-ink); }
 .accent-picker-popover :is(button, [role="slider"], input[type="range"]):focus-visible, .accent-hex-control:focus-within {
   outline: 1px solid var(--text); outline-offset: 2px;
@@ -771,24 +747,6 @@ nav button.active svg {
 }
 .color-picker-apply:hover:enabled { border-color: var(--muted); }
 .color-picker-apply:disabled { opacity: .45; cursor: default; }
-/* Toggle state and accent system */
-.toggle {
-  background: var(--theme-raised, #374044);
-  transition: background-color 180ms ease;
-}
-.toggle.on {
-  background: var(--accent);
-}
-.toggle.on span {
-  transform: translate3d(20px, 0, 0) !important;
-}
-:root[data-animations="off"] .toggle span,
-:root[data-performance="ultra"] .toggle span {
-  transition: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .toggle span { transition: none; }
-}
 .hero h1 span,
 .section-heading button,
 .view-all span,
@@ -1553,9 +1511,6 @@ body,
 .fill-checkbox span { display: none; }
 .fill-checkbox.checked { border-color: color-mix(in srgb, var(--accent) 62%, var(--border)); background: var(--accent); }
 .setting-percent-slider { width: min(330px, 38vw); display: grid; grid-template-columns: minmax(150px, 1fr) 62px; align-items: center; gap: 13px; }
-.setting-percent-slider input[type="range"] { width: 100%; height: 7px; margin: 0; appearance: none; border: 1px solid color-mix(in srgb, var(--border) 88%, transparent); border-radius: 999px; background: linear-gradient(90deg, var(--accent) 0 var(--setting-range-fill), color-mix(in srgb, var(--muted) 24%, var(--control)) var(--setting-range-fill) 100%); outline: none; cursor: pointer; }
-.setting-percent-slider input[type="range"]::-webkit-slider-thumb { width: 19px; height: 19px; appearance: none; border: 3px solid var(--panel-strong); border-radius: 50%; background: var(--accent); cursor: grab; }
-.setting-percent-slider input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border: 3px solid var(--panel-strong); border-radius: 50%; background: var(--accent); cursor: grab; }
 .setting-percent-slider output { min-height: 34px; display: grid; place-items: center; padding: 0 8px; border: 1px solid var(--border); border-radius: 9px; background: var(--control); color: var(--text); font-size: 10px; font-weight: 800; font-variant-numeric: tabular-nums; }
 @media (max-width: 880px) { .button-pop-control { width: min(280px, 42vw); grid-template-columns: minmax(110px, 1fr) 68px; } }
 @media (max-width: 880px) { .setting-percent-slider { width: min(280px, 42vw); grid-template-columns: minmax(110px, 1fr) 58px; } }

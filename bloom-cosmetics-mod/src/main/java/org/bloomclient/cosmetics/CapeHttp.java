@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** Bounded downloads with a deadline covering headers AND the response body. */
-final class CapeHttp {
+public final class CapeHttp {
     private static final HttpClient HTTP = HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(4))
         // Leased textures are served by the trusted API itself. Never follow a
@@ -25,7 +25,7 @@ final class CapeHttp {
 
     private CapeHttp() {}
 
-    static CompletableFuture<HttpResponse<byte[]>> get(HttpRequest request, int limit) {
+    public static CompletableFuture<HttpResponse<byte[]>> get(HttpRequest request, int limit) {
         return get(HTTP, request, limit);
     }
 
@@ -58,7 +58,7 @@ final class CapeHttp {
         private Flow.Subscription subscription;
 
         LimitedBody(int limit) {
-            if (limit < 1) throw new IllegalArgumentException("Invalid cape response limit");
+            if (limit < 1) throw new IllegalArgumentException("Invalid cloak response limit");
             this.limit = limit;
         }
 
@@ -75,7 +75,7 @@ final class CapeHttp {
             for (ByteBuffer buffer : buffers) {
                 if (buffer.remaining() > limit - bytes.size()) {
                     subscription.cancel();
-                    result.completeExceptionally(new IllegalStateException("Cape response exceeds download limit"));
+                    result.completeExceptionally(new IllegalStateException("Cloak response exceeds download limit"));
                     return;
                 }
                 byte[] chunk = new byte[Math.min(8192, buffer.remaining())];

@@ -63,7 +63,7 @@
 .social-encryption:hover { border-color: var(--theme-edge); color: var(--theme-ink); }
 .social-encryption.warning { border-color: var(--theme-danger-ink, #693b40); background: var(--theme-surface); color: var(--theme-ink); }
 .social-pins-button { position: relative; width: 38px; height: 38px; display: grid; place-items: center; padding: 0; border: 1px solid var(--theme-edge); border-radius: 10px; background: var(--theme-surface); color: var(--theme-muted-ink); }
-.social-pins-button:hover, .social-pins-button.active { border-color: var(--theme-edge); color: var(--theme-ink); }
+.social-pins-button:hover, .social-pins-button.active, .social-pins-button[data-has-pins=true] { border-color: var(--theme-edge); color: var(--theme-ink); }
 .social-members-button { position: relative; z-index: 1; width: 102px; height: 38px; min-height: 38px; justify-content: center; cursor: pointer; }
 .social-group-title { cursor: text; user-select: none; }.social-group-title-input { width: min(280px, 28vw); height: 28px; padding: 0 7px; border: 1px solid var(--theme-edge); border-radius: 7px; outline: 0; background: var(--theme-surface); color: var(--theme-ink); font: 750 16px/1 var(--interface-font, "Segoe UI"), sans-serif; }.social-group-title-input:focus { border-color: var(--muted); }
 .social-message-list { min-height: 0; display: flex; flex-direction: column; gap: 17px; overflow: auto; padding: 28px 30px 24px; scrollbar-width: thin; }
@@ -269,11 +269,11 @@
   .social-play .play-panel + .play-panel {border-left:0;padding-left:0;border-top:1px solid var(--desktop-line)}
 }
 
-.social-dock {--dock-width:min(458px,calc(100vw - 42px));position:fixed;right:0;top:calc(var(--desktop-title-height,36px) + clamp(20px,5vh,48px));bottom:clamp(24px,6vh,56px);width:calc(var(--desktop-trailing-edge) + 1px);z-index:40;transition:width 380ms cubic-bezier(.36,.06,.26,1);pointer-events:none;color:var(--text)}
+.social-dock {--dock-width:min(400px,calc(100vw - 42px));--dock-inset:color-mix(in srgb,var(--desktop-frame) 78%,#000);position:fixed;right:0;top:calc(var(--desktop-title-height,36px) + clamp(20px,5vh,48px));bottom:clamp(24px,6vh,56px);width:calc(var(--desktop-trailing-edge) + 1px);z-index:40;transition:width 380ms cubic-bezier(.36,.06,.26,1);pointer-events:none;color:var(--text)}
 .social-dock[data-open=true] {width:var(--dock-width)}
 /* A square opaque content surface preserves Windows LCD text at fractional zoom.
    Draw the rounded ends separately so the browser can rasterize text against it. */
-.social-dock-panel {position:absolute;inset:12px auto 12px 0;width:var(--dock-width);display:flex;flex-direction:column;min-height:0;overflow:hidden;background:var(--desktop-frame);border-left:1px solid var(--desktop-line);pointer-events:auto}
+.social-dock-panel {position:absolute;inset:12px auto 12px 0;width:var(--dock-width);display:flex;flex-direction:column;min-height:0;overflow:hidden;box-sizing:border-box;padding-inline:6px;background:var(--desktop-frame);border-left:1px solid var(--desktop-line);pointer-events:auto}
 .social-dock::before,.social-dock::after {content:"";position:absolute;left:0;right:0;height:12px;box-sizing:border-box;background:var(--desktop-frame);border-left:1px solid var(--desktop-line)}
 .social-dock::before {top:0;border-top:1px solid var(--desktop-line);border-radius:14px 0 0 0}
 .social-dock::after {bottom:0;border-bottom:1px solid var(--desktop-line);border-radius:0 0 0 14px}
@@ -287,10 +287,45 @@
 .social-dock-title h1 {margin:0;font-size:22px;letter-spacing:-.04em}
 .social-dock-title button {display:grid;place-items:center;background:transparent;border:0;border-radius:6px;color:var(--muted);width:32px;height:32px}
 .social-dock-title button:hover,.social-thread-back:hover {background:var(--desktop-selection);color:var(--text)}
-.social-dock-panel .social-page {height:auto;flex:1;min-height:0}
-.social-dock-panel .social-workspace-nav {position:relative;min-height:54px;align-items:stretch;padding:2px 12px 14px;gap:6px;border-bottom:1px solid transparent}
-.social-dock-panel .social-workspace-nav::after {content:"";position:absolute;inset:auto 12px 0;height:1px;background:var(--desktop-line);pointer-events:none}
-.social-dock-panel .social-workspace-nav button {flex:1;gap:7px;padding:0 8px;border-radius:8px;font:400 14px/normal var(--interface-font,"Segoe UI"),system-ui,sans-serif}
+.social-dock-panel .social-page {height:auto;flex:1;min-height:0;background:var(--desktop-frame);border-radius:10px}
+.social-dock-panel .social-workspace-nav {
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  min-height:0;
+  margin:9px 10px 0;
+  padding:4px;
+  gap:4px;
+  background:var(--dock-inset);
+  border:1px solid var(--desktop-line);
+  border-radius:12px;
+}
+.social-dock-panel .social-workspace-nav button {
+  min-height:40px;
+  padding:0;
+  border-radius:8px;
+}
+.social-dock-panel .social-workspace-nav button > svg {
+  width:22px;
+  height:22px;
+  flex:none;
+}
+.social-dock-panel .social-workspace-nav button:hover {
+  background:color-mix(in srgb,var(--dock-inset),var(--text) 8%);
+}
+.social-dock-panel .social-workspace-nav button[aria-current] {
+  background:color-mix(in srgb,var(--dock-inset),var(--text) 14%);
+}
+.social-dock-panel .social-workspace-nav b {
+  position:absolute;
+  inset:3px auto auto calc(50% + 8px);
+  min-width:13px;
+  padding:2px 4px;
+  background:var(--text);
+  color:var(--desktop-frame);
+  font-size:10px;
+  font-weight:650;
+  line-height:1;
+}
 .social-dock-panel .social-rail {height:100%;grid-template-rows:auto minmax(0,1fr);border:0;border-radius:0;background:transparent;padding:12px 16px}
 .social-dock-panel .social-rail-lists {overflow:auto}
 .social-dock-panel .social-conversation {min-width:0}
@@ -301,7 +336,7 @@
 .social-dock-panel .social-conversation > header {padding-inline:12px;gap:8px}
 .social-dock-panel .social-conversation > header > div:first-child {gap:8px}
 .social-dock-panel .social-message-list {padding:16px}
-.social-dock-panel .social-directory-view,.social-dock-panel .play-inner {padding:15px 19px 24px}
+.social-dock-panel .social-directory-view,.social-dock-panel .play-inner {padding:15px 13px 24px}
 .social-dock-panel .play-friends-heading {margin-top:0}
 .social-dock-panel .social-auth-state {min-height:0;flex:1}
 @media(prefers-reduced-motion:reduce){.social-dock {transition:none}}
@@ -313,8 +348,7 @@
 .social-dock-panel .play-panel form {grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px}
 .social-dock-panel .play-panel form button {min-height:34px;white-space:nowrap}
 .social-dock-panel .play-panel header h2 {font-size:18px}
-.social-dock {--dock-width:min(490px,calc(100vw - 40px))}
-.social-dock-panel .play-inner {gap:18px;padding:20px}
+.social-dock-panel .play-inner {gap:18px;padding:16px}
 .social-play .party-card,.social-play .party-invite-strip {overflow:hidden;border:1px solid var(--border);border-radius:12px;background:color-mix(in srgb,var(--desktop-frame) 96%,var(--text))}
 .party-card > header {display:flex;align-items:center;gap:12px;padding:13px 17px;border-bottom:1px solid var(--border)}
 .party-count,.party-self {padding:3px 9px;border-radius:7px;background:var(--desktop-selection);font-size:12px}
@@ -347,7 +381,8 @@
 .social-dock-panel .social-compose-tools > button:is(:hover,:focus-visible,[aria-expanded=true]),.social-dock-panel .social-compose-tools .social-send:enabled {color:var(--text)}
 .social-dock-panel .party-roster {border:none;background:transparent;border-radius:0}
 .social-play .party-roster header {padding:0 0 12px;gap:8px}
-.social-play .party-roster .party-add {margin-left:auto;width:28px;height:28px;padding:0}
+.social-play .party-roster .party-add {margin-left:auto;width:28px;height:28px;padding:0;border:0;box-shadow:none;background:transparent}
+.social-play .party-roster .party-add:is(:hover,:focus-visible,[aria-expanded=true]):enabled {background:var(--desktop-selection)}
 .party-add + .party-count {margin-left:0}
 .social-play .party-roster .party-members {padding:0}
 .social-dock-panel .social-play {display:flex;flex-direction:column;overflow:hidden}
@@ -421,8 +456,13 @@ button[role=menuitemradio] .account-skin-portrait {width:25px;height:25px;flex:n
 .party-player-info small,.party-player-menu small {display:block;color:var(--muted);overflow-wrap:anywhere}
 .party-player-join,.party-roster-actions .party-exit {margin-left:auto}
 .party-player-join {background:var(--desktop-selection);border:0;border-radius:6px;color:var(--text);padding:6px 14px}
-.social-play .party-join-server {background:#75ab0b;color:#fff;border:0;box-shadow:none}
-.social-play .party-join-server:hover:not(:disabled) {background:#699b07}
+.social-play .party-join-server {
+  --party-join-fill:#5c8209;
+  --party-join-hover:color-mix(in srgb,var(--party-join-fill) 90%,#000);
+  --party-join-ink:#fff;
+  background:var(--party-join-fill);color:var(--party-join-ink);border:0;box-shadow:none
+}
+.social-play .party-join-server:hover:not(:disabled) {background:var(--party-join-hover)}
 .social-play .party-stop-sharing {background:#cf2633;color:#fff;border:0;box-shadow:none}
 .social-play .party-stop-sharing:hover:not(:disabled) {background:#bb1e2b}
 .party-player-menu {position:absolute;z-index:5;right:0;top:calc(100% - 5px);max-height:160px;overflow:auto;display:grid;gap:2px;padding:4px;background:var(--launcher-menu);border:1px solid var(--desktop-line);border-radius:7px}

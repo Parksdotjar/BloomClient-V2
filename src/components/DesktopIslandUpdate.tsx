@@ -1,5 +1,5 @@
 import { useId, type CSSProperties, type Ref } from "react";
-import { DownloadIcon as Download, XIcon as X } from "@phosphor-icons/react";
+import { DownloadIcon as Download, XIcon as X } from "../launcher-icons";
 import type { LauncherUpdatePhase } from "../services/launcher-update";
 
 export type DesktopLauncherUpdate = {
@@ -52,7 +52,7 @@ export function DesktopIslandUpdate({ update, active, confirming, onOpen, onDism
     </div>
     {active ? <>
       <div className="desktop-island-update-progress" ref={focus} tabIndex={-1} role="progressbar"
-        aria-label="Updating Delight Client" aria-valuemin={0} aria-valuemax={100}
+        aria-label="Updating Delight Launcher" aria-valuemin={0} aria-valuemax={100}
         aria-valuenow={percent} aria-valuetext={percent === undefined ? stage : undefined}>
         <span className="desktop-notification-launch-track" data-indeterminate={indeterminate || undefined} aria-hidden="true">
           <span style={{ "--launch-fill": download ? (percent ?? 0) / 100 : 1 } as CSSProperties} />

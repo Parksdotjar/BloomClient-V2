@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { animate } from "animejs";
-import { ArrowRightIcon as ArrowRight, UploadIcon as Upload, type Icon as PhosphorIcon } from "@phosphor-icons/react";
+import { ArrowRightIcon as ArrowRight, UploadIcon as Upload, type Icon as LauncherIcon } from "../launcher-icons";
 
 type Props = {
-  label: string; icon: PhosphorIcon; field: string; placeholder?: string; submitLabel: string;
+  label: string; icon: LauncherIcon; field: string; placeholder?: string; submitLabel: string;
   pending: string; maxLength: number; disabled?: boolean; signedOut?: boolean;
   submit: (value: string) => Promise<string | null>;
   upload?: () => Promise<string | null>;

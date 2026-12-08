@@ -8,10 +8,10 @@
 .wing-preview canvas:active { cursor: grabbing; }
 .wing-preview img { object-fit: contain; }
 .wing-preview small { position: absolute; inset: auto 0 8px; color: var(--muted); text-align: center; }
-.wing-colors { min-width: 0; margin: 0; padding: 7px 0; border: 0; display: grid; gap: 6px; }
-.wing-colors legend { color: var(--muted); font-size: 12px; }
-.wing-color { min-height: 39px; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--line); }
-.wing-color > span { font-weight: 600; }
+.wing-colors { min-width: 0; margin: 0; padding: 0; border: 0; display: grid; gap: 6px; text-align: start; }
+.wing-colors legend { margin-bottom: 8px; padding: 0; color: var(--text); font-weight: 600; }
+.wing-color { display: grid; grid-template-columns: minmax(0,1fr) var(--hex-control-width); align-items: center; gap: 8px; }
+.wing-color > span { min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
 .wing-reset { justify-self: start; padding: 4px 0; background: none; border: 0; color: var(--muted); font: inherit; }
 .wing-reset:hover { color: var(--text); }
 .wing-open-locker {
@@ -39,3 +39,6 @@
 :root[data-animations="off"] .wing-card .locker-art::before,
 :root[data-performance="ultra"] .wing-card .locker-art::before { transition: none; }
 .desktop-locker .locker-detail > .wing-preview { flex: none; width: 100%; }
+
+.desktop-locker .locker-preview:has(> .equipped-worn-surface) { flex: none; }
+.equipped-worn-surface { width: 100%; height: 100%; }

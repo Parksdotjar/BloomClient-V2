@@ -111,7 +111,7 @@ fn verify_pin(config: &InstanceConfig, keep: &Candidate) -> Result<(), String> {
         pin.file_name.trim_end_matches(".disabled").eq_ignore_ascii_case(&keep.file_name)
             && (!pin.enabled || pin.sha512 != keep.sha512)
     ) {
-        return Err("The followed pack expects different bytes for this file. Repair its release in Pack Workspace.".into());
+        return Err("This file differs from the installed pack release. Restore the pinned version before continuing.".into());
     }
     Ok(())
 }
@@ -179,7 +179,7 @@ fn keep_safe(
     let mut originals = BTreeMap::new();
     for (file, candidate) in removals {
         if protect(config, file)? {
-            return Err("A version is managed by Delight or the followed pack. Use its managed update or repair.".into());
+            return Err("A version is pinned by Delight or the installed pack. Use its managed update or repair.".into());
         }
         originals.insert(candidate.file_name.clone(), candidate.sha512.clone());
     }

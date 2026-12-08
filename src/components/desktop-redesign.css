@@ -435,8 +435,6 @@
 .desktop-redesign .instance-list-row .content-name b { font-size: 15px; font-weight: 650; }
 .desktop-redesign .instance-list-row .content-name small { color: var(--muted); font-size: 13px; }
 .desktop-redesign .instance-content-list-shell .content-icon { background: var(--desktop-selection); color: var(--muted); }
-.desktop-redesign .instance-workspace .toggle.on { background: var(--desktop-instance-accent); }
-.desktop-redesign .instance-workspace .toggle.on > span { background: var(--bright-control, #ffffff); }
 .desktop-redesign .desktop-worlds { margin: 14px 0 0; padding: 0; list-style: none; }
 .desktop-redesign .desktop-worlds li { display: flex; gap: 14px; align-items: center; }
 .desktop-redesign .desktop-worlds .content-icon { width: 42px; height: 42px; border-radius: 7px; background: var(--desktop-selection); color: var(--muted); }
@@ -450,9 +448,7 @@
 .desktop-redesign .instance-tabbar { border-radius: 0; }
 :root:not([data-performance="ultra"]) .desktop-redesign :is(
   .rail-destinations > button[aria-current],
-  .instance-hero-actions .instance-play,
-  .toggle.on,
-  .utility-toggle.on
+  .instance-hero-actions .instance-play
 ) {
   /* The shared button reset removes shadows; these controls use an inset rim. */
   box-shadow: var(--launcher-bevel) !important;
@@ -693,8 +689,8 @@
 }
 .desktop-redesign .rail-destinations > button > svg {
   grid-area: 1 / 1;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   display: block;
 }
 .desktop-redesign .rail-destinations > button:active {
@@ -829,9 +825,6 @@
 
 .desktop-redesign .settings-page .settings-heading { padding: 0 0 14px; border-bottom: 1px solid var(--desktop-line); }
 .desktop-redesign .settings-page .settings-layout { padding-top: 20px; }
-.desktop-redesign .settings-content > .settings-section > .settings-card:not(.profile-settings-card) {
-  padding-inline: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none;
-}
 .desktop-redesign .settings-section .settings-card > .setting-row {
   padding-inline: 2px; border-bottom: 1px solid var(--settings-row-line); background: transparent;
 }
@@ -884,6 +877,12 @@
 .home-news-grid img { width: 100%; aspect-ratio: 2.15; border-radius: 8px; object-fit: cover; }
 .home-news-grid img.brand-cover { object-fit: contain; padding: 18px; background: var(--desktop-selection); }
 .home-news-grid span { font-size: 14px; color: var(--muted); }
+.home-news-grid span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.home-news-grid time, .news-pagination { font-size: 12px; color: var(--muted); }
+.home-news header { flex-wrap: wrap; }
+.news-pagination { margin-inline-start: auto; display: flex; align-items: center; gap: 8px; }
+.home-news .news-pagination button, .home-news .news-retry { border: 1px solid var(--desktop-line); border-radius: 6px; padding: 5px; display: inline-grid; place-items: center; }
+.news-pagination button:disabled { opacity: .4; }
 @media(min-width: 1080px) { .home-news-grid { grid-template-columns: repeat(3,minmax(0,1fr)); } }
 
 .launcher-instance-picker .picker-choices button { min-height: 36px; padding: 5px 8px; }

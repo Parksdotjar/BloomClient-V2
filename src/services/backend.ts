@@ -1,4 +1,5 @@
 import { invoke } from "./invoke";
+import { startForegroundHeartbeat } from "./foreground-work";
 
 export type BackendCapabilities = {
   catalog: boolean;
@@ -28,7 +29,6 @@ export const monitorBackend = (onChange: (status: BackendStatus | null) => void)
       if (!stopped) onChange(null);
     }
   };
-  void refresh();
-  const timer = window.setInterval(() => void refresh(), 60_000);
-  return () => { stopped = true; window.clearInterval(timer); };
+  const stop = startForegroundHeartbeat(refresh, () => 60_000, { refreshOnFocus: false });
+  return () => { stopped = true; stop(); };
 };

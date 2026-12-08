@@ -57,8 +57,6 @@
   background: var(--theme-raised);
 }
 :root[data-theme="light"] :focus-visible { outline-color: var(--accent-ink); }
-:root[data-theme="light"] .toggle:not(.on) span,
-:root[data-theme="light"] .utility-toggle:not(.on) span { background: #626b77; }
 /* Image controls and color sampling retain real pixel/spectrum colors. */
 :root[data-theme="light"] :is(.onboarding-brand img, .onboarding-step-logo, .locker-state-mark img, .social-auth-flower, .social-invite-art img[src$="delight-logo.png"]) { filter: brightness(0); }
 :root[data-theme="light"] .accent-saturation-field i,

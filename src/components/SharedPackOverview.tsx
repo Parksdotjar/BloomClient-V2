@@ -1,7 +1,7 @@
 import { runtimeKey } from "../services/mod-maintenance";
 import { copyTextWithFeedback } from "../services/clipboard";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeftIcon as ArrowLeft, CopyIcon as Copy, PackageIcon as PackagePlus } from "@phosphor-icons/react";
+import { ArrowLeftIcon as ArrowLeft, CopyIcon as Copy, PackageIcon as PackagePlus } from "../launcher-icons";
 import { PackContentsReview, type ReleaseDraft } from "./PackContentsReview";
 import type { PackPublication } from "./PackPublication";
 import { WorkspaceFrame, type WorkspaceInstance, type WorkspacePage } from "./PackWorkspace";

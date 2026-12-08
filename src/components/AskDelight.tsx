@@ -4,7 +4,7 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Root, Element, ElementContent } from "hast";
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { ArrowRightIcon as ArrowRight, CaretDownIcon as ChevronDown, DotsThreeCircleIcon as CircleEllipsis, ArrowElbowDownLeftIcon as CornerDownLeft, FolderIcon as Folder, InfoIcon as Info, XIcon as X } from "@phosphor-icons/react";
+import { ArrowRightIcon as ArrowRight, CaretDownIcon as ChevronDown, DotsThreeCircleIcon as CircleEllipsis, ArrowElbowDownLeftIcon as CornerDownLeft, FolderIcon as Folder, InfoIcon as Info, XIcon as X } from "../launcher-icons";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   destinations, askRemote, editHistory, entryFor, getUsage, help, localAnswer, readHistory, scope, shortText, usageMessage, validResult,

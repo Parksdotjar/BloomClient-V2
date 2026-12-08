@@ -18,7 +18,8 @@ export function mergeUpdaterManifests(manifests) {
       }
       if (Object.hasOwn(merged.platforms, platform)) {
         const existing = merged.platforms[platform];
-        if (existing.url !== artifact.url || existing.signature !== artifact.signature) {
+        if (existing.url !== artifact.url || existing.signature !== artifact.signature ||
+            existing.commit !== artifact.commit || existing.versionSignature !== artifact.versionSignature) {
           throw new Error(`Conflicting updater artifacts for ${platform}; refusing to replace one silently.`);
         }
       } else Object.defineProperty(merged.platforms, platform, { value: { ...artifact }, enumerable: true });

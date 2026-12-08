@@ -231,7 +231,7 @@ async fn resolve_additions(
         .any(|item| protected_mod(pins, &item.file.file_name, item.file.project_id.as_deref()))
     {
         return Err(
-            "This file is managed by the shared pack. Open its release to change it.".into(),
+            "This file is pinned to the installed pack release. Update it with the pack.".into(),
         );
     }
     Ok(selection)
@@ -300,17 +300,18 @@ pub(crate) fn install_catalog(
         {
             current.file_name.clone()
         } else {
-            let version = catalog
-                .compatible(project, &config.version)
-                .await?
-                .ok_or_else(|| {
-                    format!(
-                        "{title} has no compatible Fabric release for Minecraft {}.",
-                        config.version
-                    )
-                })?;
+            let version = if let Some(reviewed) = &task.reviewed {
+                catalog.version(&reviewed.version_id).await?
+            } else {
+                catalog.compatible(project, &config.version).await?
+                    .ok_or_else(|| format!("{title} has no compatible Fabric release for Minecraft {}.", config.version))?
+            };
+            if version.project_id.as_deref() != Some(project) { return Err("Catalog project changed.".into()); }
             let file = download_file(&version, &config.version)
                 .ok_or_else(|| format!("{title} has no verified mod download."))?;
+            if let Some(reviewed) = &task.reviewed {
+                reviewed.verify(&version.id, &file.file_name, file.size, &file.sha512)?;
+            }
             if working.files.iter().any(|existing| {
                 existing.file_name.eq_ignore_ascii_case(&file.file_name)
                     || (!existing.enabled && existing.project_id.as_deref() == Some(project))
@@ -337,6 +338,12 @@ pub(crate) fn install_catalog(
         .await?;
         Ok::<_, String>((physical, selection, title))
     })?;
+    let only_reviewed = selection.len() == 1 && selection.get(&task.project_id).is_some_and(|item|
+        task.reviewed.as_ref().and_then(|file| file.sha512.as_deref()).is_some_and(|hash| hash.eq_ignore_ascii_case(&item.file.sha512)));
+    if !selection.is_empty() && !only_reviewed {
+        let files = selection.values().map(|item| format!("{}  ({})", item.file.file_name, item.version.id)).collect::<Vec<_>>().join("\n");
+        crate::confirm_catalog_files(&title, &files)?;
+    }
     let total = selection.values().map(|item| item.file.size).sum();
     apply_additions(
         config,

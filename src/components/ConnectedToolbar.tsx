@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { SegmentedControl } from "./SegmentedControl";
 import "./connected-toolbar.css";
 
 // Space belongs to the tools while open, so the drawer never covers results.
@@ -15,12 +16,8 @@ export function ToolbarSegments({ label, options, value, onChange }: {
 }) {
   return <div className="toolbar-field">
     <span>{label}</span>
-    <div className="toolbar-segments" role="group" aria-label={label}
-      style={{ "--segments": options.length, "--selected": Math.max(0, options.indexOf(value)) } as CSSProperties}>
-      <i aria-hidden="true" />
-      {options.map(option => <button type="button" key={option} className="toolbar-reveal-item" aria-pressed={value === option}
-        onClick={() => onChange(option)}>{option}</button>)}
-    </div>
+    <SegmentedControl label={label} value={value} onChange={onChange}
+      options={options.map(option => ({ value: option, label: option }))} />
   </div>;
 }
 

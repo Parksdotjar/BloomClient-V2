@@ -97,6 +97,8 @@ pub struct SocialMessage {
     #[serde(default)]
     pinned: bool,
     #[serde(default)]
+    local_image_pin: Option<bool>,
+    #[serde(default)]
     edited_at: Option<u64>,
     created_at: u64,
     delivery_state: String,
@@ -322,6 +324,23 @@ struct ConversationsResponse {
 #[derive(Deserialize)]
 struct GroupsResponse {
     groups: Vec<SocialGroup>,
+    #[serde(rename = "nextOffset")]
+    next_offset: Option<usize>,
+}
+
+fn load_groups() -> Result<GroupsResponse, String> {
+    let mut result: GroupsResponse = request(reqwest::Method::GET, "/groups", None)?;
+    let mut offset = 0;
+    while let Some(next) = result.next_offset {
+        if next != offset + 32 || next >= 2048 {
+            return Err("Group list exceeded its page limit.".into());
+        }
+        let page: GroupsResponse = request(reqwest::Method::GET, &format!("/groups?offset={next}"), None)?;
+        result.groups.extend(page.groups);
+        result.next_offset = page.next_offset;
+        offset = next;
+    }
+    Ok(result)
 }
 
 #[derive(Deserialize)]
@@ -376,8 +395,42 @@ struct DeviceIdentity {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct DevicesResponse {
     devices: Vec<DeviceIdentity>,
+    conversation_id: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EventContext {
+    conversation_id: String,
+    group_id: Option<String>,
+    sender: String,
+    sender_device: String,
+    recipient: String,
+    recipient_device: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct AuthenticatedEvent {
+    #[serde(flatten)]
+    event: PlainEvent,
+    context: EventContext,
+}
+
+impl AuthenticatedEvent {
+    fn matches_delivery(&self, envelope: &WireEnvelope, recipient: Option<&str>, device: &str, group: bool) -> bool {
+        let context = &self.context;
+        recipient == Some(context.recipient.as_str())
+            && device == context.recipient_device
+            && context.sender == envelope.sender_id
+            && context.sender_device == envelope.sender_device_id
+            && context.conversation_id == envelope.conversation_id
+            && context.group_id == envelope.group_id
+            && group == envelope.group_id.is_some()
+            && envelope.client_nonce.as_deref() == Some(self.event.id.as_str())
+    }
 }
 
 #[derive(Deserialize)]
@@ -391,6 +444,7 @@ struct WireEnvelope {
     sender_device_id: String,
     sender_curve25519_key: String,
     event_kind: String,
+    client_nonce: Option<String>,
     ciphertext: String,
     created_at: u64,
 }
@@ -813,12 +867,15 @@ fn request<T: DeserializeOwned>(
         return Err("Whoa, slow down! Too many attempts. Please try again later.".into());
     }
     if !status.is_success() {
-        let value: serde_json::Value = response.json().unwrap_or_default();
+        let value: serde_json::Value = super::bounded_blocking_json(response, 64 * 1024).unwrap_or_default();
         return Err(value
             .get("error")
             .and_then(|value| value.as_str())
             .unwrap_or("social_request_failed")
             .replace('_', " "));
+    }
+    if route == "/groups" || route.starts_with("/groups?") {
+        return super::bounded_blocking_json(response, 8 * 1024 * 1024);
     }
     response.json().map_err(|error| error.to_string())
 }
@@ -1517,10 +1574,25 @@ fn advance_envelope_cursor(vault: &mut SocialVault, groups: bool, sequence: u64)
     }
 }
 
+fn admit_incoming_screenshot(vault: &SocialVault, sender: &str, attachment: &AttachmentDescriptor) -> bool {
+    if attachment.byte_size > SCREENSHOT_MAX_BYTES { return false; }
+    let encoded = 64 + attachment.byte_size.div_ceil(3) * 4;
+    let mut total = encoded;
+    let mut peer = encoded;
+    for message in &vault.messages {
+        let Some(image) = &message.image_data_url else { continue; };
+        if message.attachment.as_ref().is_some_and(|known| known.blob_id == attachment.blob_id ||
+            known.ciphertext_hash.eq_ignore_ascii_case(&attachment.ciphertext_hash)) { return false; }
+        total = total.saturating_add(image.len());
+        if message.sender_id == sender { peer = peer.saturating_add(image.len()); }
+    }
+    total <= 64 * 1024 * 1024 && peer <= 16 * 1024 * 1024
+}
+
 fn prune_expired_messages(vault: &mut SocialVault) {
     let cutoff = timestamp().saturating_sub(MESSAGE_RETENTION_MS);
     vault.messages.retain(|message| {
-        message.pinned
+        (message.pinned && (message.image_data_url.is_none() || message.local_image_pin.unwrap_or(true)))
             || message.created_at > cutoff
             || message.delivery_state == "pending"
             || message.delivery_state == "failed"
@@ -1564,6 +1636,7 @@ fn decrypt_envelopes(vault: &mut SocialVault, groups: bool) -> Result<Option<Str
     }
     let mut account = load_account(vault)?;
     let mut warning = None;
+    let local_device = device_id()?;
     for envelope in response.envelopes {
         let message: OlmMessage = match serde_json::from_str(&envelope.ciphertext) {
             Ok(message) => message,
@@ -1633,11 +1706,16 @@ fn decrypt_envelopes(vault: &mut SocialVault, groups: bool) -> Result<Option<Str
                 continue;
             }
         };
-        let event: PlainEvent = match serde_json::from_slice(&plaintext) {
-            Ok(event) => event,
+        let event = match serde_json::from_slice::<AuthenticatedEvent>(&plaintext) {
+            Ok(bound) if bound.matches_delivery(&envelope, vault.profile.as_ref().map(|user| user.id.as_str()), &local_device, groups) => bound.event,
+            Ok(_) => {
+                warning.get_or_insert_with(|| "Delight skipped a message with a mismatched conversation or device.".to_owned());
+                advance_envelope_cursor(vault, groups, envelope.sequence);
+                continue;
+            }
             Err(_) => {
                 warning.get_or_insert_with(|| {
-                    "Delight skipped an invalid decrypted message.".to_string()
+                    "Delight could not verify the message context. Both participants need an updated launcher.".to_string()
                 });
                 advance_envelope_cursor(vault, groups, envelope.sequence);
                 continue;
@@ -1692,21 +1770,12 @@ fn decrypt_envelopes(vault: &mut SocialVault, groups: bool) -> Result<Option<Str
                     advance_envelope_cursor(vault, groups, envelope.sequence);
                     continue;
                 }
-                let image_data_url = match event
-                    .attachment
-                    .as_ref()
-                    .map(decrypt_screenshot)
-                    .transpose()
-                {
-                    Ok(value) => value,
-                    Err(_) => {
-                        warning.get_or_insert_with(|| {
-                            "Delight skipped a damaged pinned screenshot.".to_string()
-                        });
-                        advance_envelope_cursor(vault, groups, envelope.sequence);
-                        continue;
-                    }
-                };
+                // A remote pin can refer to existing media but cannot restore a new attachment.
+                if event.attachment.is_some() {
+                    advance_envelope_cursor(vault, groups, envelope.sequence);
+                    continue;
+                }
+                let image_data_url = None;
                 vault.messages.push(SocialMessage {
                     id: target_id.clone(),
                     conversation_id: envelope.conversation_id.clone(),
@@ -1725,6 +1794,7 @@ fn decrypt_envelopes(vault: &mut SocialVault, groups: bool) -> Result<Option<Str
                     image_data_url,
                     attachment: event.attachment.clone(),
                     pinned: true,
+                    local_image_pin: Some(false),
                     edited_at: updating.then_some(event.created_at),
                     created_at: event
                         .subject_created_at
@@ -1761,6 +1831,11 @@ fn decrypt_envelopes(vault: &mut SocialVault, groups: bool) -> Result<Option<Str
             continue;
         }
         if !vault.messages.iter().any(|item| item.id == event.id) {
+            if event.attachment.as_ref().is_some_and(|a| !admit_incoming_screenshot(vault, &envelope.sender_id, a)) {
+                warning.get_or_insert_with(|| "Delight skipped duplicate media or a screenshot beyond the local storage limit.".to_owned());
+                advance_envelope_cursor(vault, groups, envelope.sequence);
+                continue;
+            }
             let image_data_url = match event
                 .attachment
                 .as_ref()
@@ -1794,6 +1869,7 @@ fn decrypt_envelopes(vault: &mut SocialVault, groups: bool) -> Result<Option<Str
                 image_data_url,
                 attachment: event.attachment,
                 pinned: false,
+                local_image_pin: Some(false),
                 edited_at: None,
                 created_at: envelope.created_at,
                 delivery_state: "delivered".into(),
@@ -1822,7 +1898,7 @@ fn snapshot() -> Result<SocialSnapshot, String> {
     let requests: RequestsResponse = request(reqwest::Method::GET, "/friend-requests", None)?;
     let conversations: ConversationsResponse =
         request(reqwest::Method::GET, "/conversations", None)?;
-    let groups: GroupsResponse = request(reqwest::Method::GET, "/groups", None)?;
+    let groups = load_groups()?;
     let invites: InstanceInvitesResponse =
         request(reqwest::Method::GET, "/instance-invites", None)?;
     let _vault_guard = social_vault_io()
@@ -2164,7 +2240,8 @@ fn encrypt_for_recipient(
     vault: &mut SocialVault,
     account: &Account,
     recipient_id: &str,
-    plaintext: &[u8],
+    group_id: Option<&str>,
+    event: &PlainEvent,
 ) -> Result<Vec<serde_json::Value>, String> {
     let mut encrypted = Vec::new();
     let outbound_prefix = format!("out:{recipient_id}:");
@@ -2177,6 +2254,9 @@ fn encrypt_for_recipient(
     if directory.devices.is_empty() {
         return Err("This person does not have an active encryption device.".into());
     }
+    let conversation = group_id.or(directory.conversation_id.as_deref()).ok_or("The Social service must support authenticated conversation IDs.")?;
+    let sender = vault.profile.as_ref().ok_or("Delight account profile is unavailable.")?.id.clone();
+    let sender_device = device_id()?;
     let observed_fingerprint = identity_fingerprint(recipient_id, &directory.devices);
     if observe_contact_identity(vault, recipient_id, &observed_fingerprint) == "key_changed" {
         save_vault(vault)?;
@@ -2266,6 +2346,14 @@ fn encrypt_for_recipient(
                 .create_outbound_session(SessionConfig::version_1(), identity, one_time)
                 .map_err(|_| "Delight could not create an encrypted conversation.".to_string())?
         };
+        let plaintext = serde_json::to_vec(&AuthenticatedEvent {
+            event: event.clone(),
+            context: EventContext {
+                conversation_id: conversation.to_owned(), group_id: group_id.map(str::to_owned),
+                sender: sender.clone(), sender_device: sender_device.clone(),
+                recipient: recipient_id.to_owned(), recipient_device: target.clone(),
+            },
+        }).map_err(|e| e.to_string())?;
         let ciphertext = serde_json::to_string(
             &session
                 .encrypt(&plaintext)
@@ -2304,13 +2392,12 @@ fn send_event(
         }
     }
     let account = load_account(&vault)?;
-    let plaintext = serde_json::to_vec(&event).map_err(|error| error.to_string())?;
-    let encrypted = encrypt_for_recipient(&mut vault, &account, &friend_id, &plaintext)?;
+    let encrypted = encrypt_for_recipient(&mut vault, &account, &friend_id, None, &event)?;
     let result: serde_json::Value = request(
         reqwest::Method::POST,
         "/envelopes",
         Some(serde_json::json!({
-            "recipientId": friend_id, "clientNonce": random_urlsafe(24), "eventKind": event.kind, "envelopes": encrypted,
+            "recipientId": friend_id, "clientNonce": event.id, "eventKind": event.kind, "envelopes": encrypted,
         })),
     )?;
     let conversation_id = result
@@ -2336,6 +2423,7 @@ fn send_event(
         image_data_url: local_image_data_url,
         attachment: event.attachment,
         pinned: false,
+        local_image_pin: Some(false),
         edited_at: None,
         created_at: event.created_at,
         delivery_state: "sent".into(),
@@ -2445,9 +2533,9 @@ pub async fn social_edit_message(
             created_at: timestamp(),
         };
         let account = load_account(&vault)?;
-        let encrypted = encrypt_for_recipient(&mut vault, &account, &friend_id, &serde_json::to_vec(&event).map_err(|error| error.to_string())?)?;
+        let encrypted = encrypt_for_recipient(&mut vault, &account, &friend_id, None, &event)?;
         let _: serde_json::Value = request(reqwest::Method::POST, "/envelopes", Some(serde_json::json!({
-            "recipientId": friend_id, "clientNonce": random_urlsafe(24), "eventKind": event.kind, "envelopes": encrypted,
+            "recipientId": friend_id, "clientNonce": event.id, "eventKind": event.kind, "envelopes": encrypted,
         })))?;
         let updated = vault.messages.iter_mut().find(|message| message.id == message_id).ok_or("Message not found.")?;
         updated.text = Some(body);
@@ -2507,14 +2595,14 @@ pub async fn social_pin_message(
         if message.pinned == pinned { return Ok(message); }
         let event = pin_event(&message, pinned);
         let account = load_account(&vault)?;
-        let plaintext = serde_json::to_vec(&event).map_err(|error| error.to_string())?;
-        let encrypted = encrypt_for_recipient(&mut vault, &account, &friend_id, &plaintext)?;
+        let encrypted = encrypt_for_recipient(&mut vault, &account, &friend_id, None, &event)?;
         let _: serde_json::Value = request(reqwest::Method::POST, "/envelopes", Some(serde_json::json!({
-            "recipientId": friend_id, "clientNonce": random_urlsafe(24), "eventKind": "pin", "envelopes": encrypted,
+            "recipientId": friend_id, "clientNonce": event.id, "eventKind": "pin", "envelopes": encrypted,
         })))?;
         update_attachment_retention(message.attachment.as_ref(), pinned)?;
         let updated = vault.messages.iter_mut().find(|item| item.id == message_id).ok_or("Message not found.")?;
         updated.pinned = pinned;
+        updated.local_image_pin = Some(pinned);
         let result = updated.clone();
         prune_expired_messages(&mut vault);
         save_vault(&vault)?;
@@ -2633,7 +2721,7 @@ pub async fn social_remove_group_member(
 }
 
 fn send_group_event(group_id: String, event: PlainEvent) -> Result<SocialMessage, String> {
-    let groups: GroupsResponse = request(reqwest::Method::GET, "/groups", None)?;
+    let groups = load_groups()?;
     let group = groups
         .groups
         .into_iter()
@@ -2659,11 +2747,10 @@ fn send_group_event(group_id: String, event: PlainEvent) -> Result<SocialMessage
         .as_ref()
         .map(|user| user.id.clone())
         .ok_or("Delight account profile is unavailable.")?;
-    let plaintext = serde_json::to_vec(&event).map_err(|error| error.to_string())?;
     let mut batches = Vec::new();
     for member in group.members.iter().filter(|member| member.id != me && !group.blocked_member_ids.contains(&member.id)) {
         let label = member.display_name.as_deref().or(member.username.as_deref()).unwrap_or("A group member");
-        let envelopes = encrypt_for_recipient(&mut vault, &account, &member.id, &plaintext).map_err(|error| {
+        let envelopes = encrypt_for_recipient(&mut vault, &account, &member.id, Some(&group_id), &event).map_err(|error| {
             if error.contains("encryption identity changed") {
                 format!("{label}'s encryption identity changed. Review Encryption in your direct message with them before sending to this group.")
             } else { error }
@@ -2673,7 +2760,7 @@ fn send_group_event(group_id: String, event: PlainEvent) -> Result<SocialMessage
     if batches.is_empty() {
         return Err("Add someone to this group before sending a message.".into());
     }
-    let client_nonce = random_urlsafe(24);
+    let client_nonce = &event.id;
     for (recipient_id, envelopes) in batches {
         let _: serde_json::Value = request(
             reqwest::Method::POST,
@@ -2697,6 +2784,7 @@ fn send_group_event(group_id: String, event: PlainEvent) -> Result<SocialMessage
         image_data_url: None,
         attachment: event.attachment,
         pinned: false,
+        local_image_pin: Some(false),
         edited_at: None,
         created_at: event.created_at,
         delivery_state: "sent".into(),
@@ -2781,7 +2869,7 @@ pub async fn social_edit_group_message(
         if body.is_empty() || body.chars().count() > 2000 {
             return Err("Messages must contain between 1 and 2,000 characters.".into());
         }
-        let groups: GroupsResponse = request(reqwest::Method::GET, "/groups", None)?;
+        let groups = load_groups()?;
         let group = groups.groups.into_iter().find(|group| group.id == group_id).ok_or("Group chat not found.")?;
         let _vault_guard = social_vault_io().lock().map_err(|_| "Delight Social's local message store is busy.".to_string())?;
         let mut vault = load_vault()?;
@@ -2804,13 +2892,12 @@ pub async fn social_edit_group_message(
             subject_created_at: Some(original.created_at),
             created_at: timestamp(),
         };
-        let plaintext = serde_json::to_vec(&event).map_err(|error| error.to_string())?;
         let mut batches = Vec::new();
         for member in group.members.iter().filter(|member| member.id != me && !group.blocked_member_ids.contains(&member.id)) {
-            let envelopes = encrypt_for_recipient(&mut vault, &account, &member.id, &plaintext)?;
+            let envelopes = encrypt_for_recipient(&mut vault, &account, &member.id, Some(&group_id), &event)?;
             batches.push((member.id.clone(), envelopes));
         }
-        let client_nonce = random_urlsafe(24);
+        let client_nonce = &event.id;
         for (recipient_id, envelopes) in batches {
             let _: serde_json::Value = request(reqwest::Method::POST, &format!("/groups/{group_id}/envelopes"), Some(serde_json::json!({
                 "recipientId": recipient_id, "clientNonce": client_nonce, "eventKind": event.kind, "envelopes": envelopes,
@@ -2832,7 +2919,7 @@ pub async fn social_pin_group_message(
     pinned: bool,
 ) -> Result<SocialMessage, String> {
     player_task(move || {
-        let groups: GroupsResponse = request(reqwest::Method::GET, "/groups", None)?;
+        let groups = load_groups()?;
         let group = groups.groups.into_iter().find(|group| group.id == group_id).ok_or("Group chat not found.")?;
         let _vault_guard = social_vault_io()
             .lock()
@@ -2841,13 +2928,12 @@ pub async fn social_pin_group_message(
         let message = vault.messages.iter().find(|message| message.id == message_id && message.group_id.as_deref() == Some(group_id.as_str()) && message.kind == "message").cloned().ok_or("Message not found.")?;
         if message.pinned == pinned { return Ok(message); }
         let event = pin_event(&message, pinned);
-        let plaintext = serde_json::to_vec(&event).map_err(|error| error.to_string())?;
         let account = load_account(&vault)?;
         let me = vault.profile.as_ref().map(|user| user.id.clone()).ok_or("Delight account profile is unavailable.")?;
         let mut batches = Vec::new();
         for member in group.members.iter().filter(|member| member.id != me && !group.blocked_member_ids.contains(&member.id)) {
             let label = member.display_name.as_deref().or(member.username.as_deref()).unwrap_or("A group member");
-            let envelopes = encrypt_for_recipient(&mut vault, &account, &member.id, &plaintext).map_err(|error| {
+            let envelopes = encrypt_for_recipient(&mut vault, &account, &member.id, Some(&group_id), &event).map_err(|error| {
                 if error.contains("encryption identity changed") {
                     format!("{label}'s encryption identity changed. Review Encryption in your direct message with them before changing pins in this group.")
                 } else { error }
@@ -2855,7 +2941,7 @@ pub async fn social_pin_group_message(
             batches.push((member.id.clone(), envelopes));
         }
         if batches.is_empty() { return Err("Add someone to this group before pinning a message.".into()); }
-        let client_nonce = random_urlsafe(24);
+        let client_nonce = &event.id;
         for (recipient_id, envelopes) in batches {
             let _: serde_json::Value = request(reqwest::Method::POST, &format!("/groups/{group_id}/envelopes"), Some(serde_json::json!({
                 "recipientId": recipient_id, "clientNonce": client_nonce, "eventKind": "pin", "envelopes": envelopes,
@@ -2863,6 +2949,7 @@ pub async fn social_pin_group_message(
         }
         let updated = vault.messages.iter_mut().find(|item| item.id == message_id).ok_or("Message not found.")?;
         updated.pinned = pinned;
+        updated.local_image_pin = Some(pinned);
         let result = updated.clone();
         prune_expired_messages(&mut vault);
         save_vault(&vault)?;
@@ -2906,6 +2993,28 @@ pub(crate) async fn social_access_token() -> Result<String, String> {
 #[cfg(test)]
 mod security_tests {
     use super::*;
+
+    #[test]
+    fn encrypted_event_belongs_to_one_delivery_context() {
+        let bound: AuthenticatedEvent = serde_json::from_value(serde_json::json!({
+            "version": 1, "kind": "message", "id": "event", "createdAt": 1,
+            "context": { "conversationId": "chat", "sender": "alice", "senderDevice": "a1",
+                         "recipient": "bob", "recipientDevice": "b1" }
+        })).unwrap();
+        let mut envelope: WireEnvelope = serde_json::from_value(serde_json::json!({
+            "sequence": 1, "conversationId": "chat", "senderId": "alice", "senderDeviceId": "a1",
+            "senderCurve25519Key": "", "eventKind": "message", "clientNonce": "event",
+            "ciphertext": "", "createdAt": 1
+        })).unwrap();
+        assert!(bound.matches_delivery(&envelope, Some("bob"), "b1", false));
+        assert!(!bound.matches_delivery(&envelope, Some("bob"), "b2", false));
+        assert!(!bound.matches_delivery(&envelope, Some("alice"), "b1", false));
+        envelope.group_id = Some("chat".into());
+        assert!(!bound.matches_delivery(&envelope, Some("bob"), "b1", true));
+        envelope.group_id = None;
+        envelope.client_nonce = Some("different".into());
+        assert!(!bound.matches_delivery(&envelope, Some("bob"), "b1", false));
+    }
 
     fn test_tokens(access: &str) -> SavedTokens {
         SavedTokens { access_token: access.into(), refresh_token: "test-refresh".into(), access_expires_at: u64::MAX, refresh_expires_at: u64::MAX }

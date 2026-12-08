@@ -3,6 +3,7 @@ package org.bloomclient.cosmetics.emote;
 import com.google.gson.*;
 import net.minecraft.client.MinecraftClient;
 import org.bloomclient.cosmetics.BloomCosmeticsClient;
+import org.bloomclient.cosmetics.CapeHttp;
 import java.net.URI;
 import java.net.http.*;
 import java.time.Duration;
@@ -63,12 +64,14 @@ final class EmoteNetwork {
         retryAt=System.currentTimeMillis()+Math.min(60000,1000L<<Math.min(6,failures++))+ThreadLocalRandom.current().nextLong(500);
     }
     static void start(EmoteCatalog.Entry entry,String id){
+        if (!EmoteSettings.multiplayer) return;
         outgoing=message("start");outgoing.addProperty("emote",entry.id());outgoing.addProperty("revision",entry.revision());
         outgoing.addProperty("playbackId",id);outgoing.addProperty("mode",entry.playback());outgoing.addProperty("duration",entry.duration());
         outgoingStarted=System.nanoTime();sendStart();lastRenew=System.currentTimeMillis();
     }
     static void stop(String id){JsonObject m=message("stop");m.addProperty("playbackId",id);send(m);outgoing=null;}
     static void tick(MinecraftClient client){
+        if (!EmoteSettings.multiplayer) return;
         long now=System.currentTimeMillis();
         var account=client.getSession().getUuidOrNull();
         if(account==null || client.player==null || !account.equals(client.player.getUuid())){if(socket!=null||connecting)disconnect();return;}
@@ -100,22 +103,57 @@ final class EmoteNetwork {
             lastRenew=now;JsonObject renew=message("renew");renew.addProperty("playbackId",outgoing.get("playbackId").getAsString());send(renew);
         }
     }
+    private static final String MOJANG_JOIN = "https://sessionserver.mojang.com/session/minecraft/join";
+
+    private static CompletableFuture<HttpResponse<byte[]>> post(String url, JsonObject data, String scopedToken) {
+        var request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(8))
+            .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(data.toString()));
+        if (scopedToken != null) request.header("Authorization", "Bearer " + scopedToken);
+        return CapeHttp.get(request.build(), 16 * 1024);
+    }
+
+    private static JsonObject created(HttpResponse<byte[]> response) {
+        if (response.statusCode() != 201) throw new IllegalStateException("Cosmetics identity unavailable");
+        return JsonParser.parseString(new String(response.body(), StandardCharsets.UTF_8)).getAsJsonObject();
+    }
+
+    private static String sessionToken(JsonObject body, String prefix, String identity) {
+        String candidate = body.get("token").getAsString();
+        if (!candidate.matches(prefix + "_[A-Za-z0-9_-]{43}") ||
+            !body.get("uuid").getAsString().replace("-", "").equalsIgnoreCase(identity)) {
+            throw new IllegalStateException("Cosmetics identity mismatch");
+        }
+        return candidate;
+    }
+
+    private static CompletableFuture<String> playerSession(String uuid, String name, String minecraftToken) {
+        String profile = uuid.replace("-", "");
+        String api = BloomCosmeticsClient.apiBase() + "/v1/cosmetics/";
+        var challenge = new JsonObject();
+        challenge.addProperty("profileId", profile);
+        return post(api + "auth/challenge", challenge, null).thenCompose(response -> {
+            String serverId = created(response).get("serverId").getAsString();
+            if (!serverId.matches("[0-9a-f]{40}")) throw new IllegalStateException("Invalid session challenge");
+            var join = new JsonObject();
+            join.addProperty("selectedProfile", profile);
+            join.addProperty("accessToken", minecraftToken);
+            join.addProperty("serverId", serverId);
+            return post(MOJANG_JOIN, join, null).thenCompose(joined -> {
+                if (joined.statusCode() != 204) throw new IllegalStateException("Minecraft session unavailable");
+                var proof = new JsonObject();
+                proof.addProperty("serverId", serverId);
+                proof.addProperty("profileName", name);
+                return post(api + "auth/session", proof, null);
+            });
+        }).thenCompose(response -> post(api + "sessions", new JsonObject(), sessionToken(created(response), "bca", profile)))
+          .thenApply(response -> sessionToken(created(response), "bcs", profile));
+    }
+
     private static void connect(MinecraftClient client){
         connecting=true;connectStarted=System.currentTimeMillis();int epoch=generation;String expectedIdentity=identity;
-        String minecraftToken=client.getSession().getAccessToken();
-        CompletableFuture<String> session;
-        if(token!=null&&token.matches("bcs_[A-Za-z0-9_-]{43}"))session=CompletableFuture.completedFuture(token);
-        else {
-            var request=HttpRequest.newBuilder(URI.create(BloomCosmeticsClient.apiBase()+"/v1/cosmetics/sessions"))
-                .timeout(Duration.ofSeconds(8)).header("Authorization","Bearer "+minecraftToken).POST(HttpRequest.BodyPublishers.noBody()).build();
-            session=HTTP.sendAsync(request,HttpResponse.BodyHandlers.ofString()).thenApply(response->{
-                if(response.statusCode()!=201)throw new IllegalStateException("Session unavailable");
-                JsonObject body=JsonParser.parseString(response.body()).getAsJsonObject();
-                String candidate=body.get("token").getAsString();
-                if(!candidate.matches("bcs_[A-Za-z0-9_-]{43}")||!body.get("uuid").getAsString().replace("-","").equalsIgnoreCase(expectedIdentity.replace("-","")))throw new IllegalStateException("Identity mismatch");
-                return candidate;
-            });
-        }
+        CompletableFuture<String> session = token != null && token.matches("bcs_[A-Za-z0-9_-]{43}")
+            ? CompletableFuture.completedFuture(token)
+            : playerSession(expectedIdentity, client.getSession().getUsername(), client.getSession().getAccessToken());
         session.whenComplete((value,error)->later(epoch,()->{
             if(error!=null){failed();return;}
             token=value;

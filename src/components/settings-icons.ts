@@ -1,0 +1,25 @@
+import { launcherIcon } from "../launcher-icons";
+
+export const Account = launcherIcon("user-circle", "outline");
+export const Advanced = launcherIcon("terminal-window", "outline");
+export const Background = launcherIcon("images", "outline");
+export const Cosmetics = launcherIcon("t-shirt", "outline");
+export const Cpu = launcherIcon("cpu", "outline");
+export const Download = launcherIcon("download", "outline");
+export const Game = launcherIcon("cube", "outline");
+export const General = launcherIcon("gear-six", "outline");
+export const Info = launcherIcon("info", "outline");
+export const Keyboard = launcherIcon("keyboard", "outline");
+export const Layers = launcherIcon("stack", "outline");
+export const Memory = launcherIcon("memory", "outline");
+export const Monitor = launcherIcon("monitor", "outline");
+export const Moon = launcherIcon("moon", "outline");
+export const Puzzle = launcherIcon("puzzle-piece", "outline");
+export const Refresh = launcherIcon("arrow-clockwise", "outline");
+export const Rocket = launcherIcon("rocket", "outline");
+export const Server = launcherIcon("hard-drives", "outline");
+export const Shield = launcherIcon("shield", "outline");
+export const Sliders = launcherIcon("sliders-horizontal", "outline");
+export const Storage = launcherIcon("database", "outline");
+export const Sun = launcherIcon("sun", "outline");
+export const Updates = launcherIcon("arrows-clockwise", "outline");

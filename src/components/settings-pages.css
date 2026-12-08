@@ -1,0 +1,243 @@
+/* Shared by launcher Settings and the settings tab for an individual instance. */
+.desktop-redesign {
+  --settings-panel: color-mix(in srgb, var(--text) 4%, var(--desktop-canvas));
+  --settings-control: color-mix(in srgb, var(--text) 6%, var(--settings-panel));
+  --settings-border: color-mix(in srgb, var(--text) var(--divider-strength, 12%), var(--settings-panel));
+  --settings-control-border: color-mix(in srgb, var(--text) 7%, var(--settings-control));
+  --settings-selected: var(--text);
+  --settings-on-selected: var(--desktop-canvas);
+}
+
+.desktop-redesign[data-wallpaper] {
+  --settings-panel: color-mix(in srgb, var(--desktop-canvas) var(--wallpaper-elements), transparent);
+  --settings-control: var(--wallpaper-control);
+}
+
+.app-shell.desktop-redesign[data-settings-workspace] > main.content {
+  --settings-gutter: clamp(16px, 3vw, 44px);
+  padding: 10px var(--settings-gutter) 36px;
+}
+
+.app-shell.desktop-redesign[data-settings-workspace][data-workspace-rail="off"] > main.content {
+  padding-inline-end: max(38px, var(--settings-gutter));
+}
+
+.desktop-redesign[data-settings-workspace] .settings-page {
+  width: min(100%, 932px);
+  margin-inline: auto;
+}
+
+/* Leave room for the collapsed Social drawer at the trailing edge on wide screens. */
+@media (min-width: 1200px) {
+  .app-shell.desktop-redesign[data-settings-workspace][data-workspace-rail="off"] > main.content {
+    padding-inline-end: calc(var(--settings-gutter) + clamp(0px, 100vw - 1200px, 80px));
+  }
+}
+
+.desktop-redesign .settings-content .settings-section > .settings-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  padding: 0;
+  margin: 0 0 16px;
+}
+
+.settings-section-heading > div { min-width: 0; }
+
+.desktop-redesign .settings-content .settings-section-heading h2,
+.desktop-redesign .settings-search-results h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 28px;
+  line-height: 1.2;
+  font-weight: 650;
+  letter-spacing: -.025em;
+}
+
+.settings-section-heading p {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.desktop-redesign .settings-content .settings-section .settings-group,
+.desktop-redesign .instance-preferences .settings-group {
+  min-width: 0;
+  margin: 0;
+  padding: 15px clamp(14px, 3cqi, 30px) 16px;
+  border: 1px solid var(--settings-border);
+  border-radius: 17px;
+  background: var(--settings-panel);
+  box-shadow: none;
+  overflow: visible;
+}
+
+.desktop-redesign .settings-section .settings-group + .settings-group,
+.desktop-redesign .instance-preferences .settings-group + .settings-group { margin-top: 17px; }
+
+.desktop-redesign .settings-group > .settings-group-heading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 0 0 12px;
+  padding: 0;
+  border: 0;
+  color: var(--text);
+  font-size: 19px;
+  font-weight: 550;
+  line-height: 1.35;
+  letter-spacing: -.015em;
+}
+
+.settings-group-heading svg { flex: none; }
+
+.desktop-redesign .settings-content .settings-group .setting-row[data-setting-help] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 47.5%);
+  align-items: center;
+  gap: 5px 16px;
+  min-height: 42px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+}
+
+:root[data-spacing="compact"] .desktop-redesign .settings-group .setting-row[data-setting-help] {
+  min-height: 36px;
+  padding-block: 3px;
+}
+
+:root[data-spacing="compact"] .desktop-redesign .settings-group .setting-row:has(> .appearance-color-chip) {
+  min-height: 34px;
+  padding-block: 2px;
+}
+
+.desktop-redesign .settings-content .setting-row > .setting-label {
+  gap: 5px;
+  max-width: 100%;
+}
+
+.desktop-redesign .settings-content .setting-row > .setting-label b {
+  font: 400 15px/1.35 var(--interface-font, "Segoe UI"), system-ui, sans-serif;
+}
+
+.settings-group .setting-label .info-tip-trigger {
+  width: 23px;
+  height: 23px;
+  opacity: 0;
+}
+
+.settings-group .setting-row:is(:hover, :focus-within) .info-tip-trigger { opacity: 1; }
+@media (hover: none) {
+  .settings-group .setting-label .info-tip-trigger { opacity: 1; }
+}
+
+.desktop-redesign .settings-content .settings-group .setting-row[data-setting-help] > :nth-child(2) {
+  grid-column: 2;
+  grid-row: auto;
+  justify-self: end;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.desktop-redesign .settings-content .settings-group .setting-row > :is(.select-wrap, .text-input, .setting-percent-slider, .setting-commit-slider) {
+  width: 100%;
+}
+
+.desktop-redesign .settings-section-heading > button,
+.desktop-redesign .settings-group :is(.select-trigger, .settings-action, .text-input, .restart-onboarding-button, .directory-setting, .secondary-btn, .shortcut-row button) {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 5px 13px;
+  border: 1px solid var(--settings-control-border);
+  border-radius: 9px;
+  background: var(--settings-control);
+  box-shadow: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+
+.desktop-redesign .settings-group .select-trigger {
+  width: 100%;
+  min-width: 0;
+  justify-content: space-between;
+}
+
+.desktop-redesign .settings-group .select-trigger > .select-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.desktop-redesign .settings-group .select-trigger > svg { position: static; flex: none; }
+
+.desktop-redesign .settings-section-heading > button:hover,
+.desktop-redesign .settings-group :is(.select-trigger, .settings-action, .restart-onboarding-button, .directory-setting, .secondary-btn, .shortcut-row button):enabled:hover {
+  background: color-mix(in srgb, var(--settings-control) 94%, var(--text));
+}
+
+.desktop-redesign .settings-group :is(button, input, summary, textarea):focus-visible,
+.desktop-redesign .settings-section-heading button:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+.desktop-redesign .settings-group .setting-percent-slider {
+  grid-template-columns: minmax(35px, 1fr) max-content;
+  gap: 16px;
+}
+
+.desktop-redesign .settings-group .setting-percent-slider output {
+  min-width: 54px;
+  min-height: 28px;
+  padding-inline: 8px;
+  border: 1px solid var(--settings-control-border);
+  border-radius: 7px;
+  background: var(--settings-control);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-group .shortcut-settings { max-width: none; }
+.settings-group .shortcut-row { padding-block: 4px; border: none; }
+.settings-group .shortcut-row button { justify-content: center; }
+.settings-group .accounts-workspace { --settings-gutter: 20px; max-width: none; padding: 0; }
+.settings-group .storage-overview { padding: 0 0 14px; margin-bottom: 10px; }
+.settings-group .storage-breakdown { padding: 0; border: none; }
+.settings-group .directory-setting span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desktop-redesign .settings-group .appearance-presets > .setting-row { border: 0; }
+
+.desktop-redesign .settings-search-results {
+  display: grid;
+  gap: 3px;
+  padding: 18px 22px;
+  border: 1px solid var(--settings-border);
+  border-radius: 17px;
+  background: var(--settings-panel);
+}
+.desktop-redesign .settings-search-results h2 { margin-bottom: 10px; }
+
+@container (max-width: 470px) {
+  .desktop-redesign .settings-content .settings-group .setting-row[data-setting-help] {
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: 6px;
+  }
+  .desktop-redesign .settings-content .settings-group .setting-row[data-setting-help] > :nth-child(2) {
+    grid-row: auto;
+    grid-column: 1;
+    justify-self: start;
+  }
+  .desktop-redesign .settings-content .settings-group .setting-row:has(> .toggle) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .desktop-redesign .settings-content .settings-group .setting-row > .toggle:nth-child(2) { grid-column: 2; }
+}

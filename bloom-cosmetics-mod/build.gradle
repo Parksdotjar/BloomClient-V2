@@ -17,6 +17,13 @@ def palVersion = modern ? "1.2.8+mc.${minecraftVersion}" : '1.1.10+mc.1.21.11'
 def apiVersion = ['1.21.11': '0.141.6+1.21.11', '26.1': '0.145.1+26.1',
                   '26.2': '0.161.0+26.2', '26.3': '0.163.0+26.3'][minecraftVersion]
 
+configurations.matching { it.name == 'includeInternal' }.configureEach {
+    resolutionStrategy.activateDependencyLocking()
+}
+dependencyLocking {
+    lockMode = LockMode.STRICT
+}
+
 dependencies {
     testImplementation 'org.junit.jupiter:junit-jupiter:5.12.2'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
@@ -158,6 +165,7 @@ stonecutter {
         replace('.getCurrentServerEntry()', '.getCurrentServer()')
         replace('server.address', 'server.ip')
         replace('.getRegistryKey().getValue()', '.dimension().identifier()')
+        replace('.getSession().getUsername()', '.getUser().getName()')
         replace('.getSession().getAccessToken()', '.getUser().getAccessToken()')
         replace('.getPosY()', '.position.y')
         replace('.getPosX()', '.position.x')

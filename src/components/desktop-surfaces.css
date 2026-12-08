@@ -1,20 +1,15 @@
 /* Shared heading and list treatment for tools reached through More. */
-.desktop-redesign :is(.logs-page,.utilities-page,.locker-workspace,.portal-page) { width: 100%; min-width: 0; max-width: none; margin-inline: 0; padding: 0; }
-.desktop-redesign :is(.utilities-heading,.utility-detail-heading,.logs-heading,.portal-heading,.screenshot-shelf .shelf-heading,.locker-platform) {
+.desktop-redesign :is(.logs-page,.locker-workspace,.portal-page) { width: 100%; min-width: 0; max-width: none; margin-inline: 0; padding: 0; }
+.desktop-redesign :is(.logs-heading,.portal-heading,.screenshot-shelf .shelf-heading,.locker-platform) {
   min-height: 56px; justify-content: space-between; margin: 0; padding: 4px 0 15px;
   background: transparent; border: 0; border-bottom: 1px solid var(--desktop-line); border-radius: 0; box-shadow: none;
 }
-.desktop-redesign :is(.utilities-heading,.utility-detail-heading,.logs-heading,.portal-heading,.screenshot-shelf .shelf-heading) h1 {
+.desktop-redesign :is(.logs-heading,.portal-heading,.screenshot-shelf .shelf-heading) h1 {
   margin: 0; text-align: left; color: var(--text); font: 650 clamp(24px,2.3vw,32px)/1.2 var(--interface-font, "Segoe UI"),system-ui,sans-serif; letter-spacing: -.025em;
 }
-.desktop-redesign :is(.utilities-workspace,.utility-detail-panel,.portal-header-panel,.locker-heading-shell,.locker-collection,.console-shell,.shelf-heading-shell .connected-toolbar-shelf) {
+.desktop-redesign :is(.portal-header-panel,.locker-heading-shell,.locker-collection,.console-shell,.shelf-heading-shell .connected-toolbar-shelf) {
   background: transparent; border: 0; border-radius: 0; box-shadow: none;
 }
-.desktop-redesign .utilities-workspace { margin-top: 14px; padding: 0; }
-.utility-directory { display: grid; max-width: 760px; }
-.utility-directory button { display: flex; align-items: center; gap: 14px; min-height: 56px; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--desktop-line); background: transparent; color: var(--text); font: 500 16px/1.4 var(--interface-font, "Segoe UI"),system-ui,sans-serif; text-align: start; }
-.utility-directory button svg:last-child { margin-left: auto; color: var(--muted); }
-.utility-directory button:hover,.utility-directory button:focus-visible { background: var(--desktop-selection); }
 .desktop-redesign .shelf-heading-shell :is(.connected-toolbar-shelf,.shelf-toolbar) { margin-top: 0; padding: 0; background: transparent; border: 0; box-shadow: none; }
 .desktop-redesign .shelf-heading-shell .shelf-toolbar { padding: 12px 0; justify-content: flex-start; }
 .desktop-redesign .shelf-heading-shell .shelf-comparison-toolbar { margin-left: auto; }
@@ -37,7 +32,7 @@
 .desktop-redesign .console-filter { position: static; width: min(100%,600px); min-height: 38px; margin: 14px 0; transform: none; border: 1px solid var(--desktop-line); border-radius: 7px; box-shadow: none; background: transparent; }
 .desktop-redesign .console-output { padding-bottom: 12px; }
 .desktop-redesign .console-toolbar { padding-inline: 0; flex-wrap: wrap; gap: 8px; background: transparent; }
-.desktop-redesign :is(.utility-rule,.social-directory-view,.portal-place,.missing-mods-panel) {
+.desktop-redesign :is(.social-directory-view,.portal-place,.missing-mods-panel) {
   background: transparent; border: 0; border-radius: 0; border-bottom: 1px solid var(--desktop-line); box-shadow: none;
 }
 .desktop-redesign .social-auth-state { text-align: start; }

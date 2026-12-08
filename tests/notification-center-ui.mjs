@@ -222,10 +222,6 @@ function mockNative({ theme, motion, update, updates, media }) {
           }
           return { ...target };
         }
-        case "get_global_file_sync_state": return {
-          settings: { optionsSource: null, serversSource: null, voiceChatSource: null, voiceChatTargets: [], shareResourcePacks: false, shareShaderPacks: false },
-          statuses: [], backupRoot: "",
-        };
         case "list_minecraft_accounts": return { activeId: null, accounts: [] };
         case "list_portal": return { entries: [], warnings: [] };
         case "plugin:window|is_maximized": return false;
@@ -462,7 +458,7 @@ function updaterSurfaces(page) {
     confirmation,
     action: confirmation.getByRole("button", { name: "Update and restart", exact: true }),
     dismiss: confirmation.getByRole("button", { name: "Dismiss update confirmation", exact: true }),
-    updateProgress: titlebar.getByRole("progressbar", { name: "Updating Delight Client", exact: true }),
+    updateProgress: titlebar.getByRole("progressbar", { name: "Updating Delight Launcher", exact: true }),
   };
 }
 
@@ -903,7 +899,7 @@ async function checkLauncherUpdate(theme, viewport, motion) {
   const { page, errors } = await openFixture(theme, viewport, motion, { target: releaseUrl, update: true });
   const { titlebar, island, panel, progress, windowControls } = surfaces(page);
   const { trigger, confirmation, action, dismiss, updateProgress } = updaterSurfaces(page);
-  const oldUpdateRegion = page.getByRole("region", { name: /^(Update available|Updating Delight Client|Update interrupted|Restart to finish)$/ });
+  const oldUpdateRegion = page.getByRole("region", { name: /^(Update available|Updating Delight Launcher|Update interrupted|Restart to finish)$/ });
   const updateStatus = text => updateProgress.getByText(text, { exact: true });
   const readPercentGeometry = text => updateStatus(text).evaluate(label => {
     const track = label.parentElement.querySelector(".desktop-notification-launch-track").getBoundingClientRect();
@@ -996,7 +992,7 @@ async function checkLauncherUpdate(theme, viewport, motion) {
     assert.ok(await trigger.evaluate(element => document.activeElement === element));
 
     await openApplicationMenuItem(titlebar, "View", "Notifications");
-    const notification = panel.getByRole("button", { name: /^Delight Client update available/i });
+    const notification = panel.getByRole("button", { name: /^Delight Launcher update available/i });
     await notification.waitFor();
     await assertNotificationWidth(panel);
     await notification.click();
@@ -1061,7 +1057,7 @@ async function checkLauncherUpdate(theme, viewport, motion) {
     await updateStatus("45%").waitFor();
     assert.equal(await updateProgress.getAttribute("aria-valuenow"), "45");
     await page.waitForFunction(() => {
-      const track = document.querySelector('[aria-label="Updating Delight Client"] .desktop-notification-launch-track');
+      const track = document.querySelector('[aria-label="Updating Delight Launcher"] .desktop-notification-launch-track');
       const fill = track?.firstElementChild;
       return fill && Math.abs(fill.getBoundingClientRect().width / track.getBoundingClientRect().width - 0.45) < 0.01;
     });

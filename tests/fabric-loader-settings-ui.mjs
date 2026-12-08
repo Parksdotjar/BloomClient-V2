@@ -12,7 +12,7 @@ const url = process.env.BLOOM_TEST_URL || "http://127.0.0.1:1420";
 await page.route("**/*", route => route.request().url().startsWith(url) || route.request().url().startsWith("data:") ? route.continue() : route.abort());
 await page.addInitScript(() => {
   localStorage.setItem("bloom-onboarding-complete-v1", "complete");
-  localStorage.setItem("bloom-settings", JSON.stringify({ modChecksOnStartup: false, theme: "oled", accent: "#f24f54", animations: true, buttonPressDuration: 0, ...JSON.parse(localStorage.getItem("loader-test-prefs")||"{}") }));
+  localStorage.setItem("bloom-settings", JSON.stringify({ redesignAppearanceV1: true, modChecksOnStartup: false, theme: "oled", accent: "#f24f54", animations: true, buttonPressDuration: 0, ...JSON.parse(localStorage.getItem("loader-test-prefs")||"{}") }));
   const art = (color, letter) => "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="${color}"/><text x="50" y="68" text-anchor="middle" fill="white" font-family="sans-serif" font-size="48" font-weight="bold">${letter}</text></svg>`);
   const instances = JSON.parse(localStorage.getItem("loader-test-instances") || "null") || ["Meadow", "Vanilla", "Creative", "Adventure"].map((name, i) => ({ id: String(i), name, loader: i === 1 ? "Vanilla" : "Fabric", loaderVersion: i === 0 ? "0.18.4" : null, version: "1.21.1", directory: `C:/Bloom/instances/${name}`, java: "Automatic", memory: 4096, jvmArguments: "", mods: true, resourcePacks: true, shaderPacks: true, config: true, visible: true, icon: i === 3 ? undefined : art(["#55795e", "#a18350", "#677fa6"][i], name[0]) }));
   window.folderTest = { metadataFail: false, metadataDelay: false, releaseMetadata: null, saveDelay: false, releaseSettings: null, running: false, launchedVersions: [], renameFail: false, calls: [], failSave: false, failLoad: false, delaySave: false, releaseSave: null, instances };
@@ -104,6 +104,8 @@ const shot=async(name)=>{await page.screenshot({path:`logs/fabric-loader-setting
 try {
  await mkdir('logs/fabric-loader-settings',{recursive:true});
  await page.goto(url);await open();await page.waitForFunction(()=>!document.querySelector('.instance-fabric-loader .select-trigger').disabled);
+ await page.getByRole('region', {name: 'Instance', exact: true}).getByRole('textbox', {name: 'Instance name'}).waitFor();
+ await page.getByRole('region', {name: 'Runtime', exact: true}).getByRole('slider', {name: 'Minecraft memory'}).waitFor();
  assert.match(await selector.innerText(),/0\.18\.4/);const beforeStyle=await page.addStyleTag({content:'.instance-fabric-loader{display:none!important}'});await shot('before-settings');await beforeStyle.evaluate(node=>node.remove());await shot('settings');
  assert.deepEqual(await save.evaluate(el => {
    const css = getComputedStyle(el);
@@ -153,7 +155,10 @@ try {
  // Late responses from a departed instance cannot change the next instance's picker.
  await open('Vanilla');await page.evaluate(()=>window.folderTest.metadataDelay=true);await open('Meadow');await wait(()=>typeof window.folderTest.releaseMetadata==='function');
  await page.evaluate(()=>{window.folderTest.lateMetadata=window.folderTest.releaseMetadata;window.folderTest.metadataDelay=false;});await open('Creative');await page.waitForFunction(()=>!document.querySelector('.instance-fabric-loader .select-trigger').disabled);await page.evaluate(()=>window.folderTest.lateMetadata());await page.waitForTimeout(100);assert.match(await selector.innerText(),/0\.18\.4/);
- await page.evaluate(()=>localStorage.setItem('loader-test-prefs',JSON.stringify({theme:'light',animations:false})));await page.setViewportSize({width:900,height:680});await page.reload();await open();await page.waitForFunction(()=>!document.querySelector('.instance-fabric-loader .select-trigger').disabled);await selector.click();await shot('light-compact');
+ await page.evaluate(()=>localStorage.setItem('loader-test-prefs',JSON.stringify({theme:'light',spacing:'compact',animations:false})));await page.setViewportSize({width:900,height:680});await page.reload();await open();await page.waitForFunction(()=>!document.querySelector('.instance-fabric-loader .select-trigger').disabled);
+ assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+ assert.equal(await page.locator('html').getAttribute('data-spacing'), 'compact');
+ await selector.click();await shot('light-compact');
  const bounds=await page.locator('.select-menu-portal').boundingBox();assert.ok(bounds.x>=0 && bounds.x+bounds.width<=900 && bounds.y>=0 && bounds.y+bounds.height<=680);
  const beforePin = (await calls('check_mod_maintenance')).length;
  await page.evaluate(()=>{
@@ -164,4 +169,7 @@ try {
  await page.waitForFunction(expected=>window.folderTest.calls.filter(c=>c.command==='check_mod_maintenance').length===expected,beforePin+1);
  assert.equal((await calls('check_mod_maintenance')).at(-1).args.instanceId,'2');
  assert.deepEqual(errors,[]);console.log('Fabric settings UI passed: real save arguments, upgrade/downgrade persistence, next-launch selection, failed-save retry, busy menu closure, metadata retry, legacy/Vanilla preservation, keyboard prereleases, stale response isolation, compact Light layout.');
-} catch(error) {await shot('failure');throw error;} finally {await browser.close();}
+} catch(error) {
+ await shot('failure').catch(captureError => console.error('Failure screenshot unavailable:', captureError.message));
+ throw error;
+} finally {await browser.close();}

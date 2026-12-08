@@ -8,7 +8,7 @@ const VERSIONS: &[&str] = &["1.21.11", "26.1", "26.2", "26.3"];
 const WINGS_GAME_PREVIEW: &str = "DELIGHT_WINGS_GAME_PREVIEW";
 
 fn local_wings_preview() -> bool {
-    cfg!(any(debug_assertions, feature = "local-cosmetics-test")) && std::env::var("DELIGHT_WINGS_LOCAL_PREVIEW").as_deref() != Ok("0")
+    cfg!(any(debug_assertions, feature = "local-cosmetics-test")) && std::env::var("DELIGHT_WINGS_LOCAL_PREVIEW").as_deref() == Ok("1")
 }
 
 fn legacy_file() -> String {
@@ -49,6 +49,9 @@ fn digest(bytes: &[u8]) -> String {
 }
 type AccessSessions = std::collections::HashMap<String, (std::time::Instant, String)>;
 static ACCESS_SESSIONS: std::sync::OnceLock<Mutex<AccessSessions>> = std::sync::OnceLock::new();
+// Minecraft's join proof is transient. Concurrent Locker reads must share the
+// finished exchange before starting another challenge for the same player.
+static COSMETICS_AUTH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn access_session_key(session: &MinecraftSession) -> String {
     digest(format!("{}:{}", session.uuid, session.access_token).as_bytes())
@@ -86,6 +89,8 @@ fn parse_access_session(value: &serde_json::Value, session: &MinecraftSession) -
 
 async fn access_session(session: &MinecraftSession) -> Result<String, String> {
     if let Some(token) = cached_access_session(session) { return Ok(token); }
+    let _exchange = COSMETICS_AUTH.lock().await;
+    if let Some(token) = cached_access_session(session) { return Ok(token); }
     let challenge = bloom_backend_request(reqwest::Method::POST, "/v1/cosmetics/auth/challenge", 8)?
         .json(&serde_json::json!({"profileId":&session.uuid})).send().await
         .map_err(|_| "The cosmetics identity service could not be reached.".to_string())?;
@@ -104,6 +109,8 @@ async fn access_session(session: &MinecraftSession) -> Result<String, String> {
 }
 
 fn access_session_blocking(session: &MinecraftSession) -> Result<String, String> {
+    if let Some(token) = cached_access_session(session) { return Ok(token); }
+    let _exchange = COSMETICS_AUTH.blocking_lock();
     if let Some(token) = cached_access_session(session) { return Ok(token); }
     let client = reqwest::blocking::Client::builder().redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(8)).build()
@@ -412,24 +419,6 @@ pub async fn reconcile_cosmetics(
     .map_err(|e| e.to_string())?
 }
 
-async fn hydrate_cosmetic_catalog(mut value: serde_json::Value) -> serde_json::Value {
-    if let Some(items) = value["items"].as_array_mut() {
-        for item in items {
-            if let Some(url) = item["textureUrl"].as_str().map(str::to_owned) {
-                if let Some(cached) = super::cache::cached_bloom_cosmetic_artwork(&url).await {
-                    item["textureUrl"] = serde_json::Value::String(cached);
-                }
-            }
-            if let Some(url) = item["animation"]["atlasUrl"].as_str().map(str::to_owned) {
-                if let Some(cached) = super::cache::cached_bloom_cosmetic_artwork(&url).await {
-                    item["animation"]["atlasUrl"] = serde_json::Value::String(cached);
-                }
-            }
-        }
-    }
-    value
-}
-
 #[tauri::command]
 pub async fn cosmetics_request(
     method: String,
@@ -517,7 +506,7 @@ pub async fn cosmetics_request(
                 Err(_) if catalog_request => {
                     if let Some(mut cached) = super::cache::read_json::<serde_json::Value>("cosmetic-catalog", &catalog_key, None) {
                         cached["offline"] = true.into();
-                        return Ok(hydrate_cosmetic_catalog(cached).await);
+                        return Ok(cached);
                     }
                     return Err("The cloak service could not be reached.".into());
                 }
@@ -538,14 +527,13 @@ pub async fn cosmetics_request(
         let response = match request.send().await {
             Ok(response) => response,
             Err(_) if catalog_request => {
-                if let Some(cached) = super::cache::read_json::<serde_json::Value>(
+                if let Some(mut cached) = super::cache::read_json::<serde_json::Value>(
                     "cosmetic-catalog",
                     &catalog_key,
                     None,
                 ) {
-                    let mut value = hydrate_cosmetic_catalog(cached).await;
-                    value["offline"] = true.into();
-                    return Ok(value);
+                    cached["offline"] = true.into();
+                    return Ok(cached);
                 }
                 return Err("The cloak service could not be reached.".into());
             }
@@ -595,13 +583,12 @@ pub async fn cosmetics_request(
                 response.status()
             ));
         }
-        let mut value: serde_json::Value = response
+        let value: serde_json::Value = response
             .json()
             .await
             .map_err(|_| "Invalid cloak service response.".to_string())?;
         if catalog_request {
             let _ = super::cache::write_json("cosmetic-catalog", &catalog_key, &value);
-            value = hydrate_cosmetic_catalog(value).await;
         }
         return Ok(value);
     }

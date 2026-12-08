@@ -1,4 +1,4 @@
-import { MagnifyingGlassIcon } from "@phosphor-icons/react";
+import { MagnifyingGlassIcon } from "../launcher-icons";
 
 export function filterLockerItems<T extends { name: string; partner?: { name: string } }>(items: readonly T[], query: string) {
   const term = query.trim().toLocaleLowerCase();

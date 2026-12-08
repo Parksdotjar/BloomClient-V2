@@ -24,6 +24,16 @@ await page.addInitScript(({offer,secondHat}) => {
   const ctx=canvas.getContext('2d');ctx.fillStyle='#be91b5';ctx.fillRect(0,0,64,64);
   const skin={id:'current',name:'Current skin',texture:canvas.toDataURL(),variant:'classic'};
   const state=window.wingUi={owned:false,equipped:null,calls:[]};
+  window.__delightPreviewProbe = {
+    lifecycle(canvas, event) {
+      if (canvas.closest('.wing-detail')) state.lifecycle = event;
+    },
+    frame(canvas, sample) {
+      if (!canvas.closest('.wing-detail')) return;
+      state.frames = (state.frames ?? 0) + 1;
+      state.lastFrame = { paused: sample.paused, pose: { ...sample.pose }, cosmeticTime: sample.cosmeticTime };
+    },
+  };
   let next=1;
   window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener(){}};
   window.__TAURI_INTERNALS__={
@@ -60,7 +70,7 @@ await page.addInitScript(({offer,secondHat}) => {
 },{offer,secondHat});
 const tab=name=>page.getByRole('navigation',{name:'Locker categories'}).getByRole('button',{name,exact:true}).click();
 try {
-  await page.goto(url);
+  await page.goto(url, {waitUntil:'domcontentloaded', timeout:90000});
   await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Locker',exact:true}).click();
   await tab('Shop');
   await page.getByRole('group',{name:'Shop categories'}).getByRole('button',{name:category,exact:true}).click();
@@ -90,11 +100,49 @@ try {
   });
   assert.equal(await page.locator('.wing-card img,.wing-card svg').count(),0);
   const detail = page.locator('.wing-detail canvas');
+  const writeCount = () => page.evaluate(() => window.wingUi.calls.filter(call =>
+    call.command === 'cosmetics_request' && call.args.method !== 'GET').length);
+  const initialWrites = await writeCount();
+  const stillCard = await card.first().evaluate(canvas => canvas.toDataURL());
+  await page.getByRole('button', {name:'Pause preview', exact:true}).click();
+  await page.waitForFunction(() => window.wingUi.lastFrame?.paused);
+  const frozen = await page.evaluate(() => window.wingUi.lastFrame);
+  const pausedFrameCount = await page.evaluate(() => window.wingUi.frames);
+  await page.waitForTimeout(230);
+  assert.equal(await page.evaluate(() => window.wingUi.frames), pausedFrameCount, 'paused viewer has no recurring frames');
   const beforeZoom = await detail.screenshot();
   await detail.hover();
   await page.mouse.wheel(0, -420);
   await page.waitForTimeout(120);
   assert.ok(!beforeZoom.equals(await detail.screenshot()), 'wheel zoom changes the worn preview');
+  const bounds = await detail.boundingBox();
+  await page.mouse.move(bounds.x + bounds.width*.4, bounds.y + bounds.height*.5);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + bounds.width*.8, bounds.y + bounds.height*.5, {steps:8});
+  await page.mouse.up();
+  await page.waitForTimeout(200);
+  assert.deepEqual(await page.evaluate(() => window.wingUi.lastFrame), frozen, 'orbit and zoom keep pose and cosmetic frame frozen');
+  assert.equal(await card.first().evaluate(canvas => canvas.toDataURL()), stillCard, 'gallery thumbnail remains still');
+  const restoreContext = await detail.evaluate(canvas => {
+    const gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
+    const extension = gl?.getExtension('WEBGL_lose_context');
+    if (!extension) return false;
+    window.wingUi.restore = () => extension.restoreContext();
+    extension.loseContext();
+    return true;
+  });
+  if (restoreContext) {
+    await page.waitForFunction(() => window.wingUi.lifecycle === 'suspended');
+    const stopped = await page.evaluate(() => window.wingUi.frames);
+    await page.waitForTimeout(120);
+    assert.equal(await page.evaluate(() => window.wingUi.frames), stopped);
+    await page.evaluate(() => window.wingUi.restore());
+    await page.waitForFunction(count => window.wingUi.lifecycle === 'active' && window.wingUi.frames > count, stopped);
+    assert.deepEqual(await page.evaluate(() => window.wingUi.lastFrame), frozen, 'restored context retains pause, pose and cosmetic frame');
+  }
+  assert.equal(await writeCount(), initialWrites, 'view manipulation never writes equipment or ownership');
+  await page.getByRole('button', {name:'Resume preview', exact:true}).click();
+  await page.waitForFunction(time => window.wingUi.lastFrame?.cosmeticTime > time, frozen.cosmeticTime);
   const wear = page.getByRole('button',{name:'Wear ' + offer.name,exact:true});
   await wear.click();
   await page.waitForFunction(()=>window.wingUi.equipped?.id);
@@ -103,6 +151,9 @@ try {
   assert.equal(await page.locator('.wing-detail img').count(),0);
   if (mushroom) {
     const bunny = page.getByRole('button',{name:'Wear Bunny Ears',exact:true});
+    await page.getByRole('button', {name:'Pause preview', exact:true}).click();
+    await page.waitForFunction(() => window.wingUi.lastFrame?.paused);
+    const heldOnSwap = await page.evaluate(() => window.wingUi.lastFrame);
     await page.evaluate(()=>{window.savedCanvas=document.querySelector('.wing-detail canvas');window.wingUi.hold=true});
     await bunny.click();
     assert.equal(await bunny.getAttribute('aria-description'),'Equipped');
@@ -116,6 +167,8 @@ try {
     await page.waitForFunction(()=>window.wingUi.equipped?.id==='bunny-ears');
     await wear.click();
     await page.waitForFunction(()=>window.wingUi.equipped?.id==='mushroom-cap');
+    await page.getByRole('button', {name:'Resume preview', exact:true}).click();
+    await page.waitForFunction(time => window.wingUi.lastFrame.cosmeticTime > time, heldOnSwap.cosmeticTime);
     assert.deepEqual(offer.defaults,{left:'#9b2a22',right:'#f3dcb5',trim:'#b43929',rightOuter:'#a17d59'});
     for (const color of Object.values(offer.defaults)) assert.ok((await page.locator('.wing-colors').innerText()).toLowerCase().includes(color));
   }
@@ -197,8 +250,15 @@ try {
   await page.getByRole('button',{name:'Unequip',exact:true}).click();
   await page.waitForFunction(()=>window.wingUi.equipped===null);
   await tab('Equipped look');
-  await page.locator('.cape-preview canvas').waitFor();
+  const skinCanvas=page.locator('.cape-preview canvas');
+  await skinCanvas.waitFor();
+  const plain=await skinCanvas.boundingBox();
+  assert.ok(plain.height > 200 && Math.abs(plain.width / plain.height - 32 / 43) < .015,
+    'Removing the worn model keeps the full-height portrait canvas');
   assert.equal(await page.locator('.locker-detail .wing-preview').count(),0);
   assert.deepEqual(errors,[]);
   console.log('Wings UI passed: Shop claim, cosmetic-only cards, skin loading, equip, persisted color, Equipped look dimensions and unequip fallback.');
+} catch (error) {
+  console.error({ errors, visible: (await page.locator('body').innerText()).slice(0, 1200) });
+  throw error;
 } finally { await browser.close(); }

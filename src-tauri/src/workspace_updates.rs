@@ -558,7 +558,7 @@ pub(crate) fn before_play(id: &str) -> Result<Option<FollowGame>, String> {
         recovery::recover_repair(&root, id)?;
     }
     let saved = read_follow(&root, id)?;
-    let fetched = PlayerLink::parse(&saved.release.url)?.fetch();
+    let fetched = PlayerLink::parse(&saved.release.url)?.fetch_before_play();
     let (latest, _) = observe(&root, &saved, fetched, true)?;
     if saved.release.revision < latest.minimum_playable_revision {
         return Err(format!(

@@ -14,8 +14,9 @@ export type PublishedCloak = {
   textureUrl: string; textureRevision: string; animation?: CapeAnimation | null;
 };
 export type PublishedPartner = {
+  layout?: {banner?: "short"|"standard"|"tall"; align?: "left"|"center"; shape?: "rounded"|"circle"|"square"; size?: "small"|"standard"|"large"; catalog?: "cards"|"rows"};
   partnerId: string; handle: string; displayName: string; bio: string; accent: string;
-  avatarUrl: string | null; coverUrl: string | null; avatarCrop: Crop; coverCrop: Crop;
+  defaultSkinUrl?: string | null; avatarUrl: string | null; coverUrl: string | null; avatarCrop: Crop; coverCrop: Crop;
   socials: { label: string; url: string }[];
   catalog: string[]; featuredId: string | null; items: PublishedCloak[];
 };

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { TicketIcon as Ticket } from "@phosphor-icons/react";
+import { TicketIcon as Ticket } from "../launcher-icons";
 import { invoke } from "../services/invoke";
 import { LockerInlineAction } from "./LockerInlineAction";
 

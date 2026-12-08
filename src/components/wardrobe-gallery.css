@@ -1,4 +1,4 @@
-.desktop-locker .locker-content.wardrobe-gallery:not(.inspecting) {
+.desktop-locker .locker-content.wardrobe-gallery:not(:has(> .locker-detail)) {
   grid-template-columns: minmax(0, 1fr);
 }
 .desktop-locker .wardrobe-gallery .locker-grid .locker-art {

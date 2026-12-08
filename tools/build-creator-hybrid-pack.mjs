@@ -1,6 +1,5 @@
-import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { pipeline } from "node:stream/promises";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 
@@ -9,6 +8,11 @@ const OUTPUT_DIR = join(ROOT, "modpacks");
 const OUTPUT_PACK = join(OUTPUT_DIR, "Bloom-Creator-FPS-Hybrid-1.21.11-v1.0.0.mrpack");
 const OUTPUT_REPORT = join(OUTPUT_DIR, "Bloom-Creator-FPS-Hybrid-1.21.11.manifest.json");
 const BASE_VERSION_ID = "tC7NXu6R";
+const BASE_ARCHIVE = {
+  url: `https://cdn.modrinth.com/data/1KVo5zza/versions/${BASE_VERSION_ID}/Fabulously.Optimized-v12.2.2.mrpack`,
+  size: 149443,
+  sha512: "ccd1a48c103f0aa9565255d695f582b014b1c6b91b5bfb4b0a80de23aa84f1c842291c7bcdf6401c18b5224b9b29c13fced86c904249f84e391c23f589b7a436",
+};
 const MINECRAFT_VERSION = "1.21.11";
 
 // Compatibility-first additions on top of Fabulously Optimized 12.2.2.
@@ -48,10 +52,21 @@ const api = async (path) => {
   return response.json();
 };
 
-const download = async (url, destination) => {
-  const response = await fetch(url, { headers: { "User-Agent": "BloomClient/CreatorHybridPackBuilder" } });
-  if (!response.ok || !response.body) throw new Error(`Download failed (${response.status}): ${url}`);
-  await pipeline(response.body, createWriteStream(destination));
+const downloadBase = async (destination) => {
+  const response = await fetch(BASE_ARCHIVE.url, { redirect: "error", signal: AbortSignal.timeout(20000) });
+  if (!response.ok || !response.body) throw new Error("Base archive download failed");
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of response.body) {
+    length += chunk.byteLength;
+    if (length > BASE_ARCHIVE.size) throw new Error("Base archive exceeds its pinned size");
+    chunks.push(chunk);
+  }
+  const bytes = Buffer.concat(chunks, length);
+  if (length !== BASE_ARCHIVE.size || createHash("sha512").update(bytes).digest("hex") !== BASE_ARCHIVE.sha512) {
+    throw new Error("Base archive failed integrity verification");
+  }
+  writeFileSync(destination, bytes, { flag: "wx" });
 };
 
 const runPowerShell = (script) => {
@@ -77,16 +92,16 @@ const envValue = (value, fallback) => {
 };
 
 mkdirSync(OUTPUT_DIR, { recursive: true });
-const work = join(tmpdir(), `bloom-creator-hybrid-${Date.now()}`);
+const scratch = join(ROOT, ".work", "creator-hybrid");
+mkdirSync(scratch, { recursive: true });
+const work = mkdtempSync(join(scratch, "build-"));
 const baseArchive = join(work, "base.zip");
 const staging = join(work, "staging");
 mkdirSync(staging, { recursive: true });
 
 try {
   console.log("Downloading Fabulously Optimized 12.2.2...");
-  const baseVersion = await api(`/version/${BASE_VERSION_ID}`);
-  const baseFile = baseVersion.files.find((file) => file.primary) ?? baseVersion.files[0];
-  await download(baseFile.url, baseArchive);
+  await downloadBase(baseArchive);
   runPowerShell(`Expand-Archive -LiteralPath '${baseArchive.replaceAll("'", "''")}' -DestinationPath '${staging.replaceAll("'", "''")}' -Force`);
 
   const indexPath = join(staging, "modrinth.index.json");

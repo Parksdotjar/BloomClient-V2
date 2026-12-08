@@ -8,8 +8,7 @@ export function SettingsRow({ title, description, leading, children }: {
   children: ReactNode;
 }) {
   return <div className="setting-row" data-setting-help={description}>
-    <span className="setting-label">{leading}<b>{title}</b></span>
+    <span className="setting-label">{leading}<b>{title}</b><InfoTip label={title}>{description}</InfoTip></span>
     {children}
-    <InfoTip label={title}>{description}</InfoTip>
   </div>;
 }

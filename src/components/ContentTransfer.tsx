@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
-import { ArrowRightIcon as ArrowRight, CopyIcon as Copy, PackageIcon as PackageOpen, XIcon as X } from "@phosphor-icons/react";
+import { ArrowRightIcon as ArrowRight, CopyIcon as Copy, PackageIcon as PackageOpen, XIcon as X } from "../launcher-icons";
 import { invoke } from "../services/invoke";
 import { userError } from "../services/user-error";
 import "./content-transfer.css";

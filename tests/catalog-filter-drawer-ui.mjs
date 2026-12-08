@@ -31,6 +31,7 @@ await page.addInitScript(() => {
         return { categories: ["optimization", "utility"], loaders: ["fabric", "forge"], versions: ["26.3", "1.21.1"] };
       }
       if (command === "search_modrinth_content") {
+        if (window.toolbarTest.failColdOnce && !args.offset) { window.toolbarTest.failColdOnce = false; throw "503 Service Unavailable"; }
         if (window.toolbarTest.delaySearch && !args.offset) { window.toolbarTest.delaySearch = false; await new Promise(resolve => { window.toolbarTest.releaseSearch = resolve; }); }
         if (window.toolbarTest.failSearch) throw "Search offline fixture";
         const loader = args.filters?.loader || "fabric", game = args.gameVersion || "1.21.1";
@@ -39,7 +40,10 @@ await page.addInitScript(() => {
         return { items: [item, { ...item, projectId: "catalog-2", slug: "second-mod", title: "Second Mod", fileName: "second.jar" }], total: 650, limit: 50, offset: args.offset };
       }
       if (command === "install_modrinth_content") return { sessionId: "fixture", revision: 1, tasks: [] };
-      if (command === "get_modrinth_project_details") throw "Detail fixture offline";
+      if (command === "get_modrinth_project_details") {
+        if (window.toolbarTest.holdDetails) await new Promise(resolve => {window.toolbarTest.releaseDetails = resolve;});
+        return {description: window.toolbarTest.revised ? "Revised mod description" : "First mod description", dependencies: [], files: [], versions: []};
+      }
       if (command === "list_minecraft_accounts") return { activeId: null, accounts: [] };
       if (command === "get_saved_minecraft_profile") return null;
       if (command === "get_minecraft_process_running" || command === "plugin:window|is_maximized") return false;
@@ -175,12 +179,15 @@ try {
   assert.equal(await toolbar.getByRole("button", { name: /filter/i }).count(), 0);
   const dock = await search.boundingBox();
   assert.equal(await sidebar.count(), 0, "The installed view keeps the catalog filters out of the tab order");
-  await page.evaluate(() => { window.toolbarTest.delaySearch = true; });
-  const coldEntry = await measureTransition(addMods);
-  checkSlide(coldEntry, 1, false);
-  assert.ok(coldEntry.samples[1].installed.row?.includes("AmbientEnvironment"), "Cold entry keeps outgoing installed rows visible as they slide");
-  assert.equal(coldEntry.samples[2].installed.opacity, 1, "The installed rows wait for catalog results");
+  await page.evaluate(() => { window.toolbarTest.failColdOnce = true; window.toolbarTest.delaySearch = true; });
+  const installedLayer = page.locator('[data-mods-layer="installed"]');
+  const firstRow = installedLayer.locator(".instance-list-row").first();
+  const initialBounds = await firstRow.boundingBox();
+  await addMods.click();
   await page.waitForFunction(() => typeof window.toolbarTest.releaseSearch === "function");
+  assert.equal((await firstRow.boundingBox()).x, initialBounds.x, "Cold entry holds installed rows in place");
+  assert.equal(await sidebar.count(), 0, "Filters wait for the same catalog response as the incoming rows");
+  assert.equal(await installedLayer.evaluate(el => getComputedStyle(el).opacity), "1");
   assert.equal(await page.getByRole("button", { name: "Page 2", exact: true }).count(), 1, "Initial catalog loading keeps the previous page range");
   await page.evaluate(() => { window.toolbarTest.releaseSearch(); window.toolbarTest.releaseSearch = null; });
   await page.getByRole("button", { name: "Page 13", exact: true }).waitFor();
@@ -202,7 +209,8 @@ try {
   await page.waitForFunction(() => {
     const installed = document.querySelector('[data-mods-layer="installed"]');
     const catalog = document.querySelector('[data-mods-layer="catalog"]');
-    return catalog?.querySelector(".catalog-item") && [installed, catalog].every(layer => {
+    const rail = document.querySelector(".catalog-filter-rail");
+    return installed.querySelector(".installed-content-item") && catalog?.querySelector(".catalog-item") && [installed, catalog, rail].every(layer => {
       const opacity = Number(getComputedStyle(layer).opacity);
       return opacity > 0 && opacity < 1;
     });
@@ -250,6 +258,15 @@ try {
   await page.getByRole("button", { name: "Open details for Fast Mod" }).click();
   const details = await page.evaluate(() => window.toolbarTest.calls.filter(c => c.command === "get_modrinth_project_details").at(-1)?.args);
   assert.equal(details?.versionId, "v-fabric-26.3", "Details must refer to the actual selected file");
+  await page.getByText("First mod description",{exact:true}).waitFor();
+  await page.keyboard.press("Escape");
+  await page.evaluate(()=>{window.toolbarTest.holdDetails=true;window.toolbarTest.revised=true;});
+  await page.getByRole("button", { name: "Open details for Fast Mod" }).click();
+  await page.waitForFunction(()=>typeof window.toolbarTest.releaseDetails==="function");
+  assert.ok(await page.getByText("First mod description",{exact:true}).isVisible());
+  assert.equal(await page.getByText("Loading project details",{exact:true}).count(),0);
+  await page.evaluate(()=>window.toolbarTest.releaseDetails());
+  await page.getByText("Revised mod description",{exact:true}).waitFor();
   await page.keyboard.press("Escape");
   await sidebar.getByRole("button", { name: "Reset filters", exact: true }).click(); await results("Catalog Sample");
   assert.equal((await lastSearch()).filters, undefined, "Reset uses existing default native search");
@@ -285,7 +302,7 @@ try {
   const exit = await measureTransition(back);
   checkSlide(exit, -1);
   assert.ok(exit.samples[1].catalog.row?.includes("Catalog Sample"), "Catalog rows stay visible during the exit crossfade");
-  assert.equal(exit.samples[2].installed.width, coldEntry.samples[0].installed.width, "Installed rows return to their full display area");
+  assert.equal(exit.samples[2].installed.width, initialBounds.width, "Installed rows return to their full display area");
   await settle();
   checkSlide(await measureTransition(addMods), 1);
   await results("Catalog Sample");

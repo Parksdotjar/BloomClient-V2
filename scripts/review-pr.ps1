@@ -9,7 +9,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-if ($Launch) { throw "Run contributor builds in a disposable credential-free environment. This helper only prepares source for review." }
+if ($Install -or $Launch) { throw "Install dependencies and run contributor builds in a disposable credential-free environment. This helper only prepares source for review." }
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $repoParent = Split-Path $repoRoot -Parent
 $reviewRoot = Join-Path $repoParent "BloomClient-PR-Reviews"
@@ -57,10 +57,6 @@ if (Test-Path -LiteralPath $reviewPath) {
 else {
     New-Item -ItemType Directory -Force -Path $reviewRoot | Out-Null
     Invoke-Checked git @("worktree", "add", "--detach", $reviewPath, $remoteRef)
-}
-
-if ($Install) {
-    Invoke-Checked npm.cmd @("ci", "--ignore-scripts", "--no-audit", "--no-fund") $reviewPath
 }
 
 Write-Host ""

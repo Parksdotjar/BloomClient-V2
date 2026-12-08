@@ -51,7 +51,17 @@ export async function readWingRuntime(item: WingRevision, signal: AbortSignal) {
   if (!response.ok) throw new Error("The wing preview is unavailable.");
   const bytes = await response.arrayBuffer();
   if (bytes.byteLength > 4 * 1024 * 1024) throw new Error("The wing preview is too large.");
-  const files = unzipSync(new Uint8Array(bytes), { filter: item => item.name !== "preview.png" });
+  signal.throwIfAborted();
+  let unpacked = 0, entries = 0;
+  const files = unzipSync(new Uint8Array(bytes), { filter: entry => {
+    // Match the package-size limits used by the importer before allocating decoded entries.
+    unpacked += entry.originalSize;
+    entries++;
+    if (entries > 70 || unpacked > 12 * 1024 * 1024 || entry.originalSize > 4 * 1024 * 1024) {
+      throw new Error("The wing package exceeds its unpacked size limits.");
+    }
+    return entry.name !== "preview.png";
+  } });
   const model: WingRuntime = JSON.parse(strFromU8(files["wing.json"]));
   if (model.id !== item.id || model.slot !== item.slot || !model.frames.length) throw new Error("The wing preview has a different revision.");
   return { model, files };

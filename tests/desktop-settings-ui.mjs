@@ -25,14 +25,17 @@ await page.addInitScript(() => {
     async invoke(cmd, args) {
       window.calls.push({ cmd, args });
       switch (cmd) {
-        case "get_global_file_sync_state": return {settings:{optionsSource:null,serversSource:null,voiceChatSource:null,voiceChatTargets:[],shareResourcePacks:false,shareShaderPacks:false},statuses:[],backupRoot:""};
+        case "get_minecraft_news": return { page: args.page, hasNext: args.page === 1, results: [
+          { title: args.page === 1 ? "Today&#39;s Minecraft news" : "Earlier Minecraft news", time: 1796403600,
+            url: "https://www.minecraft.net/en-us/article/test-page-" + args.page, description: "tbd", image: "" },
+        ] };
         case "list_instances": return instances;
         case "get_saved_minecraft_profile": return active;
         case "get_minecraft_skin": {
           const skin = document.createElement("canvas");
           skin.width = skin.height = 64;
           const ctx = skin.getContext("2d");
-          ctx.fillStyle = args.accountId === "Parks" ? "#285592" : "#706545";
+          ctx.fillStyle = args.accountId === "parks" ? "#285592" : "#706545";
           ctx.fillRect(0, 0, 32, 16); ctx.fillRect(0, 16, 56, 16); ctx.fillRect(16, 48, 32, 16);
           return skin.toDataURL();
         }
@@ -180,6 +183,32 @@ async function checkInstanceCreation() {
   await fits(button("Start from scratch")); await fits(button("Add from Modrinth")); await fits(button("Import from file"));
   await photo("new-instance-narrow");
 }
+async function checkRetiredUtilities() {
+  const nav = page.getByRole("navigation", {name: "Main navigation"});
+  await button("Home", nav).waitFor();
+  await page.evaluate(() => {
+    const settings = JSON.parse(localStorage.getItem("bloom-settings") || "{}");
+    settings.startupBehavior = "Remember last page";
+    settings.shortcuts = {...settings.shortcuts, "page:utilities": "Alt+Shift+U"};
+    localStorage.setItem("bloom-settings", JSON.stringify(settings));
+    localStorage.setItem("bloom-last-page", "utilities");
+  });
+  await page.reload();
+  await page.locator('main[data-desktop-page="home"]').waitFor();
+  assert.equal(await button("Utilities", nav).count(), 0);
+  assert.equal(await page.evaluate(() => localStorage.getItem("bloom-last-page")), "home");
+  await open("Downloads");
+  for (const key of ["Alt+4", "Alt+Shift+U"]) {
+    await page.keyboard.press(key);
+    assert.equal(await page.locator("main.content").getAttribute("data-desktop-page"), "downloads");
+  }
+  await page.keyboard.press("Control+k");
+  const switcher = page.getByRole("dialog", {name: "Quick switcher"});
+  await switcher.getByRole("combobox").fill("Utilities");
+  await switcher.getByText("No matches", {exact: true}).waitFor();
+  await page.keyboard.press("Escape");
+}
+
 async function checkWorkspaceTools() {
   const menuPage = async (menu, item) => {
     await page.getByRole("menuitem", { name:menu, exact:true }).click();
@@ -203,25 +232,32 @@ async function checkWorkspaceTools() {
   await logs.fill("example");
   assert.ok((await logs.boundingBox()).y < (await page.locator(".console-output").boundingBox()).y);
   assert.equal(await button("Utilities").count(), 0);
+  assert.equal(await button("AutoTune").count(), 0);
   await menuPage("File","Import modpack");
   await page.getByRole("heading",{name:"Choose a modpack file"}).waitFor();
   await button("Back").click();
   await button("Start from scratch").waitFor();
 }
 async function checkDefaultAppearance() {
-  for (const [part, hex] of Object.entries({background: "#0B0B0B", "icon rail": "#151515", "context sidebar": "#101010", text: "#FFFFFF"})) {
-    assert.equal(await button("Choose " + part + " color").innerText(), hex);
+  const dimensions = el => [el.offsetWidth, el.offsetHeight];
+  const accentBox = await button("Choose custom accent color").evaluate(dimensions);
+  assert.ok(accentBox[0] > 0 && accentBox[0] < 150, "The hex field fits its swatch and value");
+  for (const [part, hex] of Object.entries({background: "#0F0F0F", "icon rail": "#0C0B0B", "context sidebar": "#0C0C0C", island: "#050505", text: "#FFFFFF"})) {
+    const chip = button("Choose " + part + " color");
+    assert.equal(await chip.innerText(), hex);
+    assert.deepEqual(await chip.evaluate(dimensions), accentBox, "All hex fields share a footprint");
   }
   assert.equal(await button("Dark").getAttribute("aria-pressed"), "true");
   assert.equal(await button("Accent").innerText(), "Blue");
   assert.equal(await button("Interface size percentage").innerText(), "95%");
   assert.equal(await button("Compact").getAttribute("aria-pressed"), "true");
   assert.equal(await button("Reduce motion").getAttribute("aria-pressed"), "false");
-  assert.equal(await page.getByRole("slider", {name: "Divider strength"}).inputValue(), "13");
-  assert.equal(await page.locator("main.content").evaluate(el => getComputedStyle(el).backgroundColor), "rgb(11, 11, 11)");
+  assert.equal(await page.getByRole("slider", {name: "Divider strength"}).inputValue(), "12");
+  assert.equal(await page.locator("main.content").evaluate(el => getComputedStyle(el).backgroundColor), "rgb(15, 15, 15)");
 }
 try {
   await page.goto(url);
+  await checkRetiredUtilities();
   await open("Settings"); await checkDefaultAppearance();
   // Exercise both legacy entry points with an actual IndexedDB preset and a saved launcher preference.
   await page.evaluate(async () => {
@@ -284,9 +320,20 @@ try {
     await selectSection(label);
     assert.equal(await page.locator(".settings-section:visible").count(), 1, label);
     const visibleSection = page.locator(".settings-section:visible");
-    assert.equal(await visibleSection.locator(".section-subtitle, .setting-row > p").count(), 0);
+    assert.ok(await visibleSection.locator(".settings-section-heading p").isVisible(), label);
+    const groups = visibleSection.locator(".settings-group:visible");
+    assert.ok(await groups.count(), label);
+    for (const group of await groups.all()) {
+      assert.ok(await group.locator(":scope > .settings-group-heading").isVisible(), label);
+      const panel = await group.evaluate(el => {
+        const style = getComputedStyle(el);
+        return { fill: style.backgroundColor, border: parseFloat(style.borderTopWidth), radius: parseFloat(style.borderTopLeftRadius) };
+      });
+      assert.notEqual(panel.fill, "rgba(0, 0, 0, 0)", `${label} needs a visible group surface`);
+      assert.ok(panel.border > 0 && panel.radius > 0, `${label} needs a rounded group border`);
+    }
     for (const row of await visibleSection.locator(".setting-row[data-setting-help]:visible").all()) {
-      const help = row.locator(":scope > .info-tip-trigger");
+      const help = row.locator(".setting-label .info-tip-trigger");
       await help.hover();
       const tooltip = page.getByRole("tooltip").filter({hasText:await row.getAttribute("data-setting-help")});
       await tooltip.waitFor();
@@ -297,8 +344,8 @@ try {
       assert.equal(labelStyle, "15px");
       assert.ok(title.x - label.x < (await row.locator(".settings-avatar").count() ? 70 : 2), "Names start at the left of their label column");
       const control = await row.locator(":scope > :nth-child(2)").boundingBox();
-      assert.ok(control.x >= title.x + title.width && control.x + control.width <= icon.x + 1, "Controls fit between the label and help");
-      assert.ok(bounds.x + bounds.width - icon.x - icon.width < 30, "Help must sit at the right edge");
+      assert.ok(icon.x >= title.x + title.width - 1 && icon.x + icon.width <= control.x + 1, "Help sits beside its label before the control");
+      assert.ok(control.x + control.width <= bounds.x + bounds.width + 1, "The control fits its row");
       assert.ok(Math.abs((label.y + label.height / 2) - (icon.y + icon.height / 2)) < 2, "Label and help must be centered");
       await page.keyboard.press("Escape"); await tooltip.waitFor({state:"hidden"});
     }
@@ -312,7 +359,7 @@ try {
   await selectSection("Storage");
   const storage = page.locator(".storage-settings");
   await storage.getByText("450 cached items").waitFor();
-  assert.ok((await storage.locator(".storage-amount strong").evaluate(el => getComputedStyle(el).backgroundImage)).includes("gradient"));
+  assert.equal(await storage.getByRole("progressbar", {name:"Client cache usage"}).getAttribute("aria-valuenow"), "268435456");
   await photo("storage");
   await button("Change folder").click(); await button("About Cache folder").focus(); await page.getByRole("tooltip").filter({hasText:"D:/Delight/BloomCache"}).waitFor(); await page.keyboard.press("Escape");
   assert.ok(await page.evaluate(() => window.calls.some(c => c.cmd === "save_client_cache_settings" && c.args.directory === "D:/Delight/BloomCache" && c.args.selectionToken === "native-choice")));
@@ -323,17 +370,13 @@ try {
   await selectSection("Accounts");
   const saved = page.getByRole("list", {name:"Saved Minecraft accounts"});
   await saved.getByText("Parks", {exact:true}).waitFor();
-  const portrait = button("Change picture");
+  const portrait = page.locator(".accounts-portrait");
   const accountList = await saved.boundingBox(), picture = await portrait.boundingBox();
-  const sidebar = await page.locator(".desktop-context").boundingBox();
   const column = await page.locator(".accounts-picture").boundingBox();
-  assert.equal(picture.width, 152);
   assert.equal(picture.height, picture.width);
   assert.equal(await page.locator(".accounts-picture h3").count(), 0);
-  const leftGap = picture.x - (sidebar.x + sidebar.width);
-  const rightGap = column.x + column.width - 1 - (picture.x + picture.width);
-  assert.ok(Math.abs(leftGap - rightGap) < 1, "Portrait must have equal side margins");
-  assert.ok(Math.abs(accountList.x - (column.x + column.width) - rightGap) < 1, "List and portrait have matching divider insets");
+  assert.ok(picture.x >= column.x && picture.x + picture.width <= column.x + column.width + 1, "Portrait fits its column");
+  assert.ok(accountList.x >= column.x + column.width - 1, "The list sits beside the portrait on wide screens");
   assert.equal(await page.locator(".accounts-library h3").count(), 0);
   const skinImages = saved.locator(".account-skin-portrait img");
   await skinImages.nth(1).waitFor();
@@ -358,9 +401,6 @@ try {
   await saved.locator("li").filter({hasText:"Alex"}).getByText("Active").waitFor();
   await button("Switch to Parks",saved).click(); await button("Confirm switch",saved).click();
   await saved.locator("li").filter({hasText:"Parks"}).getByText("Active").waitFor();
-  const filePicker=page.waitForEvent("filechooser"); await button("Change picture").click();
-  await (await filePicker).setFiles({name:"sample.png",mimeType:"image/png",buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=","base64")});
-  await page.getByText("Profile picture updated for every account.").waitFor();
   await button("Add Minecraft account").click();
   const signin=page.getByRole("group",{name:"Microsoft sign-in"}); await signin.getByText("TEST-CODE").waitFor();
   await button("Close",page.locator(".settings-account-connect")).click();
@@ -380,7 +420,7 @@ try {
     await dialog.getByRole("textbox").fill(hex);
     await button("Apply color",dialog).click();
   };
-  assert.equal(await page.locator(".desktop-context").evaluate(el => getComputedStyle(el).backgroundColor), "rgb(16, 16, 16)");
+  assert.equal(await page.locator(".desktop-context").evaluate(el => getComputedStyle(el).backgroundColor), "rgb(12, 12, 12)");
   await setColor("Background", "#202830"); await setColor("Text", "#e7ebef");
   await button("Interface font").click(); await button("Verdana").click();
   const railSurface = () => page.locator(".desktop-rail").evaluate(el => getComputedStyle(el).backgroundColor);
@@ -391,7 +431,7 @@ try {
   const sidebarSurface = () => page.locator(".desktop-context").evaluate(el => getComputedStyle(el).backgroundColor);
   assert.equal(await sidebarSurface(), "rgb(53, 57, 65)");
   const dividers = page.getByRole("slider", {name: "Divider strength"});
-  const dividerColor = () => page.locator(".appearance-group-heading").first().evaluate(el => getComputedStyle(el).borderBottomColor);
+  const dividerColor = () => page.getByRole("region", {name:"Surface colors", exact:true}).evaluate(el => getComputedStyle(el).borderBottomColor);
   await dividers.press("Home"); const faint = await dividerColor(); await dividers.press("End");
   assert.notEqual(await dividerColor(), faint);
   async function appearanceStyle() {
@@ -411,13 +451,22 @@ try {
   const chooseAccent = async name => { await button("Accent").click(); await button(name, page.getByRole("dialog",{name:"Accent",exact:true})).click(); };
   for (const name of ["Purple", "Pink", "Red", "Orange", "Green", "Teal", "Blue"]) {
     await chooseAccent(name); assert.equal(await button("Accent").innerText(), name);
-    assert.equal(await button("Choose custom accent color").count(), 0);
+    const chip = button("Choose custom accent color");
+    assert.match(await chip.innerText(), /^#[0-9A-F]{6}$/);
+    assert.ok((await chip.boundingBox()).width < 150);
   }
   await chooseAccent("Custom");
+  const accentSelect = await button("Accent").boundingBox();
+  const accentHex = await button("Choose custom accent color").boundingBox();
+  assert.ok(accentSelect.width <= 150 && accentHex.x - (accentSelect.x + accentSelect.width) <= 16,
+    "Custom is a compact selector adjacent to the color field");
   await button("Choose custom accent color").click();
   const colorDialog = page.getByRole("dialog", {name: "Custom accent color"});
   await fits(colorDialog);
-  assert.equal(await colorDialog.getByRole("button").allTextContents().then(labels => labels.join()), "Apply color");
+  const editorBox = await colorDialog.locator(".accent-hex-control").boundingBox();
+  assert.ok(Math.abs(editorBox.width - accentHex.width) < 1 && Math.abs(editorBox.height - accentHex.height) < 1,
+    "Opening the picker keeps the hex editor the same size as its trigger");
+  await colorDialog.getByRole("button",{name:"Pick a color from the screen"}).waitFor();
   const saturationField = colorDialog.getByRole("slider", {name: "Saturation and brightness"});
   const hue = colorDialog.getByRole("slider", {name:"Hue", exact:true});
   const hex = colorDialog.getByRole("textbox",{name:"Hex color"});
@@ -433,11 +482,11 @@ try {
   assert.equal(await button("Choose custom accent color").innerText(), "#E08D57");
   await page.reload(); await open("Settings"); assert.equal(await button("Accent").innerText(), "Custom");
   await photo("appearance-accent-custom"); await chooseAccent("Blue");
-  for (const box of [button("Dark").locator(".theme-preview")]) {
-    const mark = box.locator("svg");
-    const [outer, inner] = await Promise.all([box.boundingBox(), mark.boundingBox()]);
-    assert.ok(Math.abs(outer.x + outer.width / 2 - inner.x - inner.width / 2) < 1 && Math.abs(outer.y + outer.height / 2 - inner.y - inner.height / 2) < 1, "The checkmark is centered on both axes");
-  }
+  const themeButtons = page.getByRole("group", {name:"Theme",exact:true}).getByRole("button");
+  assert.equal(await themeButtons.count(), 3);
+  const [systemBox, darkBox, lightBox] = await Promise.all((await themeButtons.all()).map(el => el.boundingBox()));
+  assert.ok(Math.abs(systemBox.y - darkBox.y) < 1 && Math.abs(lightBox.y - darkBox.y) < 1, "Color modes share one row");
+  assert.ok(Math.abs(darkBox.x - systemBox.x - systemBox.width) < 2 && Math.abs(lightBox.x - darkBox.x - darkBox.width) < 2, "Color mode segments are adjacent");
   const current = sections.locator("button[aria-current]");
   assert.deepEqual(await current.evaluate(el => [getComputedStyle(el).boxShadow, getComputedStyle(el,"::before").content]), ["none","none"]);
   await button("Interface font").click();
@@ -446,14 +495,8 @@ try {
   assert.equal((await appearanceStyle())[2], "Georgia");
   assert.equal(await button("Animated gradient accent").count(),0);
   const size = button("Interface size percentage");
-  const zoomCalls=() => page.evaluate(() => window.calls.filter(c => c.cmd.includes("set_webview_zoom")).length);
-  const slider=page.getByRole("slider",{name:"Interface size",exact:true});
-  const bounds=await slider.boundingBox(), before=await zoomCalls();
-  await page.mouse.move(bounds.x + bounds.width * .3, bounds.y + bounds.height / 2); await page.mouse.down();
-  await page.mouse.move(bounds.x + bounds.width - 1, bounds.y + bounds.height / 2, {steps:14});
-  assert.equal(await zoomCalls(),before); assert.equal(await size.innerText(),"125%");
-  await page.mouse.up(); await page.waitForFunction(() => window.calls.filter(c => c.cmd.includes("set_webview_zoom")).at(-1)?.args.value === 1.25);
-  assert.equal(await zoomCalls(),before+1);
+  await size.click(); await button("125%").click();
+  await page.waitForFunction(() => window.calls.filter(c => c.cmd.includes("set_webview_zoom")).at(-1)?.args.value === 1.25);
   await button("Reset appearance").click();
   await size.focus(); await page.keyboard.press("ArrowDown"); await page.waitForFunction(() => document.activeElement?.textContent === "95%");
   await photo("settings-dropdown"); await fits(page.locator(".select-menu-portal"));
@@ -464,9 +507,9 @@ try {
   assert.equal(await size.innerText(), "110%");
   assert.equal(await button("Compact").getAttribute("aria-pressed"), "true");
   assert.equal(await button("Reduce motion").getAttribute("aria-pressed"), "true");
-  await page.getByLabel("Interface size", {exact:true}).press("ArrowRight");
+  await size.click(); await button("115%").click();
   assert.equal(await size.innerText(), "115%");
-  await page.getByText("More appearance options", {exact:true}).click(); await page.getByRole("slider", {name:"Button pop duration", exact:true}).press("End");
+  await page.getByText("Animation effects", {exact:true}).click(); await page.getByRole("slider", {name:"Button pop duration", exact:true}).press("End");
   const preset = button("Appearance preset");
   await preset.click(); await button("Save new").click(); await page.getByRole("textbox", {name:"Appearance name"}).fill("Reading"); await button("Save").click();
   await page.waitForFunction(() => document.querySelector('[aria-label="Appearance preset"]')?.textContent === "Reading");
@@ -488,8 +531,15 @@ try {
   await open("Home");
   const choose = () => page.getByRole("button", { name: /^Choose instance:/ });
   const news = page.getByRole("region",{name:"News"});
+  await news.getByRole("button",{name:/Today's Minecraft news/}).click();
+  await news.getByRole("button",{name:"Next news page"}).click();
+  await news.getByRole("button",{name:/Earlier Minecraft news/}).waitFor();
+  assert.ok(await news.getByRole("button",{name:"Next news page"}).isDisabled());
+  await news.getByRole("button",{name:"Previous news page"}).click();
+  await news.getByRole("button",{name:/Today's Minecraft news/}).waitFor();
+  assert.equal(await page.evaluate(() => window.calls.filter(call => call.cmd === "get_minecraft_news" && call.args.page === 1).length), 1);
   await news.getByRole("button",{name:"Delight",exact:true}).click();
-  await news.getByRole("button",{name:/Delight Client release notes/}).click();
+  await news.getByRole("button",{name:/Delight Launcher release notes/}).click();
   await news.getByRole("button",{name:"Minecraft",exact:true}).click();
   await page.setViewportSize({width:1280,height:800}); await page.locator("main.content").evaluate(el => el.scrollTop=0);
   await photo("home-launch-news");

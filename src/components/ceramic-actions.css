@@ -9,6 +9,7 @@
     color-mix(in srgb, var(--theme-highlight, #ffffff42) 18%, transparent),
     transparent 52%,
     color-mix(in srgb, var(--theme-shadow-soft, #0005) 22%, transparent));
+  --ceramic-accent-face: var(--accent) var(--ceramic-sheen);
 }
 :root :is(
   .ceramic-action,
@@ -34,9 +35,6 @@
   .hero-card button,
   .hero-recent-instance button,
   .share-next,
-  .utility-card-footer button,
-  .utility-apply,
-  .utility-confirmation button:last-child,
   .group-update-ready
 ) {
   background-image: var(--accent-action-sheen, var(--ceramic-sheen)) !important;

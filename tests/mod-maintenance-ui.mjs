@@ -145,13 +145,6 @@ function mockNative({ theme, duplicateFixture = false }) {
             return { applied: true, skipped: [] };
           }
           return { applied: false, skipped: [] };
-        case "get_global_file_sync_state": return {
-          settings: {
-            optionsSource: null, serversSource: null, voiceChatSource: null,
-            voiceChatTargets: [], shareResourcePacks: false, shareShaderPacks: false,
-          },
-          statuses: [], backupRoot: "",
-        };
         case "list_minecraft_accounts": return { activeId: null, accounts: [] };
         case "list_portal": return { entries: [], warnings: [] };
         case "get_content_download_queue": return { revision: 0, tasks: [] };
@@ -385,7 +378,7 @@ async function checkMaintenance(theme, viewport) {
     const missingCommand = "Command check_mod_maintenance not found";
     await page.evaluate(message => { window.modMaintenanceTest.scopedCheckError = message; }, missingCommand);
     await checkInstance.click();
-    const restartMessage = "Restart Delight Client to check mods.";
+    const restartMessage = "Restart Delight Launcher to check mods.";
     await expectInlineIssue(instanceMaintenance, restartMessage, missingCommand);
     assert.deepEqual((await checkedIds()).slice(checksBeforeScope), ["river"]);
 

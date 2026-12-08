@@ -1,42 +1,21 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { invoke } from "../services/invoke";
+import { ChangedValue } from "./ChangedValue";
+import { accountKey, readRole, roles } from "../services/account-panels";
+import { usePanel } from "../services/panel-cache";
 import "./account-role.css";
 
-type ProfileRole = { uuid: string; role: "User" | "Partner"; icon: string; background: string; canOpenStudio: boolean };
 const backgrounds = new Set(["slate", "tide", "ember", "orchid", "amber", "aurora"]);
 const icons = new Set(["user", "handshake", "star", "gem", "feather", "flame", "leaf", "moon", "sparkles", "shield", "mountain", "heart"]);
-const normalized = (id: string) => id.toLowerCase().replaceAll("-", "");
 
 export function AccountRole({ accountId, compact = false }: { accountId: string; compact?: boolean }) {
-  const [profile, setProfile] = useState<ProfileRole | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [retry, setRetry] = useState(0);
+  const load = useCallback(() => readRole(accountId), [accountId]);
+  const { value: profile, error: failed, retry } = usePanel(roles, accountKey(accountId), load);
   const [remember, setRemember] = useState(false);
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState("");
   const prompt = useRef<HTMLDialogElement>(null);
-  const rememberKey = "delight.partner-window.v1." + normalized(accountId);
-
-  useEffect(() => {
-    let active = true;
-    let pending = false;
-    async function load() {
-      if (pending || document.hidden) return;
-      pending = true;
-      try {
-        const next = await invoke<ProfileRole>("partner_session", { accountId });
-        if (!next || normalized(next.uuid) !== normalized(accountId) || !["User", "Partner"].includes(next.role)) throw Error();
-        if (active) { setProfile(next); setFailed(false); }
-      } catch { if (active) { setFailed(true); setProfile(null); } }
-      finally { pending = false; }
-    }
-    const sessionReady = () => { if (active) setRetry(n => n + 1); };
-    window.addEventListener("delight-player-session-ready", sessionReady);
-    void load();
-    window.addEventListener("focus", load);
-    document.addEventListener("visibilitychange", load);
-    return () => { active = false; window.removeEventListener("delight-player-session-ready", sessionReady); window.removeEventListener("focus", load); document.removeEventListener("visibilitychange", load); };
-  }, [accountId, retry]);
+  const rememberKey = "delight.partner-window.v1." + accountKey(accountId);
 
   async function open() {
     if (opening) return;
@@ -55,13 +34,13 @@ export function AccountRole({ accountId, compact = false }: { accountId: string;
   }
 
   if (!profile) return compact || !failed ? null : <div className="profile-role-line">
-    <span>Account role unavailable</span><button className="settings-action" onClick={() => setRetry(n => n + 1)}>Retry</button>
+    <span>Account role unavailable</span><button className="settings-action" onClick={retry}>Retry</button>
   </div>;
   const partner = profile.role === "Partner";
   const art = backgrounds.has(profile.background) ? profile.background : partner ? "aurora" : "slate";
   const icon = icons.has(profile.icon) ? profile.icon : partner ? "handshake" : "user";
-  const badge = <span className="profile-role-badge" style={{backgroundImage: 'url("/role-badges/' + art + '.png")'}}>
-    <span><img src={"/role-badges/" + icon + ".svg"} alt=""/>{profile.role}</span></span>;
+  const badge = <ChangedValue identity={[profile.role, art, icon].join("/")}><span className="profile-role-badge" style={{backgroundImage: 'url("/role-badges/' + art + '.png")'}}>
+    <span><img src={"/role-badges/" + icon + ".svg"} alt=""/>{profile.role}</span></span></ChangedValue>;
   if (compact) return badge;
   return <section className="profile-role-section" aria-label="Account role"><div className="profile-role-line">
     <div><small>Account role</small>{badge}</div>

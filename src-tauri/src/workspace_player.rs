@@ -82,6 +82,14 @@ impl PlayerLink {
         self.fetch_revision(None)
     }
 
+    pub(super) fn fetch_before_play(&self) -> Result<PlayerRelease, String> {
+        self.fetch_manifest_with_timeout(
+            &format!("{}/v1/workspace-packs/{}", self.base, self.code),
+            false,
+            Duration::from_secs(3),
+        )
+    }
+
     pub(super) fn fetch_revision(&self, revision: Option<u64>) -> Result<PlayerRelease, String> {
         let mut url = format!("{}/v1/workspace-packs/{}", self.base, self.code);
         if let Some(revision) = revision {
@@ -105,9 +113,13 @@ impl PlayerLink {
     }
 
     fn fetch_manifest(&self, url: &str, for_install: bool) -> Result<PlayerRelease, String> {
+        self.fetch_manifest_with_timeout(url, for_install, Duration::from_secs(20))
+    }
+
+    fn fetch_manifest_with_timeout(&self, url: &str, for_install: bool, timeout: Duration) -> Result<PlayerRelease, String> {
         let mut client = reqwest::blocking::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(20));
+            .timeout(timeout);
         if self.base.starts_with("http://") {
             // Only the explicitly configured loopback development service uses HTTP.
             client = client.no_proxy();
@@ -232,14 +244,20 @@ fn reserved_device(name: &str) -> bool {
         })
 }
 
-pub(crate) fn safe_content_name(name: &str, ending: &str) -> bool {
-    name.len() > ending.len()
-        && name.trim() == name
-        && !name.starts_with('.')
-        && plain_text(name, 255, false)
+pub(crate) fn safe_path_component(name: &str) -> bool {
+    !name.is_empty()
+        && !name.ends_with(['.', ' '])
+        && !name.chars().any(char::is_control)
         && name.encode_utf16().count() <= 255
         && !name.contains(['/', '\\', ':', '<', '>', '"', '|', '?', '*'])
         && !reserved_device(name)
+}
+
+pub(crate) fn safe_content_name(name: &str, ending: &str) -> bool {
+    safe_path_component(name)
+        && name.len() > ending.len()
+        && name.trim() == name
+        && !name.starts_with('.')
         && name.to_ascii_lowercase().ends_with(ending)
 }
 
@@ -286,7 +304,7 @@ impl PlayerFile {
         if !safe_content_name(name, &ending) {
             return Err("A file in this release has an unsupported name or enabled state.".into());
         }
-        if !(1..=MAX_SAFE_INTEGER).contains(&self.size)
+        if !(1..=super::PACK_FILE_LIMIT).contains(&self.size)
             || self.sha512.len() != 128
             || !self
                 .sha512
@@ -373,7 +391,7 @@ impl PlayerRelease {
             // Each size is validated first. Bound the total to an exact JS integer
             // for the download estimate and native download progress.
             total += file.size;
-            if total > MAX_SAFE_INTEGER {
+            if total > super::PACK_OUTPUT_LIMIT {
                 return Err(INVALID_RELEASE.into());
             }
         }

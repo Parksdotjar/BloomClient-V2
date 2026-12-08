@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { askRemote, scope, shortText, usageMessage, validResult, type Context } from "../services/ask-delight";
-import { AnswerText } from "./AskDelight";
+import "./ask-delight.css";
+
+const AnswerText = lazy(() => import("./AskDelight").then(module => ({ default: module.AnswerText })));
 
 type Entry = { id: string; instanceId: string; stream: string; message: string; timestamp: number };
 
@@ -45,7 +47,7 @@ export function CrashDetails({ initial, context, close }: { initial: string; con
   }
   return <dialog ref={dialog} className="crash-details" aria-labelledby="crash-title" onCancel={close}>
     <h2 id="crash-title">{answer ? "Alula’s reply" : "Share crash details"}</h2>
-    {answer ? <AnswerText text={answer} /> : <>
+    {answer ? <Suspense fallback={<p>{answer}</p>}><AnswerText text={answer} /></Suspense> : <>
       <p>Review or edit the crash details before sending them to Alula.</p>
       <textarea aria-label="Crash details to share" value={draft} disabled={pending} onChange={e => setDraft(shortText(e.target.value, 1600))} />
       <small>Client {context.build} · {context.platform} · Screen: {context.page} · Loader: {context.loader ?? "unknown"}</small>

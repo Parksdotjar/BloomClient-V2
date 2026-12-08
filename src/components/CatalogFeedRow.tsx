@@ -1,12 +1,28 @@
-import { useState, type ReactNode } from "react";
-import { CheckIcon as Check, ArrowSquareOutIcon as ExternalLink, PlusIcon as Plus, TimerIcon as Timer } from "@phosphor-icons/react";
+import { useEffect, useState, type ReactNode } from "react";
+import { invoke } from "../services/invoke";
+import { CheckIcon as Check, ArrowSquareOutIcon as ExternalLink, PlusIcon as Plus, TimerIcon as Timer } from "../launcher-icons";
+
+export function useCatalogArtwork(source?: string | null) {
+  const [loaded, setLoaded] = useState<{ source: string; image: string }>();
+  const native = !!source && /^https?:/i.test(source) && URL.canParse(source) && new URL(source).hostname.toLowerCase() === "cdn.modrinth.com";
+  useEffect(() => {
+    if (!native || !source) return;
+    let active = true;
+    void invoke<string | null>("load_catalog_artwork", { sourceUrl: source }).then(image => {
+      if (active && image) setLoaded({ source, image });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [native, source]);
+  return native ? (loaded?.source === source ? loaded?.image : undefined) : source;
+}
 
 export function CatalogArtwork({ source, embedded, fallback }: {
   source?: string | null; embedded?: string | null; fallback: ReactNode;
 }) {
   // Remount the image when its candidate changes, including after switching packs.
+  const image = useCatalogArtwork(source);
   const local = embedded && embedded !== source ? <ArtworkImage key={embedded} src={embedded} fallback={fallback} /> : fallback;
-  return source ? <ArtworkImage key={source} src={source} fallback={local} /> : <>{local}</>;
+  return image ? <ArtworkImage key={image} src={image} fallback={local} /> : <>{local}</>;
 }
 
 function ArtworkImage({ src, fallback }: { src: string; fallback: ReactNode }) {

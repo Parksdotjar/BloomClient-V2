@@ -1,12 +1,16 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { invoke } from "../services/invoke";
-import { UserCircleIcon as UserRound } from "@phosphor-icons/react";
+import { UserCircleIcon as UserRound } from "../launcher-icons";
 import { playerSkin, skinKey } from "../services/player-skin";
-import { SkinViewer } from "skinview3d";
 
 const cache = new Map<string, string>();
 window.addEventListener("bloom-clear-transient-caches", () => cache.clear());
 let queue = Promise.resolve();
+function rememberThumbnail(key: string, png: string) {
+  cache.delete(key);
+  cache.set(key, png);
+  if (cache.size > 36) cache.delete(cache.keys().next().value!);
+}
 
 type Variant = "classic" | "slim" | "auto";
 type Framing = "full" | "account";
@@ -14,24 +18,31 @@ type Framing = "full" | "account";
 async function thumbnailKey(texture: string, variant: Variant, framing: Framing) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(texture));
   const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
-  return `${framing === "account" ? "account-bust-v1" : "skin-v1"}:${variant}:${hash}`;
+  return `${framing === "account" ? "account-bust-v2" : "skin-v2"}:${variant}:${hash}`;
 }
 
 // Serialize GPU work and reuse content-addressed thumbnails on disk.
 function renderThumbnail(texture:string, variant:Variant, framing:Framing, cancelled?:()=>boolean): Promise<string> {
   const render = queue.then(async () => {
       if (cancelled?.()) return "";
+      const source = framing + ":" + variant + ":" + texture;
+      const warm = cache.get(source);
+      if (warm) return warm;
       const key = await thumbnailKey(texture, variant, framing);
-      let png = cache.get(key);
+      let png: string | undefined;
       if (!png) {
         png = await invoke<string | null>("get_cached_thumbnail", { key }).catch(() => null) || undefined;
-        if (png) cache.set(key, png);
+        if (png) rememberThumbnail(source, png);
       }
       if (!png) {
+        const { SkinViewer } = await import("skinview3d");
+        if (cancelled?.()) return "";
         const portrait = framing === "account";
         const model = variant === "auto" ? "auto-detect" : variant === "slim" ? "slim" : "default";
         const viewer = new SkinViewer({ width: portrait ? 192 : 360, height: portrait ? 192 : 480, pixelRatio: 1, renderPaused: true, model });
         try {
+          viewer.globalLight.intensity = Math.PI;
+          viewer.cameraLight.intensity = 0;
           await viewer.loadSkin(texture, { model });
           viewer.playerObject.rotation.y = portrait ? 0.56 : 0.38;
           if (portrait) {
@@ -45,8 +56,7 @@ function renderThumbnail(texture:string, variant:Variant, framing:Framing, cance
           }
           viewer.render();
           png = viewer.canvas.toDataURL("image/png");
-          if (cache.size >= 36) cache.delete(cache.keys().next().value!);
-          cache.set(key, png);
+          rememberThumbnail(source, png);
           void invoke("save_cached_thumbnail", { key, dataUrl: png }).catch(() => undefined);
         } finally { viewer.dispose(); }
       }
@@ -57,11 +67,14 @@ function renderThumbnail(texture:string, variant:Variant, framing:Framing, cance
 }
 
 export function SkinThumbnail({ texture, variant, framing = "full" }: { texture: string; variant: Variant; framing?: Framing }) {
-  const [image, setImage] = useState("");
+  const warm = cache.get(framing + ":" + variant + ":" + texture);
+  const [loaded, setImage] = useState("");
+  const image = warm || loaded;
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let stopped = false;
-    setImage(""); setFailed(false);
+    setImage(warm || ""); setFailed(false);
+    if (warm) return;
     void renderThumbnail(texture,variant,framing,()=>stopped).then(png => { if (!stopped) setImage(png); }, () => { if (!stopped) setFailed(true); });
     return () => { stopped = true; };
   }, [texture, variant, framing]);

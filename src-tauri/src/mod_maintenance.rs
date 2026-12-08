@@ -1038,6 +1038,7 @@ fn with_download<T>(
             .content_cancel_requested
             .store(false, Ordering::SeqCst);
         queue.enqueue(content_downloads::ContentDownload {
+            reviewed: None,
             id: task_id.clone(),
             instance_id: config.id.clone(),
             instance_name: config.name.clone(),

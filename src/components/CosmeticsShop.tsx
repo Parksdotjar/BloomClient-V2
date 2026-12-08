@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useChangedRows } from "./useChangedRows";
+import { useMemo, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeftIcon, ArrowRightIcon, ArrowClockwiseIcon, CircleNotchIcon, MagnifyingGlassIcon,
   PlusIcon, StackIcon, XIcon,
-} from "@phosphor-icons/react";
+} from "../launcher-icons";
 import { invoke } from "../services/invoke";
 import { WingPreview } from "./WingPreview";
 import { CloakThumbnail } from "./CloakThumbnail";
@@ -54,12 +55,14 @@ function Store({ accountId, modelAccountId, motion, onAdded, onOpenLocker, onNot
   const [pending, setPending] = useState<string | null>(null);
   const claimLock = useRef(false);
   const alive = useRef(true);
-  const surface = useRef<HTMLDivElement>(null);
+
   const returnFocus = useRef<(string | undefined)[]>([]);
   const changedRoute = useRef(false);
   const restorePosition = useRef<(() => void) | undefined>(undefined);
   const nextFocus = useRef<string | undefined>(undefined);
   const { pages, errors, busy, refresh, markOwned } = useShopCatalog(accountId, modelAccountId);
+  const items = useMemo(() => [...(pages.cloaks?.items ?? []), ...(pages.wings?.items ?? []), ...(pages.hats?.items ?? [])], [pages]);
+  const surface = useChangedRows(Object.keys(pages).length ? items : undefined, accountId ?? "public");
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
     if (!changedRoute.current) return;
@@ -82,7 +85,6 @@ function Store({ accountId, modelAccountId, motion, onAdded, onOpenLocker, onNot
     if (history.length <= 1) return;
     nextFocus.current = returnFocus.current.pop();
     changedRoute.current = true;
-    if (route.type === "item" && route.category !== "Cloaks") refresh();
     setHistory(old => old.slice(0, -1));
   }
 
@@ -104,7 +106,7 @@ function Store({ accountId, modelAccountId, motion, onAdded, onOpenLocker, onNot
     {item.owned && <ArrowRightIcon size={13}/>}
   </button>;
 
-  const items = [...(pages.cloaks?.items ?? []), ...(pages.wings?.items ?? []), ...(pages.hats?.items ?? [])];
+
   const text = query.trim().toLocaleLowerCase();
   const filtered = items.filter(item => (category === "All" || item.category === category) &&
     [item.name, item.category, item.partner?.name].some(value => value?.toLocaleLowerCase().includes(text)));
@@ -136,7 +138,7 @@ function Store({ accountId, modelAccountId, motion, onAdded, onOpenLocker, onNot
   function grid(offers: ShopOffer[]) {
     return <><div className="store-grid">{offers.slice(first, first + pageSize).map(item => {
       const key = item.category + ":" + item.id;
-      return <article className="store-card" key={key}>
+      return <article className="store-card" data-collection-id={item.id} key={key}>
         <button type="button" className="store-card-open" aria-label={"Preview " + item.name} data-store-link={key} onClick={() => openItem(item)}>
           <span className="store-card-art cosmetic-preview-surface"><Artwork item={item} motion={motion}/></span>
           <span className="store-card-type">{item.category}</span><strong>{item.name}</strong>

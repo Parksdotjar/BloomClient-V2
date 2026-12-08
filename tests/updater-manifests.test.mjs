@@ -23,3 +23,13 @@ test("rejects mismatched versions, conflicting targets and unsigned artifacts", 
     assert.throws(() => mergeUpdaterManifests([windows, { ...mac, platforms: { "darwin-aarch64": { ...mac.platforms["darwin-aarch64"], ...patch } } }]), /Invalid/);
   }
 });
+
+test("preserves the signed Windows release identity when merging platforms", () => {
+  const target = "windows-x86_64-nsis";
+  const entry = { ...windows.platforms[target], commit: "1".repeat(40), versionSignature: "test-envelope" };
+  const signed = { ...windows, platforms: { [target]: entry } };
+  assert.deepEqual(mergeUpdaterManifests([signed, mac]).platforms[target], entry);
+  for (const patch of [{ commit: "2".repeat(40) }, { versionSignature: "another-envelope" }]) {
+    assert.throws(() => mergeUpdaterManifests([signed, { ...signed, platforms: { [target]: { ...entry, ...patch } } }]), /Conflicting/);
+  }
+});

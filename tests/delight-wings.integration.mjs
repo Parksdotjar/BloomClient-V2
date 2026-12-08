@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { once } from "node:events";
 import { createCosmeticsApi } from "../backend/cosmetics/api.mjs";
-import { ApiError } from "../backend/cosmetics/assets.mjs";
+import { localCosmeticsSessions } from "../scripts/local-cosmetics-sessions.mjs";
 import { SqliteCosmeticsStore } from "../backend/cosmetics/sqlite-store.mjs";
 import { check } from "../scripts/delight-wings.mjs";
 
@@ -24,15 +24,13 @@ const password = "test-only-delight-studio";
 const salt = "a".repeat(32);
 const api = createCosmeticsApi({
   store, owners: [ownerId], studioPasswordHash: salt + ":" + scryptSync(password, salt, 32).toString("hex"),
-  verify: async token => {
-    if (token === "local-preview-player") return previewPlayer;
-    if (token === "local-other-player") return other;
-    if (token === "local-owner-player") return ownerId;
-    throw new ApiError(401, "sign_in_required");
-  },
 });
+const attachSession = localCosmeticsSessions(store, new Map([
+  ["Bearer local-preview-player", previewPlayer], ["Bearer local-other-player", other], ["Bearer local-owner-player", ownerId],
+]));
 const server = createServer(async (request, response) => {
   const url = new URL(request.url, "http://localhost");
+  await attachSession(request);
   if (!(await api.handle(request, response, url.pathname, url))) response.writeHead(404).end();
 });
 server.listen(serving ? 19192 : 0, host);

@@ -1,7 +1,7 @@
 import { AccountSkinPortrait } from "./SkinThumbnail";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "../services/invoke";
-import { CheckIcon as Check, CaretLeftIcon as ChevronLeft, ArrowsClockwiseIcon as RefreshCw, MagnifyingGlassIcon as Search, ShareNetworkIcon as Share2, ShieldCheckIcon as ShieldCheck, UserGearIcon as UserRoundCog, UsersIcon as UsersRound, XIcon as X } from "@phosphor-icons/react";
+import { CheckIcon as Check, CaretLeftIcon as ChevronLeft, ArrowsClockwiseIcon as RefreshCw, MagnifyingGlassIcon as Search, ShareNetworkIcon as Share2, ShieldCheckIcon as ShieldCheck, UserGearIcon as UserRoundCog, UsersIcon as UsersRound, XIcon as X } from "../launcher-icons";
 import "./share-instance.css";
 
 type ShareableInstance = { id: string; name: string; version: string; loader: string; icon?: string | null };

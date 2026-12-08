@@ -62,19 +62,87 @@
 .theme-preview svg { position: absolute; inset: 50% auto auto 50%; transform: translate(-50%, -50%); width: 18px; height: 18px; border-radius: 5px; background: var(--launcher-mark); color: var(--theme-on-accent, #121212); padding: 2px; }
 .setting-commit-slider { display: flex; align-items: center; gap: 16px; width: min(100%,420px); }
 .size-track { flex: 1; min-width: 55px; }
-.size-track input { display: block; appearance: none; width: 100%; height: 20px; margin: 0; padding: 0; cursor: pointer; background: transparent; }
-.size-track input::-webkit-slider-runnable-track { height: 5px; border-radius: 5px; background: linear-gradient(to right, var(--launcher-mark) var(--size-fill), var(--launcher-menu-line) var(--size-fill)); }
-.size-track input::-webkit-slider-thumb { -webkit-appearance: none; margin-top: -5px; width: 15px; height: 15px; border-radius: 50%; background: var(--text); }
 .size-track > div { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+
+.launcher-range {
+  --range-filled: color-mix(in srgb, var(--text) 26%, var(--range-surface, var(--desktop-canvas, var(--page))));
+  --range-track: color-mix(in srgb, var(--range-filled) 50%, black);
+  --range-paint: linear-gradient(to right, var(--range-filled) var(--range-progress), var(--range-track) var(--range-progress));
+  display: block;
+  appearance: none;
+  width: 100%;
+  height: 24px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.launcher-range::-webkit-slider-runnable-track {
+  height: var(--range-track-height, 10px);
+  border-radius: 2px;
+  background: var(--range-paint);
+}
+
+.launcher-range::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--range-thumb-width, 18px);
+  height: var(--range-thumb-height, 16px);
+  margin-top: calc((var(--range-track-height, 10px) - var(--range-thumb-height, 16px)) / 2);
+  border: 1px solid color-mix(in srgb, currentColor 65%, var(--range-track));
+  border-radius: 3px;
+  background: currentColor;
+}
+
+.launcher-range::-moz-range-track {
+  height: var(--range-track-height, 10px);
+  border-radius: 2px;
+  background: var(--range-paint);
+}
+
+.launcher-range::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--range-thumb-width, 18px);
+  height: var(--range-thumb-height, 16px);
+  border: 1px solid color-mix(in srgb, currentColor 65%, var(--range-track));
+  border-radius: 3px;
+  background: currentColor;
+}
+
+.launcher-range:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+.launcher-range:disabled { cursor: default; opacity: .5; }
 
 .setting-commit-slider .select-wrap { width: 89px; min-width: 0; }
 .desktop-redesign .setting-commit-slider .select-trigger { width: 100%; min-width: 0; }
 .spacing-choices { display: inline-flex; width: fit-content; border: 1px solid var(--launcher-menu-line); border-radius: 7px; padding: 2px; }
 .spacing-choices button { font: inherit; font-size: 13px; padding: 6px 12px; border: 0; background: transparent; border-radius: 5px; color: var(--muted); }
 .spacing-choices [aria-pressed="true"] { background: var(--desktop-selection); color: var(--text); }
-.appearance-extra { padding-top: 8px; }
-.appearance-extra > summary { list-style: none; color: var(--muted); }
+.appearance-extra { margin-top: 4px; }
+.desktop-redesign .appearance-extra > summary { display: flex; justify-content: space-between; min-height: 42px; padding: 6px 10px 6px 2px; list-style: none; color: var(--text); font-weight: 600; }
+.appearance-extra > summary svg { color: var(--muted); }
 .appearance-extra[open] > summary svg { rotate: 180deg; }
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-animations="on"]:not([data-performance="ultra"]) .appearance-extra > summary svg {
+    transition: rotate 180ms ease-in-out;
+  }
+}
+.appearance-extra[data-closing="true"] > summary svg { rotate: 0deg; }
+@keyframes settings-inline-reveal {
+  from { opacity: .65; translate: 0 -4px; }
+  to { opacity: 1; translate: 0 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-animations="on"]:not([data-performance="ultra"]) .settings-section:not([hidden])
+    :is(.settings-account-connect, .account-confirm-actions, .appearance-preset-editor, .snowfall-settings-panel) {
+    animation: settings-inline-reveal 200ms cubic-bezier(.22,.7,.25,1);
+  }
+  :root[data-animations="on"]:not([data-performance="ultra"]) :is(.settings-nav-group button, .settings-search-results button, .spacing-choices button) {
+    transition: background-color 150ms ease-out, color 150ms ease-out;
+  }
+}
 .settings-search-results button {
   display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px 8px; border: 0; border-bottom: 1px solid var(--desktop-line);
   background: transparent; color: var(--text); font: inherit; text-align: left;
@@ -101,7 +169,7 @@
   min-height: 34px; text-align: left; border: 0; border-radius: 5px; background: transparent; box-shadow: none;
   font: inherit; font-size: 14px; font-weight: 400; color: var(--text);
 }
-:root .select-menu.select-menu-portal > button.chosen, :root .select-menu.select-menu-portal > button:is(:hover,:focus-visible),
+:root .select-menu.select-menu-portal > button:is(:hover,:focus-visible),
 .account-menu-actions button:is(:hover,:focus-visible), .account-choices button:is(:hover,:focus-visible) { background: var(--launcher-menu-hover); }
 .select-menu > .chosen > svg:last-child, .picker-choices [aria-pressed="true"] > svg:last-child, .account-choices svg { margin-left: auto; color: var(--launcher-mark); flex: none; }
 .desktop-redesign .instance-workspace .instance-hero-actions .instance-more, .desktop-redesign .instance-workspace .content-row-actions .content-dots {
@@ -118,7 +186,7 @@
 .launcher-instance-picker label { flex: none; }
 .picker-choices { min-height: 0; overflow: auto; }
 .picker-choices button { display: flex; align-items: center; gap: 11px; width: 100%; padding: 7px; min-height: 48px; text-align: left; background: transparent; border: 0; border-radius: 5px; color: var(--text); }
-.picker-choices :is([aria-pressed="true"],button:hover,button:focus-visible) { background: var(--launcher-menu-hover); }
+.picker-choices button:is(:hover,:focus-visible) { background: var(--launcher-menu-hover); }
 .picker-choices img { flex: none; width: 34px; height: 34px; border-radius: 5px; object-fit: cover; }
 .picker-choices span { display: grid; min-width: 0; }
 .picker-choices b { font-size: 15px; overflow-wrap: anywhere; }
@@ -170,8 +238,30 @@
 .app-shell.desktop-redesign .rail-account .profile-popover > .profile-logout.undo-logout .undo-logout-label { font: 400 14px/1.35 var(--interface-font, "Segoe UI"), system-ui, sans-serif; }
 .app-shell.desktop-redesign .rail-account .profile-popover > .profile-popover-rule { height: 1px; margin: 5px 6px; background: var(--launcher-menu-line); }
 
-:root .appearance-preset-menu .appearance-preset-option.selected { background: var(--launcher-menu-hover); }
-:root .appearance-preset-pick[aria-pressed="true"] > svg { color: var(--launcher-mark); }
+/* Paint a saved preset's two actions on one continuous selected surface. */
+:root :is(
+  .select-menu.select-menu-portal > button[aria-pressed="true"],
+  .select-menu .picker-choices > button[aria-pressed="true"],
+  .appearance-preset-menu .appearance-preset-option.selected,
+  [role="menu"] > [role="menuitemradio"][aria-checked="true"]
+) {
+  background: var(--ceramic-accent-face);
+  color: var(--launcher-on-accent, var(--theme-on-accent));
+  box-shadow: var(--ceramic-action-depth) !important;
+}
+:root :is(.select-menu button[aria-pressed="true"], [role="menuitemradio"][aria-checked="true"]) :is(svg, small) { color: inherit; }
+:root .appearance-preset-option.selected > button { color: inherit; }
+:root .appearance-preset-option.selected .appearance-preset-action:is(:hover,:focus-visible) {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+:root :is(.select-menu button[aria-pressed="true"], .appearance-preset-option.selected > button, [role="menuitemradio"][aria-checked="true"]):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+}
+.select-menu button[aria-pressed="true"] :is(.accent-option i, .appearance-preset-swatch) {
+  outline: 1px solid color-mix(in srgb, currentColor 55%, transparent);
+  outline-offset: -1px;
+}
 
 /* Storage and account management share the same flat controls as the workspace. */
 .desktop-redesign .settings-action {
@@ -267,9 +357,6 @@
 
 .settings-nav-group { display: grid; gap: 2px; padding-bottom: 12px; }
 .settings-nav-group h2 { margin: 6px 9px 3px; font-size: 12px; font-weight: 600; color: var(--muted); }
-.desktop-redesign[data-settings-workspace] .settings-page:not(:has([data-settings-section="My Profile"]:not([hidden]))) {
-  width: min(100%, 760px); margin-inline: auto;
-}
 .desktop-redesign .appearance-group-heading {
   margin: 18px 0 0; padding: 0 2px 9px; border-bottom: 1px solid var(--desktop-line);
   font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: normal;

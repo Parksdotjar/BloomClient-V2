@@ -1,0 +1,7 @@
+# This is a Gradle generated file for dependency locking.
+# Manual edits can break the build and are not advised.
+# This file is expected to be part of source control.
+com.zigythebird.playeranim:PlayerAnimationLibCore:1.2.8+mc.26.1=includeInternal
+com.zigythebird.playeranim:PlayerAnimationLibFabric:1.2.8+mc.26.1=includeInternal
+net.fabricmc.fabric-api:fabric-api:0.145.1+26.1=includeInternal
+empty=

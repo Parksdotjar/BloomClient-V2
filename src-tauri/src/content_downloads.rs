@@ -2,6 +2,45 @@ use serde::Serialize;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{Emitter, Manager};
 
+#[derive(Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ReviewedFile {
+    pub version_id: String,
+    pub name: String,
+    pub size: u64,
+    pub sha512: Option<String>,
+}
+
+impl ReviewedFile {
+    pub fn verify(&self, version: &str, name: &str, size: u64, sha512: &str) -> Result<(), String> {
+        if self.version_id != version || self.name != name || self.size != size ||
+            !super::valid_pack_digest(sha512, 128) ||
+            self.sha512.as_ref().is_some_and(|expected| !expected.eq_ignore_ascii_case(sha512)) {
+            return Err("The catalog file changed. Refresh and review it again.".into());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod reviewed_file_tests {
+    use super::ReviewedFile;
+
+    #[test]
+    fn installation_uses_the_file_reviewed_in_the_catalog() {
+        let digest = "a1".repeat(64);
+        let file = ReviewedFile {
+            version_id: "reviewed".into(), name: "mod.jar".into(), size: 32,
+            sha512: Some(digest.to_uppercase()),
+        };
+        assert!(file.verify("reviewed", "mod.jar", 32, &digest).is_ok());
+        assert!(file.verify("newer", "mod.jar", 32, &digest).is_err());
+        assert!(file.verify("reviewed", "other.jar", 32, &digest).is_err());
+        assert!(file.verify("reviewed", "mod.jar", 31, &digest).is_err());
+        assert!(file.verify("reviewed", "mod.jar", 32, &"b1".repeat(64)).is_err());
+    }
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ContentDownload {
@@ -9,6 +48,8 @@ pub(crate) struct ContentDownload {
     pub instance_id: String,
     pub instance_name: String,
     pub project_id: String,
+    #[serde(skip)]
+    pub reviewed: Option<ReviewedFile>,
     pub category: String,
     pub title: String,
     pub version: String,
@@ -294,6 +335,7 @@ mod tests {
             instance_id: "same-instance".into(),
             instance_name: "SMP".into(),
             project_id: id.into(),
+            reviewed: None,
             category: "mods".into(),
             title: id.into(),
             version: "1".into(),
