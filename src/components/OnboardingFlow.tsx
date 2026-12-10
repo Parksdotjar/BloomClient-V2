@@ -1,4 +1,5 @@
 import { beginMicrosoftLogin, MICROSOFT_VERIFICATION_URL } from "../services/microsoft-login";
+import { copyAccountCode } from "../services/clipboard";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { invoke } from "../services/invoke";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -77,6 +78,7 @@ export function OnboardingFlow({
   const [code, setCode] = useState("");
   const verificationUrl = MICROSOFT_VERIFICATION_URL;
   const [copied, setCopied] = useState(false);
+  const [manualCode, setManualCode] = useState(false);
   const [copying, setCopying] = useState(false);
   const [profile, setProfile] = useState<OnboardingProfile | null>(null);
   const [error, setError] = useState("");
@@ -100,6 +102,7 @@ export function OnboardingFlow({
     setPhase("requesting");
     setCode("");
     setCopied(false);
+    setManualCode(false);
     setCopying(false);
     setProfile(null);
     setError("");
@@ -141,10 +144,10 @@ export function OnboardingFlow({
     if (!code || copying || copied) return;
     setCopying(true);
     try {
-      await invoke("copy_text_to_clipboard", { text: code });
+      await copyAccountCode(code);
       setCopied(true);
       setError("");
-    } catch (reason) { setError(String(reason)); }
+    } catch { setManualCode(true); setError("Couldn’t copy the code. Enter it manually on the Microsoft sign-in page, or try copying again."); }
     finally { setCopying(false); }
   };
 
@@ -228,15 +231,15 @@ export function OnboardingFlow({
           {phase === "authorize" && <div className="onboarding-step onboarding-authorize">
             <img className="onboarding-step-logo" src={new URL("delight-logo.png", document.baseURI).href} alt="" />
             <h1>Connect Microsoft</h1>
-            <div className={`onboarding-code-stack ${copied ? "copied" : ""}`}>
+            <div className={`onboarding-code-stack ${copied ? "copied" : manualCode ? "manual" : ""}`}>
               <button className="onboarding-code-card" disabled={copying || copied} onClick={() => void copyCode()} aria-label={`Copy Microsoft code ${code}`}>
                 {!copied && <small>{copying ? "Copying" : "Copy this code"}</small>}
                 <strong>{code}</strong>
                 {!copied && <span><Copy size={17} />{copying ? "Copying" : "Copy code"}</span>}
               </button>
-              <div className="onboarding-browser-reveal" aria-hidden={!copied}>
-                <button tabIndex={copied ? 0 : -1} onClick={() => void openMicrosoft()}>
-                  <span><b>Open Microsoft sign-in</b><small>microsoft.com/devicelogin</small></span>
+              <div className="onboarding-browser-reveal" inert={!copied && !manualCode} aria-hidden={!copied && !manualCode}>
+                <button tabIndex={copied || manualCode ? 0 : -1} onClick={() => void openMicrosoft()}>
+                  <span><b>Open Microsoft sign-in</b><small>microsoft.com/link</small></span>
                   <ExternalLink size={19} />
                 </button>
               </div>

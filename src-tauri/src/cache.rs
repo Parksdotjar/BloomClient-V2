@@ -269,6 +269,28 @@ fn owned_cache_root() -> Result<OwnedCacheRoot, String> {
     initialize_default_cache(settings.capacity_bytes)
 }
 
+// A purge inspects each storage root, including inactive legacy profiles. Never
+// adopt a directory or create a fresh cache just to delete it.
+#[cfg(windows)]
+pub(super) fn verified_external_cache(data: &Path) -> Result<Option<PathBuf>, String> {
+    let path = data.join("cache-settings.json");
+    if !path.try_exists().map_err(|e| e.to_string())? { return Ok(None); }
+    let settings: ClientCacheSettings = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
+        .map_err(|_| "Could not verify this profile's cache settings.")?;
+    let path = PathBuf::from(settings.directory);
+    let Some(ownership_id) = settings.ownership_id else {
+        // Historical custom caches had no ownership marker. They may be shared.
+        return Ok(None);
+    };
+    crate::account_purge::require_volume(&path)?;
+    if !path.try_exists().map_err(|e| e.to_string())? || path.canonicalize().map_err(|e| e.to_string())?.starts_with(data) {
+        return Ok(None);
+    }
+    let root = OwnedCacheRoot { path, ownership_id, capacity_bytes: settings.capacity_bytes };
+    validate_owned_cache_root(&root)?;
+    Ok(Some(root.path))
+}
+
 pub(super) fn cache_root() -> Result<PathBuf, String> {
     Ok(owned_cache_root()?.path)
 }

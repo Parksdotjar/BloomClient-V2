@@ -3,9 +3,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { createPortal } from "react-dom";
 import { ArrowsLeftRightIcon as ArrowRightLeft, CheckIcon as Check, CaretRightIcon as ChevronRight, CopyIcon as Copy, ArrowSquareOutIcon as ExternalLink, LinkIcon as Link2, UserCircleIcon as UserRound } from "../launcher-icons";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { invoke } from "../services/invoke";
 
-import { accountKey, readVisibility, setVisibility, visibility, websiteLinks } from "../services/account-panels";
+import { accountKey, issueWebsiteLinkCode, readVisibility, readWebsiteLink, setVisibility, visibility, websiteLinks } from "../services/account-panels";
+import { copyAccountCode } from "../services/clipboard";
 import { usePanel } from "../services/panel-cache";
 import { ChangedValue } from "./ChangedValue";
 
@@ -20,14 +20,12 @@ export function PlayerAccountActions({open, player, accounts, switching, onSwitc
   const key = accountKey(player);
   const loadVisibility = useCallback(() => readVisibility(player), [player]);
   const { value: hidden } = usePanel(visibility, key, loadVisibility);
-  const [code, setCode] = useState("");
+  const [issued, setIssued] = useState<{ code: string; expires: number } | null>(null);
+  const code = issued?.code;
   const [busy, setBusy] = useState(false);
-  const loadLink = useCallback(async () => {
-    const result = await invoke<{ linked: boolean }>("social_player_settings", { player, action: "linkStatus" });
-    if (typeof result?.linked !== "boolean") throw Error("Link status unavailable");
-    return result.linked;
-  }, [player]);
-  const { value: linked, retry: checkLink } = usePanel(websiteLinks, panel === "link" ? key : null, loadLink);
+  const loadLink = useCallback(() => readWebsiteLink(player), [player]);
+  const { value: linked, error: linkError, busy: checkingLink, retry: checkLink } = usePanel(websiteLinks, open ? key : null, loadLink);
+  const [actionError, setActionError] = useState("");
   const [copied, setCopied] = useState(false);
   const anchor = useRef<HTMLButtonElement | null>(null);
   const popup = useRef<HTMLDivElement>(null);
@@ -53,15 +51,15 @@ export function PlayerAccountActions({open, player, accounts, switching, onSwitc
   }, [panel]);
 
   useEffect(() => {
-    if (!code) return;
-    const timer = setTimeout(() => setCode(""), 300000);
+    if (!issued) return;
+    const timer = setTimeout(() => setIssued(null), Math.max(0, issued.expires - Date.now()));
     return () => clearTimeout(timer);
-  }, [code]);
+  }, [issued]);
 
   useEffect(() => {
-    if (linked) setCode("");
+    if (linked) setIssued(null);
     if (!code || linked || panel !== "link") return;
-    const timer = window.setInterval(checkLink, 4000);
+    const timer = window.setInterval(() => { if (!document.hidden && document.hasFocus()) checkLink(); }, 4000);
     return () => window.clearInterval(timer);
   }, [panel, linked, code, checkLink]);
 
@@ -72,17 +70,47 @@ export function PlayerAccountActions({open, player, accounts, switching, onSwitc
   }
   function row(id: Panel, icon: ReactNode, label: ReactNode) {
     return <button role="menuitem" aria-haspopup="menu" aria-expanded={panel === id}
-      onClick={event => { anchor.current = event.currentTarget; setPanel(panel === id ? null : id); }}>
+      onClick={event => { anchor.current = event.currentTarget; setActionError(""); setPanel(panel === id ? null : id); }}>
       {icon}<span>{label}</span><ChevronRight size={14}/></button>;
   }
   const status = hidden === undefined ? "Player status" : hidden ? "Invisible" : "Online";
+  const linkLabel = linked === true ? "Account linked" : linked === false ? "Link website account" : "Website account";
+  async function linkAction() {
+    setBusy(true);
+    setActionError("");
+    try {
+      // A second device or browser may have linked since the flyout opened.
+      const current = await readWebsiteLink(player);
+      websiteLinks.set(key, current);
+      if (current) return;
+      if (issued && issued.expires > Date.now()) {
+        await copyAccountCode(issued.code);
+        setCopied(true);
+        return;
+      }
+      const requestedAt = Date.now();
+      const result = await issueWebsiteLinkCode(player);
+      if (result?.linked === true) { websiteLinks.set(key, true); return; }
+      if (typeof result?.code !== "string" || !/^\d{8}$/.test(result.code)) throw Error("Delight could not issue a link code. Try again.");
+      setIssued({ code: result.code, expires: requestedAt + 300_000 });
+      setCopied(false);
+    } catch (cause) {
+      setActionError(String(cause));
+      checkLink();
+    } finally { setBusy(false); }
+  }
+  async function openLinkPage() {
+    const url = new URL("/link-player/", import.meta.env.VITE_PLAYER_LINK_LOCAL === "1" ? "http://127.0.0.1:4176" : "https://delightproductions.org");
+    url.searchParams.set("player", accountKey(player).replace(/^(........)(....)(....)(....)(............)$/, "$1-$2-$3-$4-$5"));
+    await openUrl(url.href);
+  }
   return <div className="account-menu-actions rail-player-rows">
     {row("status", <ChangedValue identity={hidden === undefined ? undefined : status}><i className={`social-status-dot ${hidden === false ? "online" : ""}`}/></ChangedValue>, <ChangedValue identity={hidden === undefined ? undefined : status}>{status}</ChangedValue>)}
-    {row("link", <Link2 size={16}/>, "Link website account")}
+    {row("link", linked ? <Check size={16}/> : <Link2 size={16}/>, linkLabel)}
     <button role="menuitem" onClick={onSettings}><UserRound size={16}/><span>Account settings</span></button>
     {row("switch", <ArrowRightLeft size={16}/>, "Switch account")}
-    {open && panel && createPortal(<div ref={popup} className="account-menu-actions rail-player-flyout" role="menu"
-      aria-label={{status:"Player status",link:"Link website account",switch:"Switch account"}[panel]}
+    {open && panel && createPortal(<div ref={popup} className="account-menu-actions rail-player-flyout" role="menu" data-panel={panel}
+      aria-label={{status:"Player status",link:"Website account",switch:"Switch account"}[panel]}
       onClick={e => e.stopPropagation()} onKeyDown={e => {
         if (["Escape","ArrowLeft"].includes(e.key)) { e.stopPropagation(); e.preventDefault(); close(); }
         if (["ArrowDown","ArrowUp","Home","End"].includes(e.key)) {
@@ -99,13 +127,15 @@ export function PlayerAccountActions({open, player, accounts, switching, onSwitc
       {panel === "switch" && accounts.map(account => <button key={account.id} role="menuitemradio" aria-checked={account.id === player}
         disabled={switching || account.id === player} onClick={() => onSwitch(account)}><AccountSkinPortrait accountId={account.id}/>{account.name}{account.id === player && <Check size={14}/>}</button>)}
       {panel === "link" && linked && <div className="rail-link-code" role="status"><span><Check size={15} aria-hidden="true" /> Account linked</span></div>}
-      {panel === "link" && !linked && <>
+      {panel === "link" && linked === undefined && <>
+        <div className="rail-link-code" role="status"><span>{linkError ? (linkError.includes("device_approval_required") ? "Approve this device in Friends to check the link." : "Couldn’t check the website link.") : "Checking website link…"}</span></div>
+        {linkError && <button role="menuitem" onClick={checkLink}>Retry</button>}
+      </>}
+      {panel === "link" && linked === false && <>
         {code ? <div className="rail-link-code"><code>{code.slice(0,4)} {code.slice(4)}</code><small>Expires in 5 minutes</small></div> : null}
-        <button role="menuitem" disabled={busy} onClick={() => void act(async () => {
-          if (code) { await navigator.clipboard.writeText(code); setCopied(true); }
-          else { const result = await invoke<{code:string}>("social_player_settings", {player,action:"linkCode"}); setCode(result.code); setCopied(false); }
-        })}>{code ? <Copy size={16}/> : <Link2 size={16}/>} {code ? copied ? "Copied" : "Copy code" : "Get link code"}</button>
-        <button role="menuitem" onClick={() => void act(() => openUrl(import.meta.env.VITE_PLAYER_LINK_LOCAL === "1" ? "http://127.0.0.1:4176/link-player/" : "https://delightproductions.org/link-player/"))}><ExternalLink size={16}/>Open linking page</button>
+        <button role="menuitem" disabled={busy || checkingLink} onClick={() => void linkAction()}>{code ? <Copy size={16}/> : <Link2 size={16}/>} {code ? copied ? "Copied" : "Copy code" : "Get link code"}</button>
+        <button role="menuitem" onClick={() => void act(openLinkPage)}><ExternalLink size={16}/>Open linking page</button>
+        {actionError && <div className="rail-link-code" role="alert">{actionError}</div>}
       </>}
     </div>, document.body)}
   </div>;

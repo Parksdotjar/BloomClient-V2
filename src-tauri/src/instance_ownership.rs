@@ -341,6 +341,40 @@ pub(crate) fn forget(data_root: &Path, instance_id: &str) -> Result<(), String> 
     }
 }
 
+#[cfg(windows)]
+pub(crate) fn purge_candidates(data: &Path) -> Result<Vec<(String, PathBuf)>, String> {
+    #[derive(Deserialize)]
+    struct Record { id: String, directory: PathBuf }
+    let mut candidates = Vec::new();
+    // Include incomplete/hidden installs with a durable ownership record even
+    // if publication of their library listing was interrupted.
+    for (folder, owned) in [("instances", false), (OWNERSHIP_DIRECTORY, true)] {
+        let directory = data.join(folder);
+        if !directory.try_exists().map_err(|e| e.to_string())? { continue; }
+        ordinary_directory(&directory, "The instance registry must be an ordinary folder.")?;
+        for item in fs::read_dir(&directory).map_err(|e| e.to_string())? {
+            let path = item.map_err(|e| e.to_string())?.path();
+            if path.extension() != Some("json".as_ref()) { continue; }
+            let (id, target) = if owned {
+                let owner = read_ownership(&path)?.ok_or("The instance ownership record disappeared.")?;
+                let target = owner.root.join(&owner.instance_id);
+                (owner.instance_id, target)
+            } else {
+                let record: Record = read_json(&path, "instance registry record")?.ok_or("The instance record disappeared.")?;
+                (record.id, record.directory)
+            };
+            instance_actions::validate_id(&id)?;
+            if path.file_stem() != Some(id.as_ref()) || !target.is_absolute() {
+                return Err(format!("Could not verify the location of instance {id}."));
+            }
+            candidates.push((id,target));
+        }
+    }
+    candidates.sort();
+    candidates.dedup();
+    Ok(candidates)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

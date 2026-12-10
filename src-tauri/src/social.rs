@@ -1,3 +1,5 @@
+#[cfg(windows)]
+pub(super) mod purge;
 pub(crate) mod partner;
 use std::{
     collections::HashMap,
@@ -56,6 +58,8 @@ fn auth_runtime() -> &'static Mutex<AuthRuntime> {
 
 static SOCIAL_VAULT_IO: OnceLock<Mutex<()>> = OnceLock::new();
 static SOCIAL_CREDENTIAL_IO: OnceLock<Mutex<()>> = OnceLock::new();
+// A player can complete one Minecraft session-server join at a time.
+static PLAYER_PROOF_IO: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 fn social_credential_io() -> &'static Mutex<()> {
     SOCIAL_CREDENTIAL_IO.get_or_init(|| Mutex::new(()))
 }
@@ -1426,6 +1430,12 @@ pub async fn social_approve_pairing(request: String) -> Result<String, String> {
 
 #[tauri::command]
 pub async fn social_session_state(device_approval: Option<String>) -> Result<SocialSessionState, String> {
+    #[cfg(windows)]
+    let _registration = crate::account_purge::REGISTRATION.read().await;
+    #[cfg(windows)]
+    if crate::account_purge::pending() {
+        return Err("Account deletion is pending. Finish it before reconnecting.".into());
+    }
     let Some(stored) = super::saved_session() else {
         return Ok(SocialSessionState { signed_in: false, user: None, needs_username: false });
     };
@@ -1435,11 +1445,10 @@ pub async fn social_session_state(device_approval: Option<String>) -> Result<Soc
         let state=player_task(restore_session).await.map_err(|e|e.to_string())??;
         if state.signed_in && state.user.as_ref().is_some_and(|u|u.id==expected) { return Ok(state); }
     }
+    let _proof = PLAYER_PROOF_IO.lock().await;
+    if selected_player().as_ref() != Some(&expected) { return Err("Minecraft account changed.".into()); }
     let session = super::launch_session(&stored).await?;
     if Uuid::parse_str(&session.uuid).ok().map(|id| id.to_string()).as_ref()!=Some(&expected) {return Err("Minecraft account changed.".into());}
-    if stored.refresh_token != session.refresh_token && selected_player().as_ref()==Some(&expected) {
-        super::save_account_session(&session,false)?;
-    }
     player_task(move || {
         if active_profile().as_ref()!=Some(&expected) {return Err("Minecraft account changed.".into());}
         let _vault=social_vault_io().lock().map_err(|_| "Friends is busy.")?;
@@ -1472,8 +1481,10 @@ pub async fn social_session_state(device_approval: Option<String>) -> Result<Soc
         if bundle.user.as_ref().map(|u|u.id.as_str()) != Some(expected.as_str()){return Err("Unexpected Minecraft player.".into());}
         save_tokens(&bundle)?;
         let mut vault=load_vault()?;vault.profile=bundle.user.clone();save_vault(&vault)?;
-        drop(_guard);drop(_vault);
-        upload_prekeys()?;
+        drop(_guard);
+        if let Err(error) = upload_prekeys() {
+            eprintln!("[Delight Social] signed in, but prekey upload will retry later: {error}");
+        }
         Ok(SocialSessionState{signed_in:true,user:bundle.user,needs_username:false})
     }).await.map_err(|e|e.to_string())?
 }
@@ -1534,13 +1545,45 @@ pub async fn social_party(player: String, change: Option<serde_json::Value>) -> 
 #[tauri::command]
 pub async fn social_player_settings(player: String, action: String, hidden: Option<bool>) -> Result<serde_json::Value,String> {
     let player = Uuid::parse_str(&player).map_err(|_| "Invalid Minecraft player.")?.to_string();
+    if matches!(action.as_str(), "accountStatus" | "accountLinkCode") {
+        #[cfg(windows)]
+        let _registration = crate::account_purge::REGISTRATION.read().await;
+        #[cfg(windows)]
+        if crate::account_purge::pending() {
+            return Err("Account deletion is pending. Finish it before reconnecting.".into());
+        }
+        let _proof = PLAYER_PROOF_IO.lock().await;
+        let stored = super::saved_session().ok_or("Sign in to Minecraft to check this account.")?;
+        if !super::microsoft_auth::same_uuid(&stored.uuid, &player) { return Err("Minecraft account changed.".into()); }
+        let session = super::launch_session(&stored).await?;
+        return player_task(move || {
+            if selected_player().as_ref() != Some(&player) { return Err("Minecraft account changed.".into()); }
+            let client = http_client()?;
+            let endpoint = format!("{}/native/account-panel",social_endpoint());
+            let action = if action == "accountStatus" { "status" } else { "linkCode" };
+            let post = |url: &str, body| -> Result<serde_json::Value,String> {
+                let response = client.post(url).json(&body).send().map_err(|_| "Couldn’t reach the Delight account service.")?;
+                match response.status().as_u16() {
+                    200 | 201 => super::bounded_blocking_json(response, 8192),
+                    404 => Err("Approve this device in Friends to check this account.".into()),
+                    429 => Err("Too many attempts. Please try again later.".into()),
+                    _ => Err("Couldn’t verify this Minecraft account. Try again.".into()),
+                }
+            };
+            let challenge = post(&format!("{endpoint}/challenge"),serde_json::json!({"profileId":player,"action":action}))?;
+            let server = challenge["serverId"].as_str().ok_or("Invalid account challenge.")?;
+            super::join_minecraft_challenge_blocking(&session,server)?;
+            if selected_player().as_ref() != Some(&player) { return Err("Minecraft account changed.".into()); }
+            post(&endpoint,serde_json::json!({"serverId":server,"profileName":session.username,"action":action}))
+        }).await.map_err(|e|e.to_string())?;
+    }
     player_task(move || {
         if active_profile().as_ref()!=Some(&player){return Err("Minecraft account changed.".into());}
         match action.as_str() {
             "visibility" => request(reqwest::Method::GET,"/me/visibility",None),
             "setVisibility" => request(reqwest::Method::PUT,"/me/visibility",Some(serde_json::json!({"hidden":hidden}))),
             "linkStatus" => request(reqwest::Method::GET,"/me/link-status",None),
-            "linkCode" => request(reqwest::Method::POST,"/me/link-code",None),
+            "linkCode" => request(reqwest::Method::POST,"/me/link-code?checkLink=1",None),
             _ => Err("Unknown player setting.".into()),
         }
     }).await.map_err(|e|e.to_string())?

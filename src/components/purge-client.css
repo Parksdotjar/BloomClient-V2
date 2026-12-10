@@ -1,0 +1,19 @@
+.purge-dialog {
+  margin: auto;
+  width: min(420px, calc(100vw - 40px));
+  max-height: calc(100vh - 40px);
+  overflow: auto;
+  padding: 22px;
+  color: var(--text);
+  background: var(--panel, #202020);
+  border: 1px solid var(--border, #555);
+  border-radius: 14px;
+}
+.purge-dialog::backdrop { background: rgb(0 0 0 / 55%); backdrop-filter: blur(8px); }
+.purge-dialog h2 { margin: 0 0 12px; font-size: 18px; }
+.purge-dialog p { margin: 0 0 12px; font-size: 13px; line-height: 1.5; }
+.purge-dialog label { display: block; margin: 16px 0 6px; font-size: 13px; }
+.purge-dialog input { box-sizing: border-box; width: 100%; padding: 8px; color: inherit; background: var(--page); border: 1px solid var(--border); border-radius: 7px; }
+.purge-dialog :focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.purge-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.purge-dialog [role="status"], .purge-dialog [role="alert"] { margin-top: 12px; }

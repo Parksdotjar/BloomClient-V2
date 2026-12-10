@@ -1,6 +1,6 @@
 import { beginMicrosoftLogin, MICROSOFT_VERIFICATION_URL } from "./services/microsoft-login";
 import { usePartyInviteIsland } from "./services/use-party-invite-island";
-import { copyTextWithFeedback } from "./services/clipboard";
+import { copyAccountCode, copyTextWithFeedback } from "./services/clipboard";
 import type { IslandFeedback } from "./components/DesktopNotificationCenter";
 import { captureAppearance, normalizeIslandColor } from "./services/appearance-presets";
 import { SegmentedControl } from "./components/SegmentedControl";
@@ -61,6 +61,7 @@ import { accentPresets, normalizeAccent, type AccentPreferences } from "./servic
 import { accountKey, accountSession, forgetAccountPanels, readRole, readVisibility, roles, visibility } from "./services/account-panels";
 import { panelCache, usePanel } from "./services/panel-cache";
 import { AccountRole } from "./components/AccountRole";
+import { PurgeClient } from "./components/PurgeClient";
 import { ChangedValue } from "./components/ChangedValue";
 import { AccountSkinPortrait } from "./components/SkinThumbnail";
 import { SettingsRow } from "./components/SettingsRow";
@@ -913,24 +914,26 @@ function SignInPanel({
   signedIn.current = onSignedIn;
   const [copied, setCopied] = useState(false);
   const [handoffReady, setHandoffReady] = useState(false);
+  const [actionError, setActionError] = useState("");
   const [status, setStatus] = useState("Requesting a Microsoft sign-in code…");
   const [code, setCode] = useState("");
   const verificationUri = MICROSOFT_VERIFICATION_URL;
   const copyCode = async () => {
     if (!code) return;
-    try { await copyTextWithFeedback(code); }
-    catch { setStatus("Could not copy the code. Select it and copy manually."); return; }
+    try { await copyAccountCode(code); }
+    catch { setActionError("Couldn’t copy the code. Enter it manually on the Microsoft sign-in page, or try copying again."); setHandoffReady(true); return; }
+    setActionError("");
     setHandoffReady(true);
     setCopied(true);
   };
   const startMicrosoftLogin = () => {
     cancelLogin.current?.();
-    setCode(""); setCopied(false); setHandoffReady(false);
+    setCode(""); setCopied(false); setHandoffReady(false); setActionError("");
     setStatus("Requesting a Microsoft sign-in code…");
     cancelLogin.current = beginMicrosoftLogin(device => {
       setCode(device.user_code);
       setStatus("Code ready. Copy it, then open Microsoft sign-in below.");
-    }, profile => signedIn.current(profile), setStatus);
+    }, profile => signedIn.current(profile), message => { setCode(""); setHandoffReady(false); setActionError(""); setStatus(message); });
   };
   useEffect(() => {
     if (!open) return;
@@ -938,13 +941,18 @@ function SignInPanel({
     return () => { cancelLogin.current?.(); cancelLogin.current = null; };
   }, [open]);
   const hasError = !status.startsWith("Requesting") && !status.startsWith("Code ready");
+  async function openMicrosoft() {
+    try { await openUrl(verificationUri); }
+    catch { setActionError("Couldn’t open your browser. Open microsoft.com/link and enter the code."); }
+  }
   if (variant === "inline") return <section className="account-signin" role="group" aria-label="Microsoft sign-in">
     <b>{reconnecting ? "Reconnect your Microsoft account" : "Microsoft sign-in"}</b>
     {reconnecting && <p>Delight Client now uses its own Microsoft authentication application. Reconnect your account to continue playing. Your instances, settings, and account preferences will remain unchanged.</p>}
     <p role="status">{status}</p>
+    {actionError && <p role="alert">{actionError}</p>}
     {code && !hasError && <div className="account-device-actions"><code>{code}</code>
       <button className="settings-action" disabled={copied} onClick={copyCode}>{copied ? <Check size={15}/> : <Clipboard size={15}/>}{copied ? "Copied" : "Copy code"}</button>
-      <button className="settings-action" disabled={!handoffReady} onClick={() => void openUrl(verificationUri)}><ExternalLink size={15}/>Open Microsoft sign-in</button>
+      <button className="settings-action" disabled={!handoffReady} onClick={() => void openMicrosoft()}><ExternalLink size={15}/>Open Microsoft sign-in</button>
     </div>}
     {hasError && <button className="settings-action" onClick={() => { setCode(""); setCopied(false); setHandoffReady(false); setStatus("Requesting a Microsoft sign-in code…"); void startMicrosoftLogin(); }}>Try again</button>}
   </section>;
@@ -956,13 +964,14 @@ function SignInPanel({
           <div><b>{copied ? "Copied" : code ? "Copy code" : hasError ? "Code unavailable" : "Getting code"}</b></div>
           <code>{code || "••••••••"}</code>
         </button>
-        <button className="signin-open-action" role="menuitem" tabIndex={open && handoffReady ? 0 : -1} disabled={!handoffReady} onClick={() => openUrl(verificationUri)}>
+        <button className="signin-open-action" role="menuitem" tabIndex={open && handoffReady ? 0 : -1} disabled={!handoffReady} onClick={() => void openMicrosoft()}>
           <span><ExternalLink size={17} /></span>
           <div><b>Open Microsoft sign-in</b></div>
           <ChevronRight size={16} aria-hidden="true" />
         </button>
         {hasError && <button role="menuitem" onClick={startMicrosoftLogin}><span><RefreshCw size={17}/></span><div><b>Try again</b></div></button>}
         {hasError && <p role="alert">{status}</p>}
+        {actionError && <p role="alert">{actionError}</p>}
         {onSettings && <button role="menuitem" aria-label="Client settings" tabIndex={open ? 0 : -1} onClick={onSettings}>
           <span><SettingsIcon size={17} /></span><div><b>Client settings</b></div><ChevronRight size={16} aria-hidden="true" />
         </button>}
@@ -1587,6 +1596,7 @@ function SettingsPage({
                   Reset settings
                 </button>
               </SettingsRow>
+              <PurgeClient player={profile} />
             </SettingsGroup>
           </div>
         </div>
@@ -3498,7 +3508,9 @@ export function App() {
     const close = () => { setProfileMenuOpen(false); setSignInOpen(false); };
     // Microsoft opens in the system browser. Losing window focus is a handoff,
     // not cancellation; explicit Escape/outside dismissal still ends sign-in.
-    const blur = () => { setProfileMenuOpen(false); };
+    const blur = () => {
+      if (!document.querySelector('.rail-player-flyout[data-panel="link"]')) setProfileMenuOpen(false);
+    };
     const outside = (event: Event) => {
       const target = event.target;
       if (target instanceof Element && !accountIsland.current?.contains(target) && !target.closest(".rail-player-flyout")) close();

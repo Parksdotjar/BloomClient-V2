@@ -33,8 +33,8 @@ export function AccountRole({ accountId, compact = false }: { accountId: string;
     prompt.current?.showModal();
   }
 
-  if (!profile) return compact || !failed ? null : <div className="profile-role-line">
-    <span>Account role unavailable</span><button className="settings-action" onClick={retry}>Retry</button>
+  if (!profile || failed) return compact || !failed ? null : <div className="profile-role-line">
+    <span>{failed.includes("device_approval_required") ? "Approve this device in Friends to check your role." : "Account role unavailable"}</span><button className="settings-action" onClick={retry}>Retry</button>
   </div>;
   const partner = profile.role === "Partner";
   const art = backgrounds.has(profile.background) ? profile.background : partner ? "aurora" : "slate";
@@ -45,6 +45,7 @@ export function AccountRole({ accountId, compact = false }: { accountId: string;
   return <section className="profile-role-section" aria-label="Account role"><div className="profile-role-line">
     <div><small>Account role</small>{badge}</div>
     {partner && profile.canOpenStudio && <button type="button" className="settings-action" disabled={opening} onClick={ask}>Partner dashboard <span aria-hidden="true">↗</span></button>}
+    {partner && profile.needsDeviceApproval && <span>Approve this device in Friends to open Partner Studio.</span>}
   </div>
   {error && !prompt.current?.open && <p role="alert">{error}</p>}
   <dialog ref={prompt} className="partner-window-prompt" aria-labelledby="partner-window-title">

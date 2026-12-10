@@ -29,7 +29,7 @@ try {
             window.failLogin = () => reject("Microsoft rejected the Delight application configuration. Check public client flows.");
           });
           case "cancel_microsoft_login": return;
-          case "copy_text_to_clipboard": return;
+          case "copy_text_to_clipboard": if (window.clipboardBusy) throw Error("Clipboard unavailable"); return;
           case "plugin:opener|open_url": window.dispatchEvent(new Event("blur")); return;
           case "get_content_download_queue": return { revision: 0, tasks: [] };
           case "get_minecraft_launch_status": return { state: "idle", progress: 0, message: "" };
@@ -82,7 +82,11 @@ try {
   await page.goto(origin + "/?signed-out");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   const drawer = page.getByRole("menu", { name: "Microsoft sign-in", exact: true });
+  await page.evaluate(() => { window.clipboardBusy = true; });
   await drawer.getByRole("menuitem", { name: /Copy code/ }).click();
+  await drawer.getByRole("alert").getByText(/Enter it manually/).waitFor();
+  await drawer.getByText("TEST1234",{exact:true}).waitFor();
+  assert.equal(await drawer.getByRole("menuitem",{name:"Try again",exact:true}).count(),0);
   await drawer.getByRole("menuitem", { name: "Open Microsoft sign-in", exact: true }).click();
   await drawer.waitFor({ state: "visible" });
   assert.equal(await page.evaluate(() => window.calls.filter(call => call.cmd === "cancel_microsoft_login").length), 0, "Browser handoff must not cancel the guest drawer");
