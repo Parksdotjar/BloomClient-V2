@@ -1,4 +1,5 @@
 mod account_credentials;
+mod account_purge;
 mod microsoft_auth;
 #[cfg(all(test, windows))]
 mod microsoft_auth_live;
@@ -5085,6 +5086,8 @@ fn repair_minecraft_installation(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(windows)]
+    if account_purge::handle_startup() { return; }
     let builder = tauri::Builder::default();
     #[cfg(all(desktop, not(feature = "local-cosmetics-test")))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -5153,6 +5156,8 @@ pub fn run() {
             social::partner::partner_request,
             eyedropper::capture_picker_view,
             greet,
+            account_purge::purge_client,
+            account_purge::cancel_client_purge,
             screenshots::list_screenshots,
             screenshots::screenshot_action,
             screenshots::save_screenshot_comparison,

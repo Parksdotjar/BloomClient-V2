@@ -30,7 +30,7 @@ try {
             case "complete_microsoft_login": return new Promise(resolve => {
               window.finishLogin = () => { active = { id: "fixture", name: "Fixture" }; resolve(active); };
             });
-            case "copy_text_to_clipboard": return true;
+            case "copy_text_to_clipboard": if (window.clipboardBusy) throw Error("Clipboard busy"); return true;
             case "list_instances": return [];
             default: throw new Error("Unavailable in onboarding fixture");
           }
@@ -84,7 +84,11 @@ try {
       await button("Connect Microsoft").click();
       const card = button(/Copy Microsoft code/);
       assert.equal(await card.evaluate(el => getComputedStyle(el).borderTopLeftRadius === getComputedStyle(el.parentElement).borderTopLeftRadius), true);
+      await page.evaluate(() => { window.clipboardBusy = true; });
       await card.click();
+      await page.getByRole("alert").getByText(/Enter it manually/).waitFor();
+      assert.equal(await card.isEnabled(),true);
+      await page.evaluate(() => { window.clipboardBusy = false; });
       assert.notEqual(await page.evaluate(()=>localStorage.getItem("bloom-onboarding-complete-v1")),"complete");
       assert.deepEqual(await page.evaluate(()=>window.calls.filter(x=>x.cmd==="request_microsoft_device_code").map(x=>x.args)),[{}]);
       assert.deepEqual(await page.evaluate(()=>window.calls.filter(x=>x.cmd==="complete_microsoft_login").map(x=>x.args)),[{attemptId:"fixture-1"}]);

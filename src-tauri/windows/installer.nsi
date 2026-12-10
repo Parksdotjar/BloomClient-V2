@@ -74,6 +74,7 @@ ${StrLoc}
 
 Var PassiveMode
 Var UpdateMode
+Var ConfirmedPurge
 Var NoShortcutMode
 Var WixMode
 Var OldMainBinaryName
@@ -698,6 +699,7 @@ Section Install
 
   ; Save current MAINBINARYNAME for future updates
   WriteRegStr SHCTX "${UNINSTKEY}" "MainBinaryName" "${MAINBINARYNAME}.exe"
+  WriteRegStr SHCTX "${UNINSTKEY}" "DelightPurgeProtocol" "1"
 
   ; Registry information for add/remove programs
   WriteRegStr SHCTX "${UNINSTKEY}" "DisplayName" "${PRODUCTNAME}"
@@ -781,11 +783,35 @@ Section Uninstall
     !insertmacro NSIS_HOOK_PREUNINSTALL
   !endif
 
-  !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  ; The installed launcher verifies a confirmed remote receipt and the saved
+  ; identities of its data folders before the ordinary uninstall proceeds.
+  ClearErrors
+  ${GetOptions} $CMDLINE "/DELIGHTPURGE=" $R6
+  ${IfNot} ${Errors}
+    ; Only the verified Rust plan may recursively remove profile data in purge mode.
+    StrCpy $DeleteAppDataCheckboxState 0
+    ClearErrors
+    ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --complete-account-purge $R6' $R7
+    ${If} ${Errors}
+    ${OrIf} $R7 != 0
+      SetErrorLevel 1
+      Abort
+    ${EndIf}
+    StrCpy $ConfirmedPurge 1
+  ${Else}
+    !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  ${EndIf}
 
   ; Delete the app directory and its content from disk
   ; Copy main executable
   Delete "$INSTDIR\${MAINBINARYNAME}.exe"
+  ${If} $ConfirmedPurge = 1
+    IfFileExists "$INSTDIR\${MAINBINARYNAME}.exe" 0 purge_binary_removed
+      MessageBox MB_OK|MB_ICONSTOP "Windows could not remove Delight. Close the program and reopen it to finish removal."
+      SetErrorLevel 1
+      Abort
+    purge_binary_removed:
+  ${EndIf}
 
   ; Delete resources
   {{#each resources}}
@@ -883,6 +909,28 @@ Section Uninstall
     SetShellVarContext current
     RmDir /r "$APPDATA\${BUNDLEID}"
     RmDir /r "$LOCALAPPDATA\${BUNDLEID}"
+  ${EndIf}
+
+  ${If} $ConfirmedPurge = 1
+    DeleteRegKey SHCTX "${MANUPRODUCTKEY}"
+    DeleteRegKey /ifempty SHCTX "${MANUKEY}"
+    SetShellVarContext current
+    ; keyring 3's Windows backend uses a generic "<user>.<service>" target.
+    System::Call 'advapi32::CredDeleteW(w "receipt-v1.Delight Account Removal", i 1, i 0)i.r0 ?e'
+    Pop $1
+    ${If} $0 = 0
+    ${AndIf} $1 != 1168 ; ERROR_NOT_FOUND is an already cleared receipt
+      MessageBox MB_OK|MB_ICONSTOP "Windows could not clear the account removal receipt. Reinstall Delight to retry cleanup."
+      SetErrorLevel 1
+      Abort
+    ${EndIf}
+    ClearErrors
+    Delete "$LOCALAPPDATA\dev.bloomclient.account-removal-v1.json"
+    ${If} ${Errors}
+      MessageBox MB_OK|MB_ICONSTOP "Windows could not clear the account removal plan. Reinstall Delight to retry cleanup."
+      SetErrorLevel 1
+      Abort
+    ${EndIf}
   ${EndIf}
 
   !ifmacrodef NSIS_HOOK_POSTUNINSTALL

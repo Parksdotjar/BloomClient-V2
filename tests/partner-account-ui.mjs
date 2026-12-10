@@ -36,6 +36,7 @@ try {
         if (cmd === "get_minecraft_skin") return skin;
         if (cmd === "get_minecraft_wardrobe") return { currentSkin:null, capes:[], skins:[] };
         if (cmd === "get_saved_minecraft_profile") return active;
+        if (cmd === "social_session_state") return {signedIn:true,user:{id:active.id}};
         if (cmd === "list_minecraft_accounts") return { activeId: active.id, accounts:[player,other] };
         if (cmd === "switch_minecraft_account") return active=[player,other].find(p=>p.id===args.accountId);
         if(cmd==="social_player_settings"&&args.action==="visibility"){

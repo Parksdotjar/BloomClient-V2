@@ -1,6 +1,7 @@
 import { AccountSkinPortrait } from "./SkinThumbnail";
 import { SocialPlay, type PlayLauncher } from "./SocialPlay";
 import { copyTextWithFeedback } from "../services/clipboard";
+import { deviceApproved } from "../services/account-panels";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fitFloatingMenu } from "../services/menu-position";
 import { createPortal } from "react-dom";
@@ -485,7 +486,9 @@ function DevicePairing({ trusted, onConnected }: { trusted: boolean; onConnected
     setOutput("");
     try {
       if (action === "connect") {
-        await invoke("social_session_state", { deviceApproval: input.trim() });
+        const state = await invoke<SessionState>("social_session_state", { deviceApproval: input.trim() });
+        if (!state?.signedIn || !state.user?.id) throw Error("Delight could not confirm this device.");
+        deviceApproved(state.user.id);
         onConnected?.();
       } else {
         setOutput(action === "request" ? await invoke<string>("social_pairing_request")
