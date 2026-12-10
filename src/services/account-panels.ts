@@ -20,7 +20,10 @@ export function accountSession(id: string) {
   const key = accountKey(id);
   const current = sessions.get(key);
   if (current) return current;
-  const ready = invoke("social_session_state").then(() => {}).catch(cause => {
+  const ready = invoke<{ signedIn: boolean; user: { id: string } | null }>("social_session_state").then(state => {
+    if (!state?.signedIn) throw Error("Sign in to your Delight account first.");
+    if (typeof state.user?.id !== "string" || accountKey(state.user.id) !== key) throw Error("Minecraft account changed.");
+  }).catch(cause => {
     if (sessions.get(key) === ready) sessions.delete(key);
     throw cause;
   });
