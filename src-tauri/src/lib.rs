@@ -818,6 +818,8 @@ struct MinecraftAccountList {
 struct LauncherState {
     session: Arc<Mutex<Option<MinecraftSession>>>,
     launch_active: Arc<Mutex<bool>>,
+    // FIFO so Play waits for the current duplicate check, not the whole library.
+    duplicate_scan: Arc<tokio::sync::Mutex<()>>,
     cancel_requested: Arc<AtomicBool>,
     content_install_queue: Arc<Mutex<content_downloads::ContentQueue>>,
     content_install_active: Arc<AtomicBool>,
@@ -2197,11 +2199,7 @@ fn write_instance(config: &InstanceConfig) -> Result<(), String> {
     let path = bloom_data_dir()?
         .join("instances")
         .join(format!("{}.json", config.id));
-    std::fs::write(
-        path,
-        serde_json::to_vec_pretty(config).map_err(|error| error.to_string())?,
-    )
-    .map_err(|error| error.to_string())
+    instance_ownership::replace_json(&path, config)
 }
 
 fn content_folder_path(config: &InstanceConfig, category: &str) -> Result<std::path::PathBuf, String> {
@@ -2749,16 +2747,34 @@ fn reserve_launcher_update(
     Ok(webview.resources_table().add(reservation))
 }
 
+fn reserve_mod_edit(state: &LauncherState) -> Result<LauncherActivityReservation, String> {
+    let mut active = state.launch_active.lock().map_err(|_| "The launcher is busy.")?;
+    validate_content_install_activity("mods", *active, state.game_running.load(Ordering::SeqCst))?;
+    *active = true;
+    Ok(LauncherActivityReservation(state.launch_active.clone()))
+}
+
+async fn run_duplicate_scan<T: Send + 'static>(
+    state: &LauncherState,
+    repair: bool,
+    operation: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let turn = state.duplicate_scan.clone().lock_owned().await;
+    let activity = repair.then(|| reserve_mod_edit(state)).transpose()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        // The worker owns both guards even if its caller goes away. Release
+        // the activity before waking Play or the next scan.
+        let _turn = turn;
+        let _activity = activity;
+        operation()
+    }).await.map_err(|_| "The duplicate mod check stopped unexpectedly.")?
+}
+
 async fn run_mod_edit<T: Send + 'static>(
     state: &LauncherState,
     operation: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    {
-        let mut active = state.launch_active.lock().map_err(|_| "The launcher is busy.")?;
-        validate_content_install_activity("mods", *active, state.game_running.load(Ordering::SeqCst))?;
-        *active = true;
-    }
-    let activity = LauncherActivityReservation(state.launch_active.clone());
+    let activity = reserve_mod_edit(state)?;
     tauri::async_runtime::spawn_blocking(move || {
         let _activity = activity;
         operation()
@@ -4598,6 +4614,17 @@ fn selected_java_uncached(
     download_managed_java(app, instance_id, required, cancel)
 }
 
+async fn play_turn(state: &LauncherState) -> Result<tokio::sync::MutexGuard<'_, ()>, String> {
+    let turn = state.duplicate_scan.lock().await;
+    if state.game_running.load(Ordering::SeqCst) {
+        return Err("Close Minecraft before starting another instance.".into());
+    }
+    if *state.launch_active.lock().map_err(|_| "The launcher is busy. Try again.")? {
+        return Err("Something is already downloading or running. Please wait.".into());
+    }
+    Ok(turn)
+}
+
 #[tauri::command]
 async fn launch_minecraft(
     app: tauri::AppHandle,
@@ -4612,6 +4639,9 @@ async fn launch_minecraft(
         return Err("Download workers must be 1, 3, or 5.".into());
     }
     DOWNLOAD_WORKERS.store(download_workers as usize, Ordering::Relaxed);
+    // Take the turn before acquiring shared pack leases. Recheck real activity
+    // under launch_active below because a download can start during preflight.
+    let turn = play_turn(&state).await?;
     let follow_lease = if workspace_install::updates::is_follow(&instance_id) {
         let id = instance_id.clone();
         tauri::async_runtime::spawn_blocking(move || workspace_install::updates::before_play(&id))
@@ -4639,6 +4669,7 @@ async fn launch_minecraft(
         mod_duplicates::before_play(&app, &load_instance(&instance_id)?)?;
         *active = true;
     }
+    drop(turn);
     state.cancel_requested.store(false, Ordering::SeqCst);
     let in_memory_session = {
         state.session.lock().map_err(|_| "Unable to read the Minecraft sign-in session.")?.clone()
@@ -5151,6 +5182,7 @@ pub fn run() {
         .invoke_handler(social::partner::restrict_commands(tauri::generate_handler![
             social::partner::partner_session,
             social::partner::character_preview_minimized,
+            social::partner::studio_window_action,
             social::partner::open_partner_studio,
             social::partner::close_inactive_partner_windows,
             social::partner::partner_request,
@@ -5313,6 +5345,7 @@ pub fn run() {
             social::social_prepare_sign_in,
             social::social_poll_sign_in,
             social::social_session_state,
+            social::social_recovery_status,
             social::social_player_settings,
             social::social_party,
             ask_delight::ask_delight_scope,
@@ -5617,6 +5650,51 @@ mod tests {
 #[cfg(test)]
 mod live_content_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn immediate_play_waits_for_startup_repair_and_precedes_the_next_instance() {
+        let state = Arc::new(LauncherState::default());
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let (finish, release) = std::sync::mpsc::channel();
+        let worker = state.clone();
+        let scan = tokio::spawn(async move {
+            run_duplicate_scan(&worker, true, move || {
+                started.send(()).unwrap();
+                release.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+                Ok(())
+            }).await
+        });
+        ready.await.unwrap();
+        // This is the exact busy flag that previously rejected the first click.
+        assert!(*state.launch_active.lock().unwrap());
+        let play = play_turn(&state);
+        tokio::pin!(play);
+        assert!(futures_util::poll!(&mut play).is_pending());
+        let next = run_duplicate_scan(&state, true, || Ok(()));
+        tokio::pin!(next);
+        assert!(futures_util::poll!(&mut next).is_pending());
+        finish.send(()).unwrap();
+        let turn = play.await.unwrap();
+        assert!(!*state.launch_active.lock().unwrap());
+        *state.launch_active.lock().unwrap() = true;
+        drop(turn);
+        assert!(next.await.is_err());
+        assert!(play_turn(&state).await.is_err());
+        assert!(*state.launch_active.lock().unwrap());
+        scan.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn failed_scan_releases_play_but_real_activity_stays_protected() {
+        let state = LauncherState::default();
+        assert!(run_duplicate_scan(&state, true, || Err::<(), _>("scan failed".into())).await.is_err());
+        assert!(play_turn(&state).await.is_ok());
+        let download = reserve_update_activity(&state).unwrap();
+        assert!(play_turn(&state).await.is_err());
+        drop(download);
+        state.game_running.store(true, Ordering::SeqCst);
+        assert!(play_turn(&state).await.is_err());
+    }
 
     #[test]
     fn launcher_update_reservation_releases_only_its_own_activity() {

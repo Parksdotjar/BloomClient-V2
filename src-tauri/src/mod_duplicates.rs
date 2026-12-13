@@ -321,18 +321,14 @@ pub(crate) fn before_play(app: &AppHandle, config: &InstanceConfig) -> Result<()
 #[tauri::command]
 pub(crate) async fn check_mod_duplicates(app: AppHandle, instance_id: String, state: tauri::State<'_, LauncherState>, repair: Option<bool>) -> Result<DuplicateReport, String> {
     instance_actions::validate_id(&instance_id)?;
-    if repair == Some(true) {
-        return crate::run_mod_edit(&state, move || {
-            let config = crate::load_instance(&instance_id)?;
-            maintenance::restore_before_play(&config)?;
-            let _edit = updates::edit_lease(&instance_id)?;
-            assess(&config, &app, Some(false))
-        }).await;
-    }
-    tauri::async_runtime::spawn_blocking(move || {
+    let repair = repair == Some(true);
+    crate::run_duplicate_scan(&state, repair, move || {
+        if repair {
+            maintenance::restore_before_play(&crate::load_instance(&instance_id)?)?;
+        }
         let _edit = updates::edit_lease(&instance_id)?;
-        assess(&crate::load_instance(&instance_id)?, &app, None)
-    }).await.map_err(|_| CHANGED)?
+        assess(&crate::load_instance(&instance_id)?, &app, repair.then_some(false))
+    }).await
 }
 
 #[derive(Serialize)]

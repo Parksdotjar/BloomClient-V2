@@ -77,7 +77,9 @@ try {
   const progressBar = play().getByRole("progressbar", { name: "Instance launch progress" });
   const checkProgress = async percent => {
     await page.waitForFunction(value => document.querySelector(".spotlight-play .home-launch-progress")?.getAttribute("aria-valuenow") === String(value), percent);
-    const buttonBox = await play().boundingBox(), fillBox = await progressBar.boundingBox();
+    const [buttonBox, fillBox] = await progressBar.evaluate(fill =>
+      [fill.closest(".spotlight-play"), fill].map(el => el.getBoundingClientRect().toJSON())
+    );
     assert.ok(Math.abs(fillBox.x - buttonBox.x - 1) < 1, "Launch fill starts at the button's left edge");
     assert.ok(Math.abs(fillBox.width / (buttonBox.width - 2) * 100 - percent) < 1, "Painted fill tracks native percentage");
     assert.equal(await play().locator("b").first().textContent(), "Launching…");

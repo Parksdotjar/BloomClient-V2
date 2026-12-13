@@ -429,6 +429,8 @@ pub async fn cosmetics_request(
     let authorized = matches!(
         (method.as_str(), path.as_str()),
         ("GET", "/v1/cosmetics/me")
+            | ("GET", "/v1/capes/drops")
+            | ("GET" | "PUT", "/v1/capes/saved")
             | ("GET", "/v1/capes/locker")
             | ("GET", "/v1/wings/locker")
             | ("GET", "/v1/hats/locker")
@@ -561,6 +563,14 @@ pub async fn cosmetics_request(
                     429 => "Too many requests. Wait a minute and try again.",
                     401 => "Sign in to Minecraft again to add this cloak.",
                     _ => "The cloak could not be added. Please try again.",
+                }.into());
+            }
+            if path == "/v1/capes/saved" {
+                return Err(match response.status().as_u16() {
+                    401 => "Sign in to Minecraft again to manage your saves.",
+                    409 => "You have 200 saves. Remove a favorite or unfollow a creator first.",
+                    404 if method == "PUT" => "This creator or cloak is unavailable.",
+                    _ => "Following and favorites are unavailable. Try again.",
                 }.into());
             }
             if path == "/v1/capes/redeem" {

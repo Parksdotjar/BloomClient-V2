@@ -1,0 +1,20 @@
+.drop-board { display:grid; gap:22px; min-width:0; }
+.drop-board > header { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.drop-board h2, .drop-board h3 { margin:0; font-size:18px; font-weight:650; }
+.drop-board > section > h3 { margin-bottom:10px; font-size:14px; }
+.drop-board small { font-size:12px; color:var(--muted); }
+.drop-board .published-actions { margin:0; }
+.drop-board button[aria-pressed=true], .drop-board button:enabled:hover { background:var(--desktop-selection); }
+.drop-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr)); gap:12px; }
+.drop-card { display:flex; align-items:stretch; overflow:hidden; border-radius:12px; background:var(--store-surface); border:1px solid var(--store-seam); }
+.drop-banner { width:34%; flex:none; position:relative; overflow:hidden; }
+.drop-banner img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+.drop-details { display:grid; align-content:center; gap:6px; padding:18px; min-width:0; overflow-wrap:anywhere; }
+.drop-details .published-actions { margin-top:8px; }
+.drop-clock { font-size:13px; margin-top:6px; font-variant-numeric:tabular-nums; }
+.drop-clock b { margin-left:4px; }
+.published-directory .store-section-head[data-drops=true] .store-toolbar { display:none; }
+.published-directory .store-section-head > .segmented-control { max-width:100%; }
+@container (max-width: 740px) {
+  .published-directory .store-section-head > .segmented-control > button { font-size:12px; padding:3px 5px; }
+}

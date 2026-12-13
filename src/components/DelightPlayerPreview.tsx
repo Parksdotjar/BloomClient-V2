@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createDelightViewer } from "../delight-render/viewer";
 import type { CosmeticSelection } from "../delight-render/cosmetics";
 import { wardrobe as wardrobePanel } from "../services/locker-panels";
-import { playerSkin } from "../services/player-skin";
+import { playerSkin, skinKey } from "../services/player-skin";
 import { wingThumbnail, type WingColors, type WingRevision } from "../services/delight-wings";
 import { PreviewPauseButton, useCharacterPreviewControls } from "./CharacterPreviewControls";
 import type { CapeAnimation } from "./CapePreview";
@@ -23,6 +23,11 @@ export type PlayerPreviewProps = {
 };
 
 export function DelightPlayerPreview(props: PlayerPreviewProps) {
+  // A different account gets a clean canvas even while its wardrobe is pending.
+  return <PlayerCanvas key={skinKey(props.skinUuid ?? "")} {...props} />;
+}
+
+function PlayerCanvas(props: PlayerPreviewProps) {
   const {
     skinTexture,
     skinUuid,
@@ -90,7 +95,7 @@ export function DelightPlayerPreview(props: PlayerPreviewProps) {
     const load = async () => {
       const source = sourceTexture ?? (skinUuid ? await playerSkin(skinUuid) : undefined);
       if (!live) return;
-      await viewer.setSkin(source, armModel ?? "auto");
+      await viewer.setSkin(source, armModel ?? "auto", skinUuid ? skinKey(skinUuid) : undefined);
       if (live) setSkinState(source ? "ready" : "fallback");
     };
     void load().catch(() => {

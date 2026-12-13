@@ -1,3 +1,4 @@
+import { VerifiedMark } from "./CreatorIdentity";
 import { useChangedRows } from "./useChangedRows";
 import { DelightPlayerPreview } from "./DelightPlayerPreview";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -123,7 +124,7 @@ function CloakCollection({ profile, motion, onNotify, catalogRevision, claimedId
                     aria-label={`View partner ${partner.name}`} onClick={event => {
                       event.stopPropagation();
                       onPartner(partner.id);
-                    }}>{partner.name}<ChevronRight size={12} aria-hidden="true"/></button>}
+                    }}>{partner.name}<VerifiedMark creator={partner}/><ChevronRight size={12} aria-hidden="true"/></button>}
 
                 </div>
               </article>;
@@ -185,7 +186,7 @@ function EquippedLook({ accountId, motion, onSection }: { accountId: string; mot
   const back = wings.gear?.item.slot === "back" ? wings.gear : undefined;
   const modelArt = (gear?: EquippedModel) => gear && <WingPreview item={gear.item} colors={gear.colors} motion={false} cosmeticOnly/>;
   const slots = [
-    ["Skins", "Skin", skin?.name ?? missing(wardrobe) ?? "Default skin", Shirt, skin && <SkinThumbnail texture={skin.texture} variant={skin.variant} framing="account"/>],
+    ["Skins", "Skin", skin?.name ?? missing(wardrobe) ?? "Default skin", Shirt, skin && <SkinThumbnail owner={accountId} texture={skin.texture} variant={skin.variant} framing="account"/>],
     ["Cloaks", "Delight cloak", cloak?.name ?? missing(equipment) ?? missing(cloakSource), Layers, cloak && <CapeDisplay texture={cloak.textureUrl} animation={cloak.animation} motion={false}/>],
     ["Minecraft capes", "Minecraft cape", cape?.name ?? missing(wardrobe), Flag, cape && <CapeDisplay texture={cape.texture} motion={false}/>],
     ["Wings", "Wings", wing?.item.name ?? missing(wings), FeatherIcon, modelArt(wing)],
@@ -283,7 +284,9 @@ export function Locker(props: {
   return <section className="locker-workspace desktop-locker">
     <header className="look-heading">{section === "Partners" && props.partnerTarget
       ? <button type="button" className="store-back" onClick={backFromPartner}><ChevronLeft size={16}/>{props.partnerTarget.from === "Shop" ? "Back to catalog" : props.partnerTarget.from === "Cloaks" ? "Back to cloaks" : "Back to partners"}</button>
-      : <h1>{section}</h1>}<CapeRedemption key={profile?.id || "guest"} accountId={profile?.id} onNotify={props.onNotify} onClaim={openLocker}
+      : <h1>{section === "Partners" ? "Partner marketplace" : section}</h1>}
+      {section === "Partners" && profile && <span className="marketplace-recipient">Redeem for <b>{profile.name}</b></span>}
+      <CapeRedemption key={profile?.id || "guest"} accountId={profile?.id} onNotify={props.onNotify} onClaim={openLocker}
       onCosmeticUnlock={onCosmeticUnlock ? item => void celebrateClaim(item) : undefined}/></header>
     {section === "Partners" ? <PublishedPartners destination={props.partnerTarget} accountId={profile?.id} motion={props.motion}
       onDestination={props.onPartnerTarget} onBack={backFromPartner}

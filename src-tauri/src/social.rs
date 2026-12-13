@@ -279,6 +279,7 @@ pub struct SocialMessageSync {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TokenBundle {
+    recognized_id: Option<String>,
     access_token: String,
     refresh_token: String,
     access_expires_at: u64,
@@ -305,6 +306,9 @@ struct SavedTokens {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct MeResponse {
+    device_id: Option<String>,
+    curve25519_key: Option<String>,
+    ed25519_key: Option<String>,
     user: SocialUser,
     needs_username: bool,
 }
@@ -1364,6 +1368,17 @@ fn restore_session() -> Result<SocialSessionState, String> {
             if active_profile().as_deref() != Some(me.user.id.as_str()) {
                 return Err("The Delight account changed. Try again.".into());
             }
+            // Credential Manager can survive removal of the encrypted local vault.
+            // Never use that old session to send with a newly generated identity.
+            if let (Some(id), Some(curve), Some(signing)) = (me.device_id, me.curve25519_key, me.ed25519_key) {
+                if identity_keys()? != (curve,signing) {
+                    delete_secret(&profile_secret("tokens"))?;
+                    return Ok(signed_out());
+                }
+                if get_secret(&profile_secret("device-id")).as_deref()!=Some(&id) {
+                    set_secret(&profile_secret("device-id"),&id)?;
+                }
+            }
             let mut vault = load_vault()?;
             vault.profile = Some(me.user.clone());
             save_vault(&vault)?;
@@ -1468,17 +1483,24 @@ pub async fn social_session_state(device_approval: Option<String>) -> Result<Soc
             serde_json::from_str::<serde_json::Value>(input).map_err(|_| "Invalid device approval.")
         }).transpose()?;
         let response=client.post(format!("{}/native/player",social_endpoint()))
-            .json(&serde_json::json!({"serverId":server_id,"profileName":session.username,"deviceApproval":approval,"deviceProof":proof,"deviceId":device,"deviceName":crate::platform::DEVICE_NAME,"curve25519Key":curve,"ed25519Key":signing}))
+            .json(&serde_json::json!({"serverId":server_id,"profileName":session.username,"recognizeDevice":true,"deviceApproval":approval,"deviceProof":proof,"deviceId":device,"deviceName":crate::platform::DEVICE_NAME,"curve25519Key":curve,"ed25519Key":signing}))
             .send().map_err(|_| "Friends is reconnecting.")?;
         if !response.status().is_success() {
             let status=response.status();
-            if status.as_u16()==403 && response.json::<serde_json::Value>().ok().and_then(|v| v["error"].as_str().map(str::to_owned)).as_deref()==Some("device_approval_required") {
-                return Err("device_approval_required".into());
+            let data=response.json::<serde_json::Value>().unwrap_or_default();
+            match (status.as_u16(),data["error"].as_str()) {
+                (403,Some("device_approval_required")) => return Err("device_approval_required".into()),
+                (429,Some("device_storage_limit")) => return Err("device_storage_limit".into()),
+                _ => (),
             }
             return Err(format!("Friends sign-in unavailable ({}).",status.as_u16()));
         }
         let bundle:TokenBundle=response.json().map_err(|_| "Invalid Friends session.")?;
         if bundle.user.as_ref().map(|u|u.id.as_str()) != Some(expected.as_str()){return Err("Unexpected Minecraft player.".into());}
+        if let Some(id)=bundle.recognized_id.as_ref() {
+            Uuid::parse_str(id).map_err(|_| "Invalid Friends device.")?;
+            set_secret(&profile_secret("device-id"),id)?;
+        }
         save_tokens(&bundle)?;
         let mut vault=load_vault()?;vault.profile=bundle.user.clone();save_vault(&vault)?;
         drop(_guard);
@@ -1542,40 +1564,71 @@ pub async fn social_party(player: String, change: Option<serde_json::Value>) -> 
     }).await.map_err(|e|e.to_string())?
 }
 
+async fn verified_panel(player: String, action: &'static str) -> Result<serde_json::Value,String> {
+    #[cfg(windows)]
+    let _registration = crate::account_purge::REGISTRATION.read().await;
+    #[cfg(windows)]
+    if crate::account_purge::pending() {
+        return Err("Account deletion is pending. Finish it before reconnecting.".into());
+    }
+    let _proof = PLAYER_PROOF_IO.lock().await;
+    let stored = super::saved_session().ok_or("Sign in to Minecraft to check this account.")?;
+    if !super::microsoft_auth::same_uuid(&stored.uuid, &player) { return Err("Minecraft account changed.".into()); }
+    let session = super::launch_session(&stored).await?;
+    return player_task(move || {
+        if selected_player().as_ref() != Some(&player) { return Err("Minecraft account changed.".into()); }
+        let client = http_client()?;
+        let endpoint = format!("{}/native/account-panel",social_endpoint());
+        let post = |url: &str, body| -> Result<serde_json::Value,String> {
+            let response = client.post(url).json(&body).send().map_err(|_| "Couldn’t reach the Delight account service.")?;
+            match response.status().as_u16() {
+                200 | 201 => super::bounded_blocking_json(response, 8192),
+                403 => Err("This player does not have permission for that action.".into()),
+                404 => Err("Account service unavailable. Check for an update and try again.".into()),
+                429 => Err("Too many attempts. Please try again later.".into()),
+                _ => Err("Couldn’t verify this Minecraft account. Try again.".into()),
+            }
+        };
+        let challenge = post(&format!("{endpoint}/challenge"),serde_json::json!({"profileId":player,"action":action}))?;
+        let server = challenge["serverId"].as_str().ok_or("Invalid account challenge.")?;
+        super::join_minecraft_challenge_blocking(&session,server)?;
+        if selected_player().as_ref() != Some(&player) { return Err("Minecraft account changed.".into()); }
+        let mut data = serde_json::json!({"serverId":server,"profileName":session.username,"action":action});
+        if action=="recover" {
+            let _vault=social_vault_io().lock().map_err(|_| "Friends is busy.")?;
+            let (curve,signing)=identity_keys()?;
+            let device=device_id()?;
+            let signature=device_proof(action,&player,server,&device,&curve,&signing)?;
+            data["deviceId"]=device.into();
+            data["deviceProof"]=signature.into();
+            data["curve25519Key"]=curve.into();
+            data["ed25519Key"]=signing.into();
+        }
+        post(&endpoint,data)
+    }).await.map_err(|e|e.to_string())?;
+}
+
+#[tauri::command]
+pub async fn social_recovery_status(player: String, attempt: String, cancel: bool) -> Result<serde_json::Value,String> {
+    let player = Uuid::parse_str(&player).map_err(|_| "Invalid player.")?.to_string();
+    player_task(move || {
+        if selected_player().as_ref()!=Some(&player) || attempt.len()!=43 { return Err("Minecraft account changed.".into()); }
+        let response=http_client()?.post(format!("{}/native/recovery",social_endpoint()))
+            .json(&serde_json::json!({"attempt":attempt,"cancel":cancel})).send()
+            .map_err(|_| "Could not reach Friends. Check your connection and try again.")?;
+        if !response.status().is_success() {return Err("Could not verify sign-in. Try again.".into());}
+        super::bounded_blocking_json(response,1024)
+    }).await.map_err(|e|e.to_string())?
+}
+
 #[tauri::command]
 pub async fn social_player_settings(player: String, action: String, hidden: Option<bool>) -> Result<serde_json::Value,String> {
     let player = Uuid::parse_str(&player).map_err(|_| "Invalid Minecraft player.")?.to_string();
-    if matches!(action.as_str(), "accountStatus" | "accountLinkCode") {
-        #[cfg(windows)]
-        let _registration = crate::account_purge::REGISTRATION.read().await;
-        #[cfg(windows)]
-        if crate::account_purge::pending() {
-            return Err("Account deletion is pending. Finish it before reconnecting.".into());
-        }
-        let _proof = PLAYER_PROOF_IO.lock().await;
-        let stored = super::saved_session().ok_or("Sign in to Minecraft to check this account.")?;
-        if !super::microsoft_auth::same_uuid(&stored.uuid, &player) { return Err("Minecraft account changed.".into()); }
-        let session = super::launch_session(&stored).await?;
-        return player_task(move || {
-            if selected_player().as_ref() != Some(&player) { return Err("Minecraft account changed.".into()); }
-            let client = http_client()?;
-            let endpoint = format!("{}/native/account-panel",social_endpoint());
-            let action = if action == "accountStatus" { "status" } else { "linkCode" };
-            let post = |url: &str, body| -> Result<serde_json::Value,String> {
-                let response = client.post(url).json(&body).send().map_err(|_| "Couldn’t reach the Delight account service.")?;
-                match response.status().as_u16() {
-                    200 | 201 => super::bounded_blocking_json(response, 8192),
-                    404 => Err("Approve this device in Friends to check this account.".into()),
-                    429 => Err("Too many attempts. Please try again later.".into()),
-                    _ => Err("Couldn’t verify this Minecraft account. Try again.".into()),
-                }
-            };
-            let challenge = post(&format!("{endpoint}/challenge"),serde_json::json!({"profileId":player,"action":action}))?;
-            let server = challenge["serverId"].as_str().ok_or("Invalid account challenge.")?;
-            super::join_minecraft_challenge_blocking(&session,server)?;
-            if selected_player().as_ref() != Some(&player) { return Err("Minecraft account changed.".into()); }
-            post(&endpoint,serde_json::json!({"serverId":server,"profileName":session.username,"action":action}))
-        }).await.map_err(|e|e.to_string())?;
+    match action.as_str() {
+        "accountStatus" => return verified_panel(player,"status").await,
+        "accountLinkCode" => return verified_panel(player,"linkCode").await,
+        "recover" => return verified_panel(player,"recover").await,
+        _ => (),
     }
     player_task(move || {
         if active_profile().as_ref()!=Some(&player){return Err("Minecraft account changed.".into());}
@@ -3146,6 +3199,18 @@ mod security_tests {
         assert_eq!(first, second);
         assert_eq!(first.split_whitespace().count(), 12);
         assert!(first.split_whitespace().all(|group| group.len() == 5));
+    }
+
+    #[test]
+    fn restored_session_reads_device_binding_and_legacy_fields() {
+        let mut response=serde_json::json!({"user":{"id":"player"},"needsUsername":false,"deviceId":"device"});
+        let legacy: MeResponse=serde_json::from_value(response.clone()).unwrap();
+        assert!(legacy.curve25519_key.is_none());
+        response["curve25519Key"]="curve".into();
+        response["ed25519Key"]="sign".into();
+        let current: MeResponse=serde_json::from_value(response).unwrap();
+        assert_eq!(current.curve25519_key.as_deref(),Some("curve"));
+        assert_eq!(current.ed25519_key.as_deref(),Some("sign"));
     }
 
     #[test]

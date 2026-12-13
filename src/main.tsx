@@ -1,3 +1,4 @@
+import { useDropAlerts } from "./services/drop-alerts";
 import { beginMicrosoftLogin, MICROSOFT_VERIFICATION_URL } from "./services/microsoft-login";
 import { usePartyInviteIsland } from "./services/use-party-invite-island";
 import { copyAccountCode, copyTextWithFeedback } from "./services/clipboard";
@@ -60,7 +61,7 @@ import { CustomAccentPicker } from "./components/CustomAccentPicker";
 import { accentPresets, normalizeAccent, type AccentPreferences } from "./services/accent-preferences";
 import { accountKey, accountSession, forgetAccountPanels, readRole, readVisibility, roles, visibility } from "./services/account-panels";
 import { panelCache, usePanel } from "./services/panel-cache";
-import { AccountRole } from "./components/AccountRole";
+import { AccountRole, StudioPrompt } from "./components/AccountRole";
 import { PurgeClient } from "./components/PurgeClient";
 import { ChangedValue } from "./components/ChangedValue";
 import { AccountSkinPortrait } from "./components/SkinThumbnail";
@@ -92,6 +93,7 @@ import {
 import { createPortal } from "react-dom";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { invoke } from "./services/invoke";
+import { startForegroundHeartbeat } from "./services/foreground-work";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -188,6 +190,7 @@ import "./components/wallpaper.css";
 import "./components/settings-pages.css";
 import "./components/instance-settings-panel.css";
 import "./components/settings-appearance.css";
+import "./components/control-focus.css";
 import { backgroundDefaults, readBackground, type BackgroundSettings } from "./services/background-settings";
 
 type Theme = "oled" | "light" | "system";
@@ -757,9 +760,8 @@ function ClientCacheControl({ active }: { active: boolean }) {
         if (current && revision.current === stamp) setMessage(String(error));
       } finally { reading = false; }
     };
-    void refresh();
-    const timer = window.setInterval(refresh, 4000);
-    return () => { current = false; window.clearInterval(timer); };
+    const stop = startForegroundHeartbeat(refresh, () => 4000, { refreshOnFocus: false });
+    return () => { current = false; stop(); };
   }, [active, busy]);
   const run = async (operation: () => Promise<ClientCacheStatus | null>, success = "") => {
     if (busy) return;
@@ -979,11 +981,50 @@ function SignInPanel({
     </div>
   );
 }
+// Keep one entrance timeline across rapid route changes, including tab reversals.
+function useEntrance(route: string, enabled: boolean, element: () => HTMLElement | null, tab = false) {
+  const running = useRef<Animation | null>(null);
+  const previous = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    // The workspace already provides the first entrance when Settings opens.
+    const changed = previous.current !== route && (!tab || previous.current !== null);
+    previous.current = route;
+    const view = element();
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+    const old = running.current;
+    if (!enabled || reduced.matches || !view) {
+      old?.cancel();
+      running.current = null;
+      return;
+    }
+    if (!changed) return;
+    if (old?.playState === "running" && (old.effect as KeyframeEffect).target === view) return;
+    const elapsed = old?.playState === "running" ? Number(old.currentTime) : 0;
+    old?.cancel();
+    const next = view.animate(tab
+      ? [{opacity: .65, translate: "0 6px"}, {opacity: 1, translate: "0 0"}]
+      : [{opacity: .86}, {opacity: 1}], {
+        duration: tab ? 240 : 120,
+        easing: tab ? "cubic-bezier(.33,1,.68,1)" : "cubic-bezier(.33,.67,.67,1)",
+      });
+    if (elapsed) next.currentTime = elapsed;
+    running.current = next;
+    next.onfinish = () => { if (running.current === next) running.current = null; };
+  }, [route, enabled, tab]);
+  useLayoutEffect(() => {
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+    const stop = () => { running.current?.cancel(); running.current = null; };
+    reduced.addEventListener("change", stop);
+    return () => { reduced.removeEventListener("change", stop); stop(); previous.current = null; };
+  }, []);
+}
+
 function SettingsPage({
+  unresolvedPurge,
   resolvedTheme,
   settings,
   setSettings,
-  onSignOut,
+  onSignOut, onStudio,
   profile,
   sidebarImage,
   wallpaper,
@@ -1004,10 +1045,12 @@ function SettingsPage({
   onAccountAdded,
   onRestartOnboarding, onPreviewOnboarding,
 }: {
+  unresolvedPurge: React.MutableRefObject<string | null>;
   resolvedTheme: keyof typeof defaultColors;
   settings: SettingsState;
   setSettings: React.Dispatch<React.SetStateAction<SettingsState>>;
   onSignOut: () => void;
+  onStudio: () => void;
   profile: MinecraftProfile | null;
   sidebarImage: ReturnType<typeof useLauncherImage>;
   wallpaper: ReturnType<typeof useLauncherImage>;
@@ -1059,24 +1102,8 @@ function SettingsPage({
   const pendingRow = useRef<HTMLElement | null>(null);
   const resultsPanel = useRef<HTMLElement>(null);
   const searching = Boolean(query.trim());
-  useLayoutEffect(() => {
-    const view = searching ? resultsPanel.current : sections.current[activeTab];
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
-    if (!view || !settings.animations || settings.ultraPerformance || reduced.matches) return;
-    const transition = animate(view, {
-      opacity: [0.65, 1],
-      translateY: [6, 0],
-      duration: 240,
-      ease: "outCubic",
-      onComplete: animation => { animation.revert(); },
-    });
-    const stop = () => { transition.revert(); };
-    reduced.addEventListener("change", stop);
-    return () => {
-      reduced.removeEventListener("change", stop);
-      stop();
-    };
-  }, [activeTab, searching, settings.animations, settings.ultraPerformance]);
+  useEntrance(searching ? "search" : activeTab, settings.animations && !settings.ultraPerformance,
+    () => searching ? resultsPanel.current : sections.current[activeTab], true);
   useLayoutEffect(() => {
     const scroller = sections.current[activeTab]?.closest("main");
     if (scroller) scroller.scrollTop = 0;
@@ -1541,7 +1568,7 @@ function SettingsPage({
                   <button className="settings-action" onClick={() => setAddingAccount(false)}>Close</button>
                 </div> : <button className="settings-action accounts-add" aria-label="Add Minecraft account" disabled={switchingAccount}
                   onClick={() => { setPendingProfileAccountId(null); setAddingAccount(true); }}><Plus size={16}/>Add account</button>}
-                {profile && activeTab === "My Profile" && !query.trim() && <AccountRole key={profile.id} accountId={profile.id}/>}
+                {profile && activeTab === "My Profile" && !query.trim() && <AccountRole key={profile.id} accountId={profile.id} onStudio={onStudio}/>}
               </section>
               </div>
             </SettingsGroup>
@@ -1596,7 +1623,7 @@ function SettingsPage({
                   Reset settings
                 </button>
               </SettingsRow>
-              <PurgeClient player={profile} />
+              <PurgeClient player={profile} unresolved={unresolvedPurge} />
             </SettingsGroup>
           </div>
         </div>
@@ -1860,7 +1887,7 @@ function MemoryAmount({ value, onChange }: { value: number; onChange: (value: nu
 type CatalogItem = { provider: string; projectId: string; slug: string; title: string; summary: string; iconUrl?: string | null; iconSourceUrl?: string | null; author: string; downloads: number; loader: string; gameVersion: string; versionId: string; versionNumber: string; fileName: string; fileSize: number; fileSha512?: string | null; loaders?: string[]; gameVersions?: string[] };
 type CatalogSearchResult = { items: CatalogItem[]; offset: number; limit: number; total: number };
 const catalogMemoryCache = new Map<string, CatalogSearchResult>();
-const catalogPrefetches = new Set<string>();
+const catalogPrefetches = new Map<string, Promise<CatalogSearchResult>>();
 let catalogCacheGeneration = 0;
 const maxCachedCatalogPages = 24;
 const modDetailsCache = panelCache<ModProjectDetails>(32);
@@ -1883,37 +1910,17 @@ function cachedCatalogPage(key: string) {
 function prefetchCatalogPage(key: string, args: Record<string, unknown>, stillCurrent: () => boolean) {
   if (document.hidden || catalogMemoryCache.has(key) || catalogPrefetches.has(key) || catalogPrefetches.size >= 2) return;
   const generation = catalogCacheGeneration;
-  catalogPrefetches.add(key);
-  void invoke<CatalogSearchResult>("search_modrinth_content", args).then(result => {
+  const request = invoke<CatalogSearchResult>("search_modrinth_content", args);
+  catalogPrefetches.set(key, request);
+  void request.then(result => {
     if (!stillCurrent() || generation !== catalogCacheGeneration) return;
     rememberCatalogPage(key, result);
-    if (!document.hidden) warmCatalogImages(result, 10);
-  }).catch(() => {}).finally(() => catalogPrefetches.delete(key));
+  }).catch(() => {}).finally(() => {
+    if (catalogPrefetches.get(key) === request) catalogPrefetches.delete(key);
+  });
 }
 
 const catalogCacheKey = (category: string, gameVersion: string, query: string, page: number, filters?: CatalogFilters) => `${category}:${gameVersion}:${query.trim().toLowerCase()}:${page}${filters ? `:${JSON.stringify(filters)}` : ""}`;
-function warmCatalogImages(result: CatalogSearchResult, limit = result.items.length) {
-  for (const item of result.items.slice(0, limit)) {
-    if (item.iconUrl) { const image = new Image(); image.src = item.iconUrl; }
-  }
-}
-async function waitForCatalogFirstBatch(items: CatalogItem[]) {
-  await Promise.all(items.slice(0, 10).map(item => new Promise<void>(resolve => {
-    if (!item.iconUrl) { resolve(); return; }
-    const image = new Image();
-    let settled = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timeout);
-      resolve();
-    };
-    const timeout = window.setTimeout(finish, 2_500);
-    image.onload = finish;
-    image.onerror = finish;
-    image.src = item.iconUrl;
-  })));
-}
 function CatalogLoadingState({ label }: { label: string }) {
   return <div className="catalog-loading catalog-loading-social" role="status" aria-live="polite">
     <RefreshCw className="spin" size={22} aria-hidden="true" />
@@ -1924,6 +1931,7 @@ function clearTransientClientCaches() {
   clearInstalledContent();
   catalogCacheGeneration++;
   catalogMemoryCache.clear();
+  catalogPrefetches.clear();
   window.dispatchEvent(new Event("bloom-clear-transient-caches"));
 }
 type ModrinthModpackRelease = { id: string; versionNumber: string; versionType: string; gameVersions: string[]; datePublished: string; fileName: string; fileSize: number };
@@ -1978,13 +1986,12 @@ function ModrinthPackBrowser({ initialVersion, versions, gameDirectory, featured
     const request = ++searchSequence.current;
     const timer = window.setTimeout(() => {
       setError("");
-      void invoke<CatalogSearchResult>("search_modrinth_content", { query, gameVersion, offset: (page - 1) * 50, category: "modpacks" })
+      void (catalogPrefetches.get(key) ?? invoke<CatalogSearchResult>("search_modrinth_content", { query, gameVersion, offset: (page - 1) * 50, category: "modpacks" }))
         .then(result => {
           if (cancelled || request !== searchSequence.current) return;
           setCatalog(result);
           if (generation !== catalogCacheGeneration) return;
           rememberCatalogPage(key, result);
-          if (!document.hidden) warmCatalogImages(result);
           const pages = Math.ceil(result.total / Math.max(1, result.limit));
           for (const nextPage of [page + 1, page + 2].filter(value => value <= pages)) {
             const nextKey = catalogCacheKey("modpacks", gameVersion, query, nextPage);
@@ -2261,12 +2268,8 @@ function InstancePage({ instance, duplicateTarget, workspaceOpen, onOpenWorkspac
   useEffect(() => { setModEnableErrors({}); setDuplicateChoice(undefined); setDuplicateReport(undefined); }, [runtime]);
   const catalogFiltered = catalogFiltersChanged(catalogFilters, catalogVersion, instance.version);
   const [installedRowsAtEntry, setInstalledRowsAtEntry] = useState<InstanceContentItem[]>([]);
-  const [waitingForCatalogEntry, setWaitingForCatalogEntry] = useState(false);
-  const catalogLayerVisible = browsingCatalog && (!waitingForCatalogEntry || !catalogLoading);
-  const showCatalogFilters = tab === "mods" && catalogLayerVisible;
-  useEffect(() => {
-    if (!catalogLoading) setWaitingForCatalogEntry(false);
-  }, [catalogLoading]);
+  // Navigation starts on click. Only the contents of the catalog depend on the network.
+  const showCatalogFilters = tab === "mods" && browsingCatalog;
   const activeCatalogFilters = tab === "mods" && catalogFiltered ? catalogFilters : undefined;
   const catalogGameVersion = tab === "mods" ? catalogVersion : instance.version;
   const [catalogError, setCatalogError] = useState("");
@@ -2338,7 +2341,7 @@ function InstancePage({ instance, duplicateTarget, workspaceOpen, onOpenWorkspac
   useEffect(() => { if (!menuOpen) setConfirmInstanceDelete(false); }, [menuOpen]);
   useEffect(() => {
     if (preserveInitialCatalog.current) { preserveInitialCatalog.current = false; return; }
-    setWaitingForCatalogEntry(false); setBrowsingCatalog(false); setSearch("");
+    setBrowsingCatalog(false); setSearch("");
   }, [tab]);
   useEffect(() => { setContentPage(1); }, [tab, search, instance.id]);
   useEffect(() => {
@@ -2356,7 +2359,7 @@ function InstancePage({ instance, duplicateTarget, workspaceOpen, onOpenWorkspac
     const generation = catalogCacheGeneration;
     if (cached) { setCatalog(cached); setCatalogLoading(false); } else { setCatalogLoading(true); setCatalog({ items: [], total: 0, offset: 0, limit: 50 }); }
     const request = ++catalogLoadSequence.current;
-    const fetchPage = () => invoke<CatalogSearchResult>("search_modrinth_content", { query: search, gameVersion: catalogGameVersion, offset: (page - 1) * 50, category, ...(activeCatalogFilters ? { filters: activeCatalogFilters } : {}) });
+    const fetchPage = () => catalogPrefetches.get(key) ?? invoke<CatalogSearchResult>("search_modrinth_content", { query: search, gameVersion: catalogGameVersion, offset: (page - 1) * 50, category, ...(activeCatalogFilters ? { filters: activeCatalogFilters } : {}) });
     let retryTimer: number | undefined;
     const fetchWithRecovery = async () => {
       try {
@@ -2370,18 +2373,16 @@ function InstancePage({ instance, duplicateTarget, workspaceOpen, onOpenWorkspac
     };
     const timer = window.setTimeout(() => {
       void fetchWithRecovery()
-        .then(async (result) => {
+        .then((result) => {
           if (cancelled || request !== catalogLoadSequence.current) return;
           if (generation !== catalogCacheGeneration) { setCatalog(result); return; }
           rememberCatalogPage(key, result);
-          if (!document.hidden) warmCatalogImages(result);
           const pages = Math.ceil(result.total / Math.max(1, result.limit));
           for (const nextPage of [page + 1, page + 2].filter(value => value <= pages)) {
             const nextKey = catalogCacheKey(category, catalogGameVersion, search, nextPage, activeCatalogFilters);
             prefetchCatalogPage(nextKey, { query: search, gameVersion: catalogGameVersion, offset: (nextPage - 1) * 50, category, ...(activeCatalogFilters ? { filters: activeCatalogFilters } : {}) },
               () => !cancelled && request === catalogLoadSequence.current);
           }
-          if (!cached && request === catalogLoadSequence.current) await waitForCatalogFirstBatch(result.items);
           if (!cancelled && request === catalogLoadSequence.current) { setCatalog(result); }
         })
         .catch((error) => { if (!cancelled && request === catalogLoadSequence.current && !cached) { setCatalogError(String(error)); onMessage(String(error), "error"); } })
@@ -2538,13 +2539,9 @@ function InstancePage({ instance, duplicateTarget, workspaceOpen, onOpenWorkspac
     const cached = tab === "settings" ? undefined : cachedCatalogPage(catalogCacheKey(tab, catalogGameVersion, "", 1, activeCatalogFilters));
     if (cached) { setCatalog(cached); setCatalogLoading(false); } else setCatalogLoading(true);
     setInstalledRowsAtEntry(tab === "mods" ? renderedInstalledItems : []);
-    const { animations, performance } = document.documentElement.dataset;
-    const animate = animations === "on" && performance !== "ultra" && !matchMedia("(prefers-reduced-motion: reduce)").matches;
-    setWaitingForCatalogEntry(tab === "mods" && animate && !cached && renderedInstalledItems.length > 0);
     setSearch(""); setContentPage(1); setBrowsingCatalog(true);
   };
   const closeCatalog = () => {
-    setWaitingForCatalogEntry(false);
     setBrowsingCatalog(false); setSearch(""); setContentPage(1); void loadContent();
   };
   const resetCatalogFilters = () => {
@@ -2638,9 +2635,9 @@ function InstancePage({ instance, duplicateTarget, workspaceOpen, onOpenWorkspac
     </div>, document.body)}</div></div></div>
     <div className="instance-tabbar">
       <div className="instance-content-segments" role="tablist" aria-label="Instance content">
-        {contentTabs.map(([id, label, Icon]) => <button key={id} ref={id === "mods" ? modsTabButton : undefined} className={!worldsOpen && tab === id ? "active" : ""} role="tab" data-ask-target={id} aria-selected={!worldsOpen && tab === id} onClick={() => { setWorldsOpen(false); setTab(id); }}><Icon size={16} aria-hidden="true" />{label}</button>)}
-        <button className={worldsOpen ? "active" : ""} role="tab" aria-selected={worldsOpen} onClick={() => setWorldsOpen(true)}><Globe size={16} aria-hidden="true" />Worlds</button>
-        <button className={!worldsOpen && tab === "settings" ? "active" : ""} role="tab" aria-label="Instance settings" aria-selected={!worldsOpen && tab === "settings"} onClick={() => { setWorldsOpen(false); setTab("settings"); }}><SettingsIcon size={16} aria-hidden="true" />Settings</button>
+        {contentTabs.map(([id, label, Icon]) => <button key={id} ref={id === "mods" ? modsTabButton : undefined} className={!worldsOpen && tab === id ? "active" : ""} role="tab" data-ask-target={id} aria-selected={!worldsOpen && tab === id} onClick={() => { setWorldsOpen(false); setTab(id); }}><Icon size={16} aria-hidden="true" /><span className="segment-label">{label}</span></button>)}
+        <button className={worldsOpen ? "active" : ""} role="tab" aria-selected={worldsOpen} onClick={() => setWorldsOpen(true)}><Globe size={16} aria-hidden="true" /><span className="segment-label">Worlds</span></button>
+        <button className={!worldsOpen && tab === "settings" ? "active" : ""} role="tab" aria-label="Instance settings" aria-selected={!worldsOpen && tab === "settings"} onClick={() => { setWorldsOpen(false); setTab("settings"); }}><SettingsIcon size={16} aria-hidden="true" /><span className="segment-label">Settings</span></button>
       </div>
     </div></section>
     {downgradeOnly && versionReviewContent}
@@ -2754,7 +2751,7 @@ function InstancePage({ instance, duplicateTarget, workspaceOpen, onOpenWorkspac
           {!browsingCatalog && contentError && <InstanceContentIssue
             title={`Couldn’t ${hasInventory ? "refresh" : "load"} installed ${categoryLabel.toLowerCase()}.`}
             details={contentError} onRetry={() => void loadContent(true)} />}
-          <div className="instance-content-context" data-mode={catalogLayerVisible ? "catalog" : "installed"}
+          <div className="instance-content-context" data-mode={browsingCatalog ? "catalog" : "installed"}
             data-installed-readout={contentReady && visibleItems.length > 0}>
             <div className="desktop-content-columns content-mode-copy" data-content-copy="installed" aria-hidden="true"><span>{categoryLabel}</span><span>Enabled</span></div>
             <div className="content-toolbar-readout content-mode-copy" data-content-copy="catalog" aria-hidden={!browsingCatalog}>Minecraft {instance.version} · {instance.loader}</div>
@@ -2770,10 +2767,9 @@ function InstancePage({ instance, duplicateTarget, workspaceOpen, onOpenWorkspac
         <div className="instance-content-list-shell">
           {(tab === "mods" ? [false, true] : [browsingCatalog]).map(isCatalog => {
             const active = isCatalog === browsingCatalog;
-            const visible = isCatalog === catalogLayerVisible;
             return <div key={isCatalog ? "catalog" : "installed"} className="content-list"
               data-mods-layer={tab === "mods" ? (isCatalog ? "catalog" : "installed") : undefined}
-              data-layer-visible={tab === "mods" ? visible : undefined} inert={!active || !visible}
+              data-layer-visible={tab === "mods" ? active : undefined} inert={!active}
               ref={active ? contentListRef : undefined} onScroll={active ? event => revealMoreContent(event.currentTarget) : undefined}>
           {isCatalog ? (
             catalogLoading ? <CatalogLoadingState label={search ? "Searching Modrinth" : `Loading featured ${categoryLabel.toLowerCase()}`} /> : catalogError ? <ContentEmptyState title="Couldn’t load Modrinth results." description={catalogError} actions={<button onClick={() => setCatalogRetry(value => value + 1)}>Try again</button>} /> : catalog.items.length ? renderedCatalogItems.map(item => {
@@ -3215,7 +3211,13 @@ export function App() {
   const [alulaOrigin, setAlulaOrigin] = useState<AppPage>("home");
   const [alulaOpened, setAlulaOpened] = useState(false);
   useEffect(() => { if (page === "alula") setAlulaOpened(true); }, [page]);
+  const pendingDashboardClick = useRef<number | undefined>(undefined);
+  const cancelDashboardClick = () => {
+    window.clearTimeout(pendingDashboardClick.current);
+    pendingDashboardClick.current = undefined;
+  };
   const setPage = (next: AppPage, entry: typeof creationEntry.step = "source", link = "") => {
+    cancelDashboardClick();
     if (next === "social") { setSocialDock("pinned"); return; }
     setPlayAfterReview(null);
     setWorkspaceInstanceId(null);
@@ -3250,16 +3252,11 @@ export function App() {
   }, [instanceRoute, selectedInstance, selectedInstanceId]);
   const workspace = useRef<HTMLElement>(null);
   const contextSidebar = useRef<HTMLElement>(null);
+  const workspaceRoute = workspaceInstance ? JSON.stringify([workspaceInstance.id, activeWorkspacePage])
+    : page === "instance" ? "instance/" + selectedInstance?.id : page;
   useLayoutEffect(() => {
-    const main = workspace.current;
-    if (!main) return;
-    main.scrollTop = 0;
-    if (document.documentElement.dataset.animations === "on" && document.documentElement.dataset.performance !== "ultra" && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      const transition = waapi.animate(main, { opacity: [0.86, 1], duration: 120, ease: "outQuad" });
-      return () => { transition.cancel(); };
-    }
-  }, [page, selectedInstance?.id, workspaceInstance?.id, activeWorkspacePage]);
-  const instanceOpenTimers = useRef(new Map<string, number>());
+    if (workspace.current) workspace.current.scrollTop = 0;
+  }, [workspaceRoute]);
   const [spotlightInstanceId, setSpotlightInstanceId] = useState<string | null>(() => localStorage.getItem("bloom-spotlight-instance"));
   const [gameDownload, setDownload] = useState<DownloadViewState>({
     active: false,
@@ -3309,6 +3306,7 @@ export function App() {
   const [updateError, setUpdateError] = useState("");
   const [mockUpdateActive, setMockUpdateActive] = useState(false);
   const updateCheckStarted = useRef(false);
+  const updateCheckFailed = useRef(false);
   const updateCheck = useRef<Promise<TauriUpdate | null> | undefined>(undefined);
   const updateInFlight = useRef(false);
   const updateAttempt = useRef<UpdateAttempt>({ stage: "ready" });
@@ -3435,18 +3433,21 @@ export function App() {
   }, [currentVersion, observeLauncher]);
   const checkedDuplicates = useRef(new Set<string>());
   useEffect(() => {
-    if (libraryState !== "ready") return;
-    const pending = instances.filter(item => item.loader.toLowerCase() === "fabric" && !checkedDuplicates.current.has(item.id));
-    if (!pending.length) return;
-    pending.forEach(item => checkedDuplicates.current.add(item.id));
+    if (libraryState !== "ready" || gameDownload.active || gameRunning) return;
+    let stopped = false;
     void (async () => {
-      for (const item of pending) {
+      for (const item of instances) {
+        if (stopped || launchRequestPending.current) break;
+        if (item.loader.toLowerCase() !== "fabric" || checkedDuplicates.current.has(item.id)) continue;
+        checkedDuplicates.current.add(item.id);
         const report = await invoke<ModDuplicateReport>("check_mod_duplicates", { instanceId: item.id, repair: true })
           .catch(() => invoke<ModDuplicateReport>("check_mod_duplicates", { instanceId: item.id }).catch(() => undefined));
         if (report?.archived) void refreshInstalledContent(item, "mods", true);
       }
     })();
-  }, [instances, libraryState]);
+    return () => { stopped = true; };
+  }, [instances, libraryState, gameDownload.active, gameRunning]);
+  useEntrance(workspaceRoute, settings.animations && !settings.ultraPerformance, () => workspace.current);
   const sidebarImage = useLauncherImage(settings.rightSidebar === "Custom Image", "selected");
   const editingWallpaper = page === "settings" && settingsTarget === "Background";
   const wallpaper = useLauncherImage(settings.backdrop.source === "Image" || editingWallpaper, "wallpaper");
@@ -3469,6 +3470,9 @@ export function App() {
     },
   });
   const contentActivity = contentDownloads.current;
+  // Completion can stay visible for three seconds without holding the Play button.
+  const launchBusy = gameRunning || (gameDownload.active && gameDownload.state !== "complete")
+    || Boolean(contentActivity && contentPending(contentActivity));
   const download: DownloadViewState = contentActivity ? {
     active: true, state: contentActivity.state === "installed" ? "complete" : "installing",
     progress: contentActivity.progress, message: contentActivity.message, instanceId: contentActivity.instanceId,
@@ -3484,10 +3488,7 @@ export function App() {
       || contentDownloads.tasks.some(contentPending)
       || (gameDownload.active && (gameDownload.state === "installing" || gameDownload.state === "launching"))
       ? "Wait for the active task" : undefined;
-  useEffect(() => () => {
-    instanceOpenTimers.current.forEach((timer) => window.clearTimeout(timer));
-    instanceOpenTimers.current.clear();
-  }, []);
+  useEffect(() => cancelDashboardClick, []);
   useEffect(() => {
     if (!profileMenuOpen || !profile?.id) return;
     // A quick reopen can reverse the exit before the rows unmount.
@@ -3590,11 +3591,16 @@ export function App() {
     document.documentElement.dataset.buttonPressDuration = String(buttonPressDuration);
   }, [settings, resolvedTheme]);
   useEffect(() => {
-    const activePresses = new WeakMap<HTMLElement, Animation>();
-    const press = (event: PointerEvent) => {
+    const activePresses = new Map<HTMLElement, Animation>();
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+    const stop = () => {
+      for (const animation of activePresses.values()) animation.cancel();
+      activePresses.clear();
+    };
+    const press = (event: globalThis.MouseEvent) => {
       if (event.button !== 0 || document.documentElement.dataset.animations !== "on" || document.documentElement.dataset.performance === "ultra") return;
       const target = event.target instanceof Element ? event.target.closest<HTMLElement>("button, .instance-library-card") : null;
-      if (!target || (target instanceof HTMLButtonElement && target.disabled) || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      if (!target || target.matches(":disabled, [aria-disabled=true]") || reduced.matches) return;
       // A transformed preview button would pull its stretched hit area away from the card footer.
       if (target.matches(".store-card-open")) return;
       // The icon rail owns its feedback. Instance selection buttons animate their own flat face.
@@ -3602,48 +3608,55 @@ export function App() {
       if (target.closest(".desktop-instance-link") && !target.matches(".instance-nav-name:not([data-folder-drag-handle])")) return;
       if (target.closest(".comparison-canvas") || target.closest(".desktop-titlebar") || target.classList.contains("instance-icon-picker") || target.classList.contains("profile-settings-avatar") || target.classList.contains("window-control")) return;
       const duration = Number(document.documentElement.dataset.buttonPressDuration || 0);
-      const pressTargets = [target];
-      for (const target of pressTargets) {
-        activePresses.get(target)?.cancel();
-        activePresses.delete(target);
-        if (duration <= 0) continue;
-        const animation = target.animate(
-          [
-            { translate: "0 0", scale: "1" },
-            { translate: "0 1.5px", scale: ".975" },
-            { translate: "0 -.5px", scale: "1.008" },
-            { translate: "0 0", scale: "1" },
-          ],
-          {
-            duration,
-            easing: "cubic-bezier(.2,.72,.22,1)",
-            fill: "none",
-          },
-        );
-        activePresses.set(target, animation);
-        void animation.finished
-          .catch(() => undefined)
-          .finally(() => {
-            if (activePresses.get(target) === animation) activePresses.delete(target);
-          });
-      }
+      if (duration <= 0) return;
+      const previous = activePresses.get(target);
+      const style = previous && getComputedStyle(target);
+      const start = { translate: style?.translate || "0 0", scale: style?.scale || "1" };
+      previous?.cancel();
+      const animation = target.animate([
+        start,
+        { translate: "0 1.5px", scale: ".975" },
+        { translate: "0 -.5px", scale: "1.008" },
+        { translate: "0 0", scale: "1" },
+      ], { duration, easing: "cubic-bezier(.2,.72,.22,1)" });
+      activePresses.set(target, animation);
+      const release = () => {
+        if (activePresses.get(target) === animation) activePresses.delete(target);
+      };
+      animation.onfinish = animation.oncancel = release;
     };
+    const keyboardClick = (event: globalThis.MouseEvent) => { if (!event.detail && event.isTrusted) press(event); };
+    reduced.addEventListener("change", stop);
     document.addEventListener("pointerdown", press, { passive: true });
-    return () => document.removeEventListener("pointerdown", press);
-  }, []);
+    document.addEventListener("click", keyboardClick);
+    return () => {
+      reduced.removeEventListener("change", stop);
+      document.removeEventListener("pointerdown", press);
+      document.removeEventListener("click", keyboardClick);
+      stop();
+    };
+  }, [settings.animations, settings.ultraPerformance, settings.buttonPressDuration]);
   useEffect(() => { if (requestedPage !== "new-instance") localStorage.setItem("bloom-last-page", instanceRoute ? "instances" : requestedPage); }, [requestedPage, instanceRoute]);
   useEffect(() => {
     if (spotlightInstanceId) localStorage.setItem("bloom-spotlight-instance", spotlightInstanceId);
     else localStorage.removeItem("bloom-spotlight-instance");
   }, [spotlightInstanceId]);
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    void getCurrentWindow().onCloseRequested(async event => {
-      if (!settings.tray) return;
+    // Without tray mode let the native close proceed. The JS listener would
+    // otherwise request a separate window destroy after the callback returns.
+    if (!settings.tray) return;
+    let active = true;
+    const subscription = getCurrentWindow().onCloseRequested(async event => {
+      if (!active) return;
       event.preventDefault();
-      await getCurrentWindow().hide();
-    }).then(value => { unlisten = value; });
-    return () => unlisten?.();
+      try { await getCurrentWindow().hide(); }
+      catch (error) { showToolMessage(String(error), "error"); }
+    });
+    void subscription.catch(error => { if (active) showToolMessage(String(error), "error"); });
+    return () => {
+      active = false;
+      void subscription.then(unlisten => unlisten()).catch(() => {});
+    };
   }, [settings.tray]);
   const checkForUpdates = async (manual = false, fromConfirmation = false) => {
     if (import.meta.env.DEV) {
@@ -3660,10 +3673,14 @@ export function App() {
       updateCheck.current = invoke<ConstructorParameters<typeof TauriUpdate>[0] | null>("check_launcher_update").then(async metadata => {
         const update = metadata ? new TauriUpdate(metadata) : null;
         setAvailableUpdate(update);
+        updateCheckFailed.current = false;
         setUpdateVerified(true);
         await observeLauncher(update?.currentVersion ?? currentVersion, update?.version, true);
         if (availableUpdate) void availableUpdate.close().catch(() => {});
         return update;
+      }, error => {
+        updateCheckFailed.current = true;
+        throw error;
       }).finally(() => {
         updateCheck.current = undefined;
         setUpdateChecking(false);
@@ -3687,6 +3704,14 @@ export function App() {
     }
   };
   useEffect(() => {
+    if (import.meta.env.DEV || !settings.updates || availableUpdate) return;
+    const retry = () => {
+      if (updateCheckFailed.current && !updateCheck.current) void checkForUpdates(false);
+    };
+    window.addEventListener("online", retry);
+    return () => window.removeEventListener("online", retry);
+  }, [settings.updates, availableUpdate, currentVersion]);
+  useEffect(() => {
     let cancelled = false;
     const timer = window.setTimeout(() => {
       if (cancelled) return;
@@ -3696,7 +3721,7 @@ export function App() {
       if (!import.meta.env.DEV && settings.updates) void checkForUpdates(false);
     }, 1800);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, []);
+  }, [settings.updates]);
 
   useEffect(() => {
     if (!import.meta.env.DEV) return;
@@ -3772,12 +3797,25 @@ export function App() {
     if (profile) localStorage.setItem("bloom-profile", JSON.stringify(profile));
     else localStorage.removeItem("bloom-profile");
   }, [profile]);
+  // The Settings page unmounts on navigation. Only the native receipt authorizes removal.
+  const unresolvedPurge = useRef<string | null>(null);
+  const accountRead = useRef(0);
   const refreshAccounts = async () => {
-    const list = await invoke<MinecraftAccountList>("list_minecraft_accounts");
-    setAccounts(list.accounts);
-    const active = await invoke<MinecraftProfile | null>("get_saved_minecraft_profile");
-    setProfile(active);
-    return active;
+    const request = ++accountRead.current;
+    try {
+      const list = await invoke<MinecraftAccountList>("list_minecraft_accounts");
+      if (request !== accountRead.current) return;
+      const active = await invoke<MinecraftProfile | null>("get_saved_minecraft_profile");
+      if (request !== accountRead.current) return;
+      setAccounts(list.accounts);
+      setProfile(active);
+      return active;
+    } catch (error) {
+      if (request === accountRead.current) throw error;
+    }
+  };
+  const refreshAfterLogin = () => {
+    void refreshAccounts().catch(error => showToolMessage(String(error), "error"));
   };
   useEffect(() => {
     const fallback = window.setTimeout(() => {
@@ -3787,6 +3825,7 @@ export function App() {
     const timer = window.setTimeout(() => {
       void refreshAccounts()
         .then(active => {
+          if (active === undefined) return;
           if (active && localStorage.getItem(ONBOARDING_COMPLETE_STORAGE_KEY) !== "complete") {
             localStorage.setItem(ONBOARDING_COMPLETE_STORAGE_KEY, "complete");
             setOnboardingOpen(false);
@@ -3801,7 +3840,7 @@ export function App() {
           window.clearTimeout(fallback);
           setAccountHydrated(true);
         });
-    }, 250);
+    }, 0);
     return () => { window.clearTimeout(timer); window.clearTimeout(fallback); };
   }, []);
   useEffect(() => {
@@ -3832,10 +3871,19 @@ export function App() {
   };
   useEffect(() => { void refreshInstances(); return () => { instanceRead.current = undefined; }; }, []);
   useEffect(() => { if (libraryState === "ready") pruneInstalledContent(instances); }, [libraryState, instances]);
-  const refreshPackMemberships = () => void invoke<PackChannelMembership[]>("list_pack_channel_memberships")
-    .then(items => setPackMemberships(new Map(items.map(item => [item.instanceId, item.role]))))
-    .catch(() => setPackMemberships(new Map()));
-  useEffect(() => { refreshPackMemberships(); }, [instances]);
+  const membershipRead = useRef(0);
+  const refreshPackMemberships = () => {
+    const request = ++membershipRead.current;
+    void invoke<PackChannelMembership[]>("list_pack_channel_memberships")
+      .then(items => {
+        if (membershipRead.current === request) setPackMemberships(new Map(items.map(item => [item.instanceId, item.role])));
+      })
+      .catch(() => { if (membershipRead.current === request) setPackMemberships(new Map()); });
+  };
+  useEffect(() => {
+    if (libraryState === "ready") refreshPackMemberships();
+    return () => { membershipRead.current++; };
+  }, [instances, libraryState]);
   useEffect(() => {
     if (gameRunning || download.active) return;
     const timer = window.setTimeout(() => {
@@ -3983,7 +4031,7 @@ export function App() {
   }, [gameDownload.state, gameDownload.instanceId, gameDownload.progress, gameDownload.active]);
   const launch = async (instance: InstanceDraft, portalTarget?: PortalTarget, reviewed = false) => {
     if (launchRequestPending.current) return;
-    if (download.active || gameRunning || applyingUpdate.current || modMaintenance.active || updateInFlight.current) {
+    if (launchBusy || applyingUpdate.current || modMaintenance.active || updateInFlight.current) {
       showToolMessage("Something is already downloading or running. Please wait.", "notification");
 
       return;
@@ -4158,20 +4206,13 @@ export function App() {
   const handleInstanceClick = (event: MouseEvent<HTMLElement>, instance: InstanceDraft) => {
     if (!settings.doubleClickToPlay || event.detail === 0) { openInstancePage(instance); return; }
     if (event.detail !== 1) return;
-    const previous = instanceOpenTimers.current.get(instance.id);
-    if (previous !== undefined) window.clearTimeout(previous);
-    const timer = window.setTimeout(() => {
-      instanceOpenTimers.current.delete(instance.id);
-      openInstancePage(instance);
-    }, 240);
-    instanceOpenTimers.current.set(instance.id, timer);
+    cancelDashboardClick();
+    pendingDashboardClick.current = window.setTimeout(() => openInstancePage(instance), 240);
   };
   const handleInstanceDoubleClick = (event: MouseEvent<HTMLElement>, instance: InstanceDraft) => {
     if (!settings.doubleClickToPlay) return;
     event.preventDefault();
-    const timer = instanceOpenTimers.current.get(instance.id);
-    if (timer !== undefined) window.clearTimeout(timer);
-    instanceOpenTimers.current.delete(instance.id);
+    cancelDashboardClick();
     void launch(instance);
   };
   const installContent = async (instance: InstanceDraft, item: CatalogItem, category: Exclude<InstanceTab, "settings">) => {
@@ -4263,7 +4304,14 @@ export function App() {
     try { await invoke("repair_minecraft_installation", { instanceId: mostRecentInstance.id }); }
     catch (error) { setDownload({ active: false, progress: 0, state: "idle", message: "" }); showToolMessage(String(error), "error"); }
   };
-  const switchTargets: SwitchTarget[] = [
+  const studio = useRef<{ ask: () => void }>(null);
+  const openStudio = () => studio.current?.ask();
+  const roleKey = profile ? accountKey(profile.id) : null;
+  const currentRole = usePanel(roles, roleKey, useCallback(() => readRole(profile!.id), [profile?.id]));
+  const studioAvailable = !currentRole.error && currentRole.value?.role === "Partner" && currentRole.value.canOpenStudio;
+  useDropAlerts(profile?.id, showToolMessage);
+  const switchTargets = (): SwitchTarget[] => [
+    ...(studioAvailable ? [{ id: "partner-studio", label: "Partner Studio", detail: profile!.name, kind: "page" as const, run: openStudio }] : []),
     ...discoverySections.map(({ label }) => ({ id: `locker:${label}`, label, detail: "Cosmetics", kind: "page" as const, run: () => { setLockerSection(label); setPage("locker"); } })),
     ...instances.map(instance => ({ id: `instance:${instance.id}`, label: instance.name, detail: `${instance.version} · ${instance.loader}`, kind: "instance" as const, run: () => openInstancePage(instance) })),
     ...([ ["Home", "home"], ["Instances", "instances"], ["Locker", "locker"], ["Social", "social"], ["Alula", "alula"], ["Screenshots", "screenshots"], ["Portal", "portal"], ["Downloads", "downloads"], ["Logs", "logs"], ["New instance", "new-instance"] ] as const).map(([label, destination]) => ({ id: `page:${destination}`, label, detail: "Page", kind: "page" as const, run: () => setPage(destination) })),
@@ -4414,7 +4462,7 @@ export function App() {
       if (!row) return;
       const id = row[0];
       const action = id === "import" ? importModpack : id === "folder" ? openGameFolder
-        : switchTargets.find(target => target.id === id)?.run;
+        : switchTargets().find(target => target.id === id)?.run;
       if (action) { event.preventDefault(); event.stopPropagation(); action(); }
     };
     window.addEventListener("keydown", onKey, true);
@@ -4422,7 +4470,7 @@ export function App() {
   });
   const currentSettingsPage = (label: string) => !settingsQuery.trim() && settingsTarget === label ? "page" : undefined;
   const sectionButton = ([Icon, label]: typeof settingTabs[number]) => <button key={label} aria-current={currentSettingsPage(label)} onClick={() => openSettings(label)}>
-    <Icon size={17} aria-hidden="true" />{settingsLabel(label)}
+    <Icon size={17} aria-hidden="true" /><span className="segment-label">{settingsLabel(label)}</span>
   </button>;
   return <LauncherIconProvider value={iconPreferences} onLoadError={restoreIconSet}>
     {!accountHydrated ? <OnboardingSplash /> : onboardingOpen || previewOnboarding ? (
@@ -4437,7 +4485,7 @@ export function App() {
       setProfile(nextProfile);
       setOnboardingOpen(false);
       setPage("home");
-      void refreshAccounts();
+      refreshAfterLogin();
     }} />
     ) : (
     <ShortcutContext.Provider value={settings.shortcuts}><ContentTransferContext.Provider value={contentTransfer.controls}>
@@ -4468,6 +4516,7 @@ export function App() {
       data-workspace-rail={showWorkspacePanel ? "on" : "off"}
       tabIndex={-1}
     >
+      {studioAvailable && profile && <StudioPrompt key={profile.id} ref={studio} accountId={profile.id} playerName={profile.name}/>}
       <QuickSwitcher targets={switchTargets} />
       <DesktopTitleBar menus={applicationMenus} onHome={() => setPage("home")} onExpand={contextCollapsed ? () => { setSidebarCollapsed(false); localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, "false"); } : undefined}
         launchProgress={titleBarLaunch.progress} motion={settings.animations && !settings.ultraPerformance}
@@ -4543,6 +4592,7 @@ export function App() {
                   accounts={accounts.length ? accounts : [profile]} switching={switchingAccount} onSwitch={switchAccount}
                   onSettings={() => { setProfileMenuOpen(false); openSettings("My Profile"); }} onNotify={showToolMessage} />}
                 <div className="account-menu-actions">
+                  {studioAvailable && <button role="menuitem" onClick={() => { setProfileMenuOpen(false); openStudio(); }}><ExternalLink size={17}/>Partner Studio</button>}
                   <button role="menuitem" onClick={() => { setProfileMenuOpen(false); openSettings("My Profile", true); }}><Plus size={17}/>Add account</button>
                 </div>
                 <div className="profile-popover-rule" />
@@ -4565,7 +4615,7 @@ export function App() {
                 onSignedIn={(nextProfile) => {
                   setProfile(nextProfile);
                   setSignInOpen(false);
-                  void refreshAccounts();
+                  refreshAfterLogin();
                 }}
               />
             </>
@@ -4587,35 +4637,35 @@ export function App() {
           <h2>Downloads</h2>
           {downloadSummary.filter(item => item.title !== "Stopped" || item.count || downloadSection === "Stopped").map(({ title, Icon, count }) =>
             <button key={title} aria-label={title} aria-current={downloadSection === title ? "page" : undefined} onClick={() => setDownloadSection(title)}>
-              <Icon size={16} aria-hidden="true"/><span>{title}</span><small>{count}</small>
+              <Icon size={16} aria-hidden="true"/><span className="segment-label">{title}</span><small className="segment-label">{count}</small>
             </button>)}
         </nav> : page === "locker" ? <nav className="desktop-context-links locker-navigation" aria-label="Locker categories">
           {lockerNavigation.map(group => <section key={group.title} className="locker-nav-group" aria-label={group.title}>
             <h2>{group.title}</h2>
-            {group.entries.map(({ label, icon: Icon }) => <button key={label} aria-current={label === lockerSection ? "page" : undefined} onClick={() => { setPartnerTarget(undefined); setLockerSection(label); }}><Icon size={18} aria-hidden="true"/>{label}</button>)}
+            {group.entries.map(({ label, icon: Icon }) => <button key={label} aria-current={label === lockerSection ? "page" : undefined} onClick={() => { setPartnerTarget(undefined); setLockerSection(label); }}><Icon size={18} aria-hidden="true"/><span className="segment-label">{label}</span></button>)}
           </section>)}
         </nav> : page === "portal" ? <nav className="desktop-context-links portal-navigation" aria-label="Portal destinations">
           <h2>Portal</h2>
           {(["All", "Servers", "Worlds"] as const).map(section => {
             const Icon = section === "All" ? Orbit : section === "Servers" ? Server : Cuboid;
             return <button key={section} aria-current={portalSection === section ? "page" : undefined} onClick={() => setPortalSection(section)}>
-              <Icon size={17}/>{section}
+              <Icon size={17}/><span className="segment-label">{section}</span>
             </button>;
           })}
         </nav> : page === "screenshots" ? <nav className="desktop-context-links shot-navigation" aria-label="Screenshot library">
           <h2>Screenshots</h2>
-          <button aria-current={!shotFilter ? "page" : undefined} onClick={() => setShotLibrary("")}><ImagePlus size={17}/>All screenshots</button>
+          <button aria-current={!shotFilter ? "page" : undefined} onClick={() => setShotLibrary("")}><ImagePlus size={17}/><span className="segment-label">All screenshots</span></button>
           {instances.length > 0 && <h3>Instances</h3>}
           {instances.map(item => <button key={item.id} className="shot-instance" aria-current={shotFilter === item.id ? "page" : undefined} onClick={() => setShotLibrary(item.id)}>
-            <CatalogArtwork source={item.icon} fallback={<Cuboid size={29} aria-hidden="true" />} /><span>{item.name}{instances.some(other => other.id !== item.id && other.name === item.name) ? ` · ${item.id}` : ""}</span>
+            <CatalogArtwork source={item.icon} fallback={<Cuboid size={29} aria-hidden="true" />} /><span className="segment-label">{item.name}{instances.some(other => other.id !== item.id && other.name === item.name) ? ` · ${item.id}` : ""}</span>
           </button>)}
         </nav> : !wideWorkspace && <InstanceSidebar folderCache={folderCache} instances={instances} selectedId={page === "instance" ? selectedInstance?.id : undefined}
           activity={gameDownload} onCancelLaunch={() => void invoke("cancel_minecraft_launch").catch(error => showToolMessage(String(error), "error"))} transferring={!!contentTransfer.dragging} onCreate={() => setPage("new-instance")}
           onOpen={openInstancePage} />}
         </div>
         {page === "settings" && <nav className="desktop-context-links" aria-label="Settings help">
-            <button aria-current={currentSettingsPage("About Delight")} onClick={() => openSettings("About Delight")}><Info size={17} aria-hidden="true"/>About Delight</button>
-            <button onClick={() => void openUrl("mailto:support@bloomclient.org").catch(error => showToolMessage(String(error), "error"))}><CircleHelp size={17} aria-hidden="true"/>Help &amp; feedback<ExternalLink size={12} aria-hidden="true"/></button>
+            <button aria-current={currentSettingsPage("About Delight")} onClick={() => openSettings("About Delight")}><Info size={17} aria-hidden="true"/><span className="segment-label">About Delight</span></button>
+            <button onClick={() => void openUrl("mailto:support@bloomclient.org").catch(error => showToolMessage(String(error), "error"))}><CircleHelp size={17} aria-hidden="true"/><span className="segment-label">Help &amp; feedback</span><ExternalLink size={12} aria-hidden="true"/></button>
           </nav>}
       </aside>
       <main ref={workspace} data-desktop-page={workspaceInstance ? "pack-workspace" : page} className={`content ${page === "social" ? "social-content" : ""}`}>
@@ -4623,14 +4673,14 @@ export function App() {
           <>
             {workspaceInstance && <SharedPackOverview key={workspaceInstance.id} instance={workspaceInstance} page={activeWorkspacePage}
               sharing={sharing} onNavigate={setWorkspacePage} SelectControl={Select} onOpenLatest={openLatestWorkspaceCopy} />}
-            <InstancePage maintenance={modMaintenance} duplicateTarget={duplicateDestination?.instanceId === selectedInstance.id ? duplicateDestination.modId : undefined} workspaceOpen={Boolean(workspaceInstance)} onOpenWorkspace={() => { setWorkspacePage("overview"); setWorkspaceInstanceId(selectedInstance.id); }} contentTasks={contentDownloads.tasks} floating={floatingInstanceId === selectedInstance.id} onPopOut={() => setFloatingInstanceId(current => current === selectedInstance.id ? null : selectedInstance.id)} onMessage={showToolMessage} key={`${selectedInstance.id}:${instanceDestination}:${instanceNavigationKey}`} instance={selectedInstance} groupRole={packMemberships.get(selectedInstance.id)} busy={download.active || gameRunning || playerInstalling || Boolean(modMaintenance.active)} initialTab={instanceDestination === "view" || instanceDestination === "add-mods" ? "mods" : instanceDestination} initialCatalog={instanceDestination === "add-mods"} onPlay={target => void launch(selectedInstance, target)} onRename={name => renameClientInstance(selectedInstance, name)} onExport={() => exportClientInstance(selectedInstance)} onDuplicate={() => duplicateClientInstance(selectedInstance)} onDelete={() => deleteClientInstance(selectedInstance)} onInstallContent={(item, category) => installContent(selectedInstance, item, category)} onChanged={changed => setInstances(current => current.some(instance => instance.id === changed.id) ? current.map(instance => instance.id === changed.id ? changed : instance) : [...current, changed])} />
+            <InstancePage maintenance={modMaintenance} duplicateTarget={duplicateDestination?.instanceId === selectedInstance.id ? duplicateDestination.modId : undefined} workspaceOpen={Boolean(workspaceInstance)} onOpenWorkspace={() => { setWorkspacePage("overview"); setWorkspaceInstanceId(selectedInstance.id); }} contentTasks={contentDownloads.tasks} floating={floatingInstanceId === selectedInstance.id} onPopOut={() => setFloatingInstanceId(current => current === selectedInstance.id ? null : selectedInstance.id)} onMessage={showToolMessage} key={`${selectedInstance.id}:${instanceDestination}:${instanceNavigationKey}`} instance={selectedInstance} groupRole={packMemberships.get(selectedInstance.id)} busy={launchBusy || playerInstalling || Boolean(modMaintenance.active)} initialTab={instanceDestination === "view" || instanceDestination === "add-mods" ? "mods" : instanceDestination} initialCatalog={instanceDestination === "add-mods"} onPlay={target => void launch(selectedInstance, target)} onRename={name => renameClientInstance(selectedInstance, name)} onExport={() => exportClientInstance(selectedInstance)} onDuplicate={() => duplicateClientInstance(selectedInstance)} onDelete={() => deleteClientInstance(selectedInstance)} onInstallContent={(item, category) => installContent(selectedInstance, item, category)} onChanged={changed => setInstances(current => current.some(instance => instance.id === changed.id) ? current.map(instance => instance.id === changed.id ? changed : instance) : [...current, changed])} />
           </>
         ) : page === "logs" ? (
           <LogsPage onShare={failure ? previewFailure : undefined} entries={logs} running={gameRunning || download.state === "launching"} onClear={() => setLogs([])} />
         ) : page === "screenshots" ? (
           <ScreenshotShelf filter={shotFilter} libraryName={instances.find(item => item.id === shotFilter)?.name || "All screenshots"} onMessage={showToolMessage} />
         ) : page === "portal" ? (
-          <PortalPage filter={portalSection} instances={instances} busy={download.active || gameRunning} SelectControl={Select} onCreate={() => setPage("new-instance")} onOpenInstance={id => { const instance = instances.find(item => item.id === id); if (instance) openInstancePage(instance); }} onPlay={(id, target) => { const instance = instances.find(item => item.id === id); if (instance) void launch(instance, target); else showToolMessage("That instance is no longer available. Refresh Portal.", "error"); }} />
+          <PortalPage filter={portalSection} instances={instances} busy={launchBusy} SelectControl={Select} onCreate={() => setPage("new-instance")} onOpenInstance={id => { const instance = instances.find(item => item.id === id); if (instance) openInstancePage(instance); }} onPlay={(id, target) => { const instance = instances.find(item => item.id === id); if (instance) void launch(instance, target); else showToolMessage("That instance is no longer available. Refresh Portal.", "error"); }} />
         ) : page === "instances" ? (
           <section className="library-load-state" aria-live="polite">
             {libraryState === "error" ? <><h1>Couldn’t load your instances</h1><p>{libraryError}</p><button onClick={() => { setLibraryState("loading"); void refreshInstances(); }}><RefreshCw size={16} />Retry</button></>
@@ -4653,7 +4703,7 @@ export function App() {
             </CharacterPreviewSession>
           </Suspense>
         ) : page === "settings" ? (
-          <SettingsPage resolvedTheme={resolvedTheme} settings={settings} setSettings={setSettings} onSignOut={signOut} profile={profile} sidebarImage={sidebarImage} wallpaper={wallpaper} initialTab={settingsTarget} query={settingsQuery} onNavigate={openSettings} addAccount={addAccount} navigationKey={settingsNavigationKey} currentVersion={currentVersion} availableVersion={displayedUpdateVersion || null} updateChecking={updateChecking} onCheckUpdates={() => void checkForUpdates(true)} onOpenUpdate={openUpdateConfirmation} modMaintenance={<ModMaintenanceSettings maintenance={modMaintenance}
+          <SettingsPage unresolvedPurge={unresolvedPurge} resolvedTheme={resolvedTheme} settings={settings} setSettings={setSettings} onSignOut={signOut} onStudio={openStudio} profile={profile} sidebarImage={sidebarImage} wallpaper={wallpaper} initialTab={settingsTarget} query={settingsQuery} onNavigate={openSettings} addAccount={addAccount} navigationKey={settingsNavigationKey} currentVersion={currentVersion} availableVersion={displayedUpdateVersion || null} updateChecking={updateChecking} onCheckUpdates={() => void checkForUpdates(true)} onOpenUpdate={openUpdateConfirmation} modMaintenance={<ModMaintenanceSettings maintenance={modMaintenance}
             instances={instances} libraryReady={libraryState === "ready"} followUpdates={followChecks.reviews} onOpenInstance={(id, release) => {
               const instance = instances.find(item => item.id === id);
               if (instance) {
@@ -4663,7 +4713,7 @@ export function App() {
                   setInstanceDestination("mods");
                 }
               }
-            }} />} accounts={accounts} switchingAccount={switchingAccount} onSwitchAccount={switchAccount} onAccountAdded={(next) => { setProfile(next); void refreshAccounts(); }} onPreviewOnboarding={import.meta.env.DEV || import.meta.env.VITE_ONBOARDING_PREVIEW === "1" ? () => setPreviewOnboarding(true) : undefined} onRestartOnboarding={() => { setProfileMenuOpen(false); setSignInOpen(false); setOnboardingOpen(true); }} />
+            }} />} accounts={accounts} switchingAccount={switchingAccount} onSwitchAccount={switchAccount} onAccountAdded={(next) => { setProfile(next); refreshAfterLogin(); }} onPreviewOnboarding={import.meta.env.DEV || import.meta.env.VITE_ONBOARDING_PREVIEW === "1" ? () => setPreviewOnboarding(true) : undefined} onRestartOnboarding={() => { setProfileMenuOpen(false); setSignInOpen(false); setOnboardingOpen(true); }} />
         ) : page === "new-instance" ? (
           creationEntry.step === "player-link" ? <PlayerLinkPage key={creationEntry.revision} initialLink={creationEntry.link} instances={instances}
             otherInstallActive={playerInstalling} onInstallLinkChange={setInstallingPlayerLink}
@@ -4698,7 +4748,7 @@ export function App() {
             instances={instances}
             selectedId={spotlightInstanceId}
             onMods={openInstancePage}
-            busy={download.active || gameRunning}
+            busy={launchBusy}
             onSelect={setSpotlightInstanceId}
             onPlay={(instance) => void launch(instance)}
             onCreate={() => setPage("new-instance")}
@@ -4710,7 +4760,7 @@ export function App() {
               <button onClick={event => handleInstanceClick(event, item)} onDoubleClick={event => handleInstanceDoubleClick(event, item)}>
                 {item.icon ? <img src={item.icon} alt="" /> : <Cuboid size={20} />}<span><strong>{item.name}</strong><small>{item.version} · {item.loader}</small></span>
               </button>
-              <button disabled={download.active || gameRunning} aria-label={`Play ${item.name}`} onClick={() => void launch(item)}><LaunchFill activity={gameDownload} instanceId={item.id}/><Play size={16} />{instanceLaunchProgress(gameDownload, item.id) !== null ? "Launching…" : gameRunning && gameDownload.instanceId === item.id ? "Running…" : "Play"}</button>
+              <button disabled={launchBusy} aria-label={`Play ${item.name}`} onClick={() => void launch(item)}><LaunchFill activity={gameDownload} instanceId={item.id}/><Play size={16} />{instanceLaunchProgress(gameDownload, item.id) !== null ? "Launching…" : gameRunning && gameDownload.instanceId === item.id ? "Running…" : "Play"}</button>
             </div>)}
             {instances.length > 4 && <button onClick={() => setPage("instances")}>View all instances<ChevronRight size={15} /></button>}
             <h2>Launcher tools</h2>
@@ -4790,14 +4840,14 @@ export function App() {
         ]}
         openDownloads={() => setPage("downloads")} />}
       {showWorkspacePanel && settings.rightSidebar === "Custom Image" && <CustomImageSidebar image={sidebarImage.image} source={sidebarImage.source} rail={sidebarImage.rail} />}
-      {showWorkspacePanel && settings.rightSidebar === "Friends" && <FriendsSidebar openSocial={friendId => {
+      {showWorkspacePanel && settings.rightSidebar === "Friends" && <FriendsSidebar key={profile?.id ?? "signed-out"} openSocial={friendId => {
         setSocialDestination({ friendId });
         setPage("social");
       }} />}
       <SocialDock mode={socialDock} setMode={setSocialDock}>
-        <SocialPage instances={instances.filter(item => item.visible)} launchBusy={download.active || gameRunning || playerInstalling} onJoinServer={(id, address) => { const instance = instances.find(item => item.visible && item.id === id); if (instance) void launch(instance, {kind:"server", target:address}); }} key={profile?.id ?? "signed-out"} destination={socialDestination} onNotify={(message, kind) => showToolMessage(message, kind === "error" ? "error" : "notification")} onInstanceImported={(result) => { setSocialDock("closed"); setSharedPackMissingMods(result.missingMods); setDownload({ active: true, progress: 1, state: "installing", message: "Importing shared instance", instanceId: result.instanceId, taskKind: "game" }); refreshPackMemberships(); setDownloadSection("Downloading"); setPage("downloads"); void refreshInstances(); }} />
+        <SocialPage instances={instances.filter(item => item.visible)} launchBusy={launchBusy || playerInstalling} onJoinServer={(id, address) => { const instance = instances.find(item => item.visible && item.id === id); if (instance) void launch(instance, {kind:"server", target:address}); }} key={profile?.id ?? "signed-out"} destination={socialDestination} onNotify={(message, kind) => showToolMessage(message, kind === "error" ? "error" : "notification")} onInstanceImported={(result) => { setSocialDock("closed"); setSharedPackMissingMods(result.missingMods); setDownload({ active: true, progress: 1, state: "installing", message: "Importing shared instance", instanceId: result.instanceId, taskKind: "game" }); refreshPackMemberships(); setDownloadSection("Downloading"); setPage("downloads"); void refreshInstances(); }} />
       </SocialDock>
-      {floatingInstance && <FloatingInstancePlayer instance={floatingInstance} busy={download.active || gameRunning} onPlay={() => void launch(floatingInstance)} onClose={() => { setFloatingInstanceId(null); document.querySelector<HTMLButtonElement>(".instance-more")?.focus(); }} />}
+      {floatingInstance && <FloatingInstancePlayer instance={floatingInstance} busy={launchBusy} onPlay={() => void launch(floatingInstance)} onClose={() => { setFloatingInstanceId(null); document.querySelector<HTMLButtonElement>(".instance-more")?.focus(); }} />}
       {crashPreview && <CrashDetails {...crashPreview} close={() => setCrashPreview(undefined)} />}
       <PlayerInstallBar link={installingPlayerLink} />
       {settings.snowfall === true && settings.animations && !settings.ultraPerformance && <LauncherSnowfall light={resolvedTheme === "light"} settings={settings.snowfallOptions} />}

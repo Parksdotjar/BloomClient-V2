@@ -17,7 +17,7 @@ fn uuid(value: &str) -> bool {
 pub(crate) fn is_partner_uri(url: &Url) -> bool {
     let Some(path) = url.as_str().strip_prefix("delight://partner/") else { return false; };
     match path.split_once('?') {
-        Some((name, query)) => handle(name) && query.strip_prefix("item=").is_some_and(uuid),
+        Some((name, query)) => handle(name) && query.strip_prefix("item=").or_else(|| query.strip_prefix("collection=")).is_some_and(uuid),
         None => handle(path),
     }
 }
@@ -26,6 +26,7 @@ pub(crate) fn is_partner_uri(url: &Url) -> bool {
 pub(crate) async fn published_partners(lookup: String, value: Option<String>, query: Option<String>, cursor: Option<String>) -> Result<Value, String> {
     let id = value.as_deref().unwrap_or_default();
     let path = match lookup.as_str() {
+        "drops" => "/v1/partners?drops=1".to_owned(),
         "directory" => "/v1/partners".to_owned(),
         "handle" if handle(id) => format!("/v1/partners/{id}"),
         "id" if uuid(id) || (id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())) => format!("/v1/partners/by-id/{id}"),
@@ -56,10 +57,11 @@ mod tests {
     #[test]
     fn partner_links_scope_the_destination() {
         let id = "dceda04c-f88a-46ee-8adc-fcc1b39b44ae";
-        for raw in [String::from("delight://partner/studio-9"), format!("delight://partner/studio-9?item={id}")] {
+        for raw in [String::from("delight://partner/studio-9"), format!("delight://partner/studio-9?item={id}"), format!("delight://partner/studio-9?collection={id}")] {
             assert!(is_partner_uri(&Url::parse(&raw).unwrap()));
         }
         for raw in ["delight://partner/x", "delight://partner/abc/else", "delight://user@partner/abc",
+            "delight://partner/abc?collection=bad", "delight://partner/abc?collection=",
             "delight://partner/abc?item=", "delight://partner/abc?do=equip", "delight://partner/abc#x",
             "delight://partner/abc?item=https://other.test", "delight://partner/%2Fabc"] {
             assert!(!is_partner_uri(&Url::parse(raw).unwrap()));

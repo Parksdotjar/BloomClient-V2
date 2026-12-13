@@ -16,11 +16,26 @@
   pointer-events: none;
   border-radius: 6px;
   background: var(--segment-face);
-  transform: translateX(calc(100% * var(--segment-index)));
+  transform: translateX(calc(100% * var(--segment-slide-index, var(--segment-index))));
 }
+.segmented-control[data-fit-labels] {
+  position: relative;
+  grid-template-columns: repeat(var(--segment-count), max-content);
+}
+.segmented-control[data-fit-labels]::before {
+  position: absolute;
+  grid-area: auto;
+  inset: 2px auto 2px 2px;
+  width: var(--segment-width);
+  transform: translateX(var(--segment-left));
+}
+.desktop-redesign .segmented-control[data-fit-labels] > button { padding-inline: 16px; }
 @media (prefers-reduced-motion: no-preference) {
-  :root[data-animations="on"]:not([data-performance="ultra"]) .segmented-control::before {
+  :root[data-animations="on"]:not([data-performance="ultra"]) .segmented-control:not([data-segment-motion="anime"])::before {
     transition: transform 280ms cubic-bezier(.4, 0, .2, 1);
+  }
+  :root[data-animations="on"]:not([data-performance="ultra"]) .segmented-control[data-fit-labels]::before {
+    transition-property: transform, width;
   }
 }
 .desktop-redesign .segmented-control > button {
@@ -46,3 +61,12 @@
 }
 .segmented-control[data-icon-only] { width: 69px; }
 .desktop-redesign .segmented-control[data-icon-only] > button { padding: 3px; }
+
+/* Center the letterforms independently of font leading and adjacent icons. */
+.desktop-redesign .segment-label {
+  display: block;
+  line-height: 1.2;
+  text-box: trim-both cap alphabetic;
+}
+/* Truncated sidebar labels need room for descenders inside their clip. */
+.desktop-redesign .desktop-context-links button > .segment-label { padding-block: .3em; }

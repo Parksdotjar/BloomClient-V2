@@ -64,7 +64,7 @@ try {
   await page.getByRole("navigation", { name:"Main navigation" }).getByRole("button",{name:"Settings",exact:true}).click();
   await page.getByRole("navigation",{name:"Settings sections"}).getByRole("button",{name:"Accounts",exact:true}).click();
   page.on("pageerror", e => console.error(e.message));
-  const dashboard = page.getByRole("button",{name:/Partner dashboard/});
+  const dashboard = page.getByRole("button",{name:/Partner Studio/});
   const dialog = page.getByRole("dialog",{name:"Open Partner Studio?"});
   await dashboard.click();
   await dialog.getByRole("button",{name:"Cancel"}).click();
@@ -96,6 +96,13 @@ try {
     await rail.locator(".account-skin-portrait img").waitFor();
     await rail.screenshot({path:process.env.ACCOUNT_ISLAND_CLOSED_CAPTURE});
   }
+  await rail.click();
+  await menu.getByRole("menuitem",{name:"Partner Studio",exact:true}).click();
+  await page.waitForFunction(()=>window.openCount===3);
+  await page.keyboard.press("Control+k");
+  await page.getByRole("dialog",{name:"Quick switcher"}).locator("input").fill("Partner Studio");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(()=>window.openCount===4);
   await rail.hover();
   assert.equal(await rail.getAttribute("aria-expanded"),"false");
   const arrow=rail.locator(".account-island-arrow");

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { preview } from "vite";
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
-const server = await preview({ preview: { host: "127.0.0.1", port: 0, strictPort: true } });
+const server = await preview({ build:{outDir:process.env.CLIENT_TEST_DIST || "dist"}, preview: { host: "127.0.0.1", port: 0, strictPort: true } });
 const origin = "http://127.0.0.1:" + server.httpServer.address().port;
 let browser;
 try {
@@ -41,6 +41,7 @@ try {
         if (cmd === "switch_minecraft_account") return active=[player,other].find(p=>p.id===args.accountId);
         if (cmd === "social_session_state") {
           window.sessionChecks++;
+          if (args?.deviceApproval === "fixture-approval") window.unapproved=false;
           if (window.unapproved) throw Error("device_approval_required");
           return window.failSession ? {signedIn:false,user:null} : {signedIn:true,needsUsername:false,user:{id:active.id,username:active.name,minecraftUuid:active.id,minecraftUsername:active.name,online:true}};
         }
@@ -86,10 +87,10 @@ try {
   await page.getByRole("navigation", { name:"Main navigation" }).getByRole("button",{name:"Settings",exact:true}).click();
   await page.getByRole("navigation",{name:"Settings sections"}).getByRole("button",{name:"Accounts",exact:true}).click();
   page.on("pageerror", e => console.error(e.message));
-  await page.getByText("Account role unavailable").waitFor();
+  await page.getByText("Sign in to Delight to check your role.").waitFor();
   const previousChecks = await page.evaluate(() => { window.failSession = false; return window.sessionChecks; });
   await page.getByRole("button", {name:"Retry", exact:true}).click();
-  await page.getByRole("button",{name:/Partner dashboard/}).waitFor();
+  await page.getByRole("button",{name:/Partner Studio/}).waitFor();
   assert.ok(await page.evaluate(previous => window.sessionChecks > previous, previousChecks), "Retry must restore the session again after a signed-out response");
   const rail = page.getByRole("button",{name:"Account: Birch",exact:true});
   const account = page.getByRole("menu",{name:"Account menu",exact:true});
@@ -122,12 +123,20 @@ try {
   await page.evaluate(() => { window.linked = true; window.dispatchEvent(new Event("focus")); });
   await website.getByText("Account linked",{exact:true}).waitFor();
   await account.getByRole("menuitem",{name:"Account linked",exact:true}).waitFor();
-  await page.getByText("Approve this device in Friends to open Partner Studio.").waitFor();
-  assert.equal(await page.getByRole("button",{name:/Partner dashboard/}).count(),0);
+  await page.getByRole("button",{name:/Partner Studio/}).waitFor();
+  assert.equal(await page.getByRole("button",{name:"Approve this device"}).count(),0);
   await page.evaluate(() => { window.linked = false; window.linkOnIssue = true; window.dispatchEvent(new Event("focus")); });
   await website.getByRole("menuitem",{name:"Get link code"}).click();
   await website.getByText("Account linked",{exact:true}).waitFor();
   assert.equal(await website.getByRole("menuitem",{name:"Copy code"}).count(),0);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(850);
+  if(process.env.RECOVERY_DIR)await page.screenshot({path:process.env.RECOVERY_DIR+"/Partner.png"});
+  await page.getByRole("button",{name:/Partner Studio/}).click();
+  await page.getByRole("dialog").getByRole("button",{name:/Open/}).click();
+  await page.waitForFunction(()=>window.openCount===1);
+  assert.ok(await page.evaluate(()=>window.unapproved));
   console.log('Account session recovery, checked link state, offline retry, restricted device role, native copy retry, website handoff and concurrent linking passed');
 } finally {
   if (browser) await browser.close();
