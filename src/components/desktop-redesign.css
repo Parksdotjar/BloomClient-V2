@@ -79,6 +79,11 @@
 .desktop-context-body { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; }
 .desktop-redesign .desktop-create { border: 1px solid var(--desktop-line); background: var(--desktop-selection); }
 .desktop-context-label { margin: 20px 8px 8px; font-size: 12px; font-weight: 650; color: var(--muted); }
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-animations="on"]:not([data-performance="ultra"]) .desktop-redesign :is(.desktop-context-links button, .desktop-create, .rail-action) {
+    transition: background-color 140ms ease-out, color 140ms ease-out, border-color 140ms ease-out;
+  }
+}
 .desktop-context-links { display: grid; gap: 3px; min-width: 0; }
 .desktop-context-links button > :is(svg, img) { flex: none; }
 .desktop-context-links button > img { width: 19px; height: 19px; object-fit: cover; border-radius: 4px; }

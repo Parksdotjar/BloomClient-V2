@@ -11,7 +11,7 @@ export type SwitchTarget = {
     run: () => void;
 };
 export function QuickSwitcher({ targets }: {
-    targets: SwitchTarget[];
+    targets: () => SwitchTarget[];
 }) {
     const bindings = useContext(ShortcutContext);
     const [open, setOpen] = useState(false);
@@ -20,7 +20,15 @@ export function QuickSwitcher({ targets }: {
     const dialog = useRef<HTMLDialogElement>(null);
     const input = useRef<HTMLInputElement>(null);
     const previous = useRef<HTMLElement | null>(null);
-    const results = targets.filter(target => query.toLowerCase().trim().split(/\s+/).every(word => `${target.label} ${target.detail} ${target.keywords || ""}`.toLowerCase().includes(word))).slice(0, 40);
+    const words = query.toLowerCase().trim().split(/\s+/);
+    const results: SwitchTarget[] = [];
+    if (open) {
+        for (const target of targets()) {
+            const text = `${target.label} ${target.detail} ${target.keywords || ""}`.toLowerCase();
+            if (words.every(word => text.includes(word))) results.push(target);
+            if (results.length === 40) break;
+        }
+    }
     const active = Math.min(selected, Math.max(0, results.length - 1));
     const close = () => { setOpen(false); dialog.current?.close(); previous.current?.focus(); };
     useEffect(() => {

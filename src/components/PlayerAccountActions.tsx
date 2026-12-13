@@ -128,7 +128,7 @@ export function PlayerAccountActions({open, player, accounts, switching, onSwitc
         disabled={switching || account.id === player} onClick={() => onSwitch(account)}><AccountSkinPortrait accountId={account.id}/>{account.name}{account.id === player && <Check size={14}/>}</button>)}
       {panel === "link" && linked && <div className="rail-link-code" role="status"><span><Check size={15} aria-hidden="true" /> Account linked</span></div>}
       {panel === "link" && linked === undefined && <>
-        <div className="rail-link-code" role="status"><span>{linkError ? (linkError.includes("device_approval_required") ? "Approve this device in Friends to check the link." : "Couldn’t check the website link.") : "Checking website link…"}</span></div>
+        <div className="rail-link-code" role="status"><span>{linkError ? "Couldn’t check the website link." : "Checking website link…"}</span></div>
         {linkError && <button role="menuitem" onClick={checkLink}>Retry</button>}
       </>}
       {panel === "link" && linked === false && <>

@@ -115,6 +115,8 @@ function initializeLibrary(options) {
       switch (command) {
         case "list_instances": return instances;
         case "list_minecraft_accounts": return { activeId: null, accounts: [] };
+        case "onboarding_storage": return {defaultPath:"C:/Fixture", path:null, existing:false};
+        case "init_onboarding_storage": return;
         case "request_microsoft_device_code": return { user_code: "SAMPLE", verification_uri: "https://microsoft.com/devicelogin", device_code: "test", interval: 1, expires_in: 120 };
         case "complete_microsoft_login": return {id:"test-player",name:"Player"};
         case "get_minecraft_launch_status": return { active: false, progress: 0, state: "idle", message: "" };
@@ -719,7 +721,7 @@ async function checkAccess(theme, viewport) {
       return {
         labelY: text && Math.abs(centerY(text) - centerY(bounds)),
         labelX: text && Math.abs(text.left + text.width / 2 - (bounds.left + bounds.width / 2)),
-        standardChevron: chevron?.matches(".workspace-nav-caret"),
+        standardChevron: chevron?.matches(".select-trigger > .select-value + svg[data-icon-set], .workspace-nav-caret"),
         chevronY: chevron && Math.abs(centerY(chevron.getBoundingClientRect()) - centerY(bounds)),
         extraIcons: extraIcons.length,
       };
@@ -776,6 +778,13 @@ async function checkAccess(theme, viewport) {
     assert.equal(await page.getByRole("spinbutton",{name:"Use limit"}).inputValue(), "1");
     const field = page.getByRole("textbox", {name:"New invitation link"});
     const useLimit = page.getByRole("spinbutton",{name:"Use limit"});
+    await useLimit.fill("249");
+    await page.getByRole("button",{name:"Increase use limit"}).click();
+    assert.equal(await useLimit.inputValue(),"250");
+    assert.ok(await page.getByRole("button",{name:"Increase use limit"}).isDisabled());
+    await page.getByRole("button",{name:"Decrease use limit"}).click();
+    assert.equal(await useLimit.inputValue(),"249");
+    assert.equal(await useLimit.evaluate(el => getComputedStyle(el).outlineWidth),"0px");
     await useLimit.fill("0");
     await createLink.click();
     assert.equal(await field.count(), 0, "Create link keeps the form's limit validation");
@@ -1424,7 +1433,12 @@ async function checkPlayerLink(theme, viewport) {
       sessionStorage.setItem("test-first-start","1"); sessionStorage.setItem("test-player-links",JSON.stringify([link]));
     },canonical);
     await page.reload({waitUntil:"domcontentloaded"});
-    await page.getByRole("heading",{name:"Welcome to Delight"}).waitFor();
+    for (const name of ["Choose your appearance","Pick an accent color","Where should Delight live?"]) {
+      await page.getByRole("heading",{name,exact:true}).waitFor();
+      assert.equal(await page.evaluate(()=>window.playerTest.previews),0);
+      await page.getByRole("button",{name:"Next",exact:true}).click();
+    }
+    await page.getByRole("heading",{name:"Connect your Minecraft account"}).waitFor();
     assert.equal(await page.evaluate(()=>window.playerTest.previews),0);
     await page.getByRole("button",{name:"Connect Microsoft",exact:true}).click();
     await page.getByRole("button",{name:"Continue to launcher"}).click(); await button("Install & follow").waitFor();

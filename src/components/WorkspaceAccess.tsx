@@ -1,3 +1,4 @@
+import { NumberField } from "./NumberField";
 import { copyTextWithFeedback } from "../services/clipboard";
 import { useEffect, useId, useRef, useState, type ComponentType, type FormEvent } from "react";
 import { CopyIcon as Copy, PlusIcon as Plus, ArrowsClockwiseIcon as RefreshCw } from "../launcher-icons";
@@ -149,10 +150,10 @@ export function WorkspaceAccess({instance, SelectControl}: {instance: WorkspaceI
               <SelectControl value={roleLabel} options={["View", "Edit"]} onChange={value => selectRole(value === "Edit" ? "edit" : "view")}
                 disabled={busy || !sharingEnabled} ariaLabel={`Access: ${roleLabel}`} menuOwner="workspace-access" showCheckmark={false} />
             </div>
-            <label>Expires in (hours)<input type="number" min="1" max="2160" placeholder="Never" value={hours} disabled={busy || !sharingEnabled}
-              onChange={event => setHours(event.currentTarget.value)} /></label>
-            <label>Use limit<input type="number" min="1" max="250" placeholder="Unlimited" value={uses} disabled={busy || !sharingEnabled}
-              onChange={event => setUses(event.currentTarget.value)} /></label>
+            <NumberField label="Expires in (hours)" min={1} max={2160} placeholder="Never"
+              value={hours} disabled={busy || !sharingEnabled} onValue={setHours} />
+            <NumberField label="Use limit" min={1} max={250} placeholder="Unlimited"
+              value={uses} disabled={busy || !sharingEnabled} onValue={setUses} />
           </form>
           {createdLink && <div className="workspace-created-link">
             <input ref={field} aria-label="New invitation link" readOnly value={createdLink.url} onFocus={event => event.currentTarget.select()}/>

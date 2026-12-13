@@ -130,12 +130,14 @@ export function usePanel<T>(cache: ReturnType<typeof panelCache<T>>, key: string
     };
     check();
     window.addEventListener("focus", check);
+    window.addEventListener("online", retry);
     document.addEventListener("visibilitychange", check);
     window.addEventListener("bloom-clear-transient-caches", retry);
     return () => {
       live = false;
       window.clearTimeout(timer);
       window.removeEventListener("focus", check);
+      window.removeEventListener("online", retry);
       document.removeEventListener("visibilitychange", check);
       window.removeEventListener("bloom-clear-transient-caches", retry);
     };

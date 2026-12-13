@@ -89,7 +89,7 @@
 .featured-pack-files summary { cursor: pointer; padding-block: 10px; width: fit-content; }
 .featured-pack-files li { padding-block: 3px; }
 .featured-update-source { display: grid; gap: 6px; width: fit-content; max-width: 100%; font-size: 14px; }
-.featured-update-source select { color: var(--text); background: var(--page); border: 1px solid var(--creation-rule); border-radius: 7px; padding: 7px 10px; font: inherit; max-width: 100%; }
+.featured-update-source .select-wrap { width: 100%; min-width: 0; }
 @container (max-width: 620px) {
   .featured-packs li { grid-template-columns: minmax(0,1fr) auto; gap: 4px 12px; }
   .featured-pack-loader { grid-row: 2; }

@@ -1,3 +1,4 @@
+import { VerifiedMark } from "./CreatorIdentity";
 import { useState, type ReactNode } from "react";
 import { ArrowRightIcon, CaretLeftIcon, PersonArmsSpreadIcon, StackIcon } from "../launcher-icons";
 import { CapeDisplay } from "./CapeDisplay";
@@ -28,7 +29,7 @@ export function ShopCloakDetail({ item, accountId, motion, action, onBack, backL
         <span className="cloak-inspector-type"><StackIcon size={16}/>Cloak</span>
         <h2>{item.name}</h2>
         {partner && <button type="button" className="cloak-inspector-credit" aria-label={`View ${partner.name}'s partner page`} onClick={() => onPartner(partner.id)}>
-          By {partner.name}<ArrowRightIcon size={14}/>
+          By {partner.name}<VerifiedMark creator={partner}/><ArrowRightIcon size={14}/>
         </button>}
         <dl className="cloak-inspector-specs">
           <div><dt>Availability</dt><dd>Free in Shop</dd></div>

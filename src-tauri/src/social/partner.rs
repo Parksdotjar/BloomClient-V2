@@ -8,6 +8,11 @@ use uuid::Uuid;
 
 const PREFIX: &str = "partner-studio-";
 
+fn matches_player(session: &Value, selected: &str) -> bool {
+    session["uuid"].as_str().and_then(|id| Uuid::parse_str(id).ok())
+        .is_some_and(|id| id.to_string() == selected)
+}
+
 fn valid_id(value: &str) -> bool {
     Uuid::parse_str(value).is_ok_and(|id| id.to_string() == value)
 }
@@ -30,6 +35,22 @@ fn allowed(method: &str, path: &str) -> bool {
     }
 }
 
+// Keep this short-lived, partner-only credential in native memory. It cannot
+// enroll a device, read messages, or authenticate a general social request.
+static STUDIO_GRANT: tokio::sync::Mutex<Option<(String,String,std::time::Instant)>> =
+    tokio::sync::Mutex::const_new(None);
+
+async fn studio_grant(player: &str) -> Result<String,String> {
+    let mut grant=STUDIO_GRANT.lock().await;
+    if let Some((owner,token,issued))=grant.as_ref() {
+        if owner==player && issued.elapsed().as_secs()<540 { return Ok(token.clone()); }
+    }
+    let data=super::verified_panel(player.to_owned(),"studio").await?;
+    let token=data["token"].as_str().filter(|s|s.starts_with("studio_")).ok_or("Could not verify Studio access.")?.to_owned();
+    *grant=Some((player.to_owned(),token.clone(),std::time::Instant::now()));
+    Ok(token)
+}
+
 async fn request(
     player: String,
     method: String,
@@ -39,38 +60,54 @@ async fn request(
     if !allowed(&method, &path) {
         return Err("Unknown Partner Studio action.".into());
     }
+    let expected=player.clone();
+    let tokens=player_task(move || {
+        if active_profile().as_ref()!=Some(&expected) {return Err("Minecraft account changed.".into());}
+        Ok(current_tokens().ok())
+    }).await.map_err(|e|e.to_string())??;
+    let limited=if tokens.is_none() { Some(studio_grant(&player).await?) } else { None };
     player_task(move || {
         if active_profile().as_ref() != Some(&player) || selected_player().as_ref() != Some(&player)
         {
             return Err("The selected Minecraft account changed.".into());
         }
         let name = profile_secret("tokens");
-        let tokens = current_tokens()?;
         let client = http_client()?;
         let url = format!("{}{path}", social_endpoint().trim_end_matches("/v1/social"));
         let verb = reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| "Invalid method")?;
-        let response = authenticated_response(
-            tokens,
-            |credentials| {
+        let send = |token: &str| {
                 let mut call = client
                     .request(verb.clone(), &url)
-                    .bearer_auth(&credentials.access_token);
+                    .bearer_auth(token);
                 if let Some(input) = body.as_ref() {
                     call = call.json(input);
                 }
                 call.send().map_err(|_| {
                     "Could not reach Partner Studio. Check your connection.".to_owned()
                 })
-            },
-            |old| refresh_rejected_tokens(&name, old),
-        )?;
+        };
+        let response = match tokens {
+            Some(tokens) => authenticated_response(tokens, |c| send(&c.access_token), |old| refresh_rejected_tokens(&name, old))?,
+            None => send(limited.as_deref().ok_or("Missing Studio grant.")?)?,
+        };
         let status = response.status();
         let data: Value = response.json().unwrap_or(Value::Null);
         if active_profile().as_ref() != Some(&player) || selected_player().as_ref() != Some(&player) {
             return Err("The selected Minecraft account changed.".into());
         }
+        if status.is_success() && path == "/v1/partner/session" && !matches_player(&data, &player) {
+            return Err("Could not verify the selected Minecraft player. Try again.".into());
+        }
         if status.is_success() && !data.is_null() {
             return Ok(data);
+        }
+        if status.as_u16() == 401 && limited.is_some() {
+            let mut grant=STUDIO_GRANT.blocking_lock();
+            if grant.as_ref().map(|(_,token,_)|token)==limited.as_ref() { *grant=None; }
+            return Err("Studio access expired. Try again to verify your player.".into());
+        }
+        if status.as_u16() == 401 {
+            return Err("Sign in to Delight again to open Partner Studio.".into());
         }
         if status.as_u16() == 403 {
             return Err("Partner Studio access is unavailable for this player.".into());
@@ -104,7 +141,8 @@ pub async fn partner_session(window: WebviewWindow, account_id: String) -> Resul
 pub async fn open_partner_studio(window: WebviewWindow, account_id: String) -> Result<(), String> {
     let id = main_account(&window, &account_id)?;
     let session = request(id.clone(), "GET".into(), "/v1/partner/session".into(), None).await?;
-    if session["canOpenStudio"] != true || main_account(&window, &id).is_err() {
+    main_account(&window, &id)?;
+    if session["role"] != "Partner" || session["canOpenStudio"] != true {
         return Err("Partner Studio access is unavailable for this player.".into());
     }
     let app = window.app_handle();
@@ -129,7 +167,7 @@ pub async fn open_partner_studio(window: WebviewWindow, account_id: String) -> R
     .inner_size(launcher.width, launcher.height)
     .min_inner_size(800.0, 600.0)
     .resizable(true)
-    .decorations(true)
+    .decorations(false)
     .center()
     .on_navigation(|url| {
         let local = matches!(url.host_str(), Some("tauri.localhost" | "localhost"))
@@ -197,12 +235,42 @@ pub fn character_preview_minimized(window: WebviewWindow) -> Result<bool, String
     window.is_minimized().map_err(|err| err.to_string())
 }
 
+#[tauri::command]
+pub fn studio_window_action(window: WebviewWindow, action: String) -> Result<bool, String> {
+    if !window.label().strip_prefix(PREFIX).is_some_and(valid_id) {
+        return Err("This action requires a Partner Studio window.".into());
+    }
+    let maximized = || window.is_maximized().map_err(|err| err.to_string());
+    match action.as_str() {
+        "isMaximized" => return maximized(),
+        "toggleMaximize" if maximized()? => window.unmaximize(),
+        "toggleMaximize" => window.maximize(),
+        "drag" => window.start_dragging(),
+        "minimize" => window.minimize(),
+        "close" => window.close(),
+        _ => return Err("Unknown Studio window action.".into()),
+    }
+    .map_err(|err| err.to_string())?;
+    Ok(false)
+}
+
 pub fn restrict_commands(
     commands: impl Fn(Invocation) -> bool + Send + Sync + 'static,
 ) -> impl Fn(Invocation) -> bool + Send + Sync + 'static {
     move |invoke| {
+        #[cfg(windows)]
+        if crate::account_purge::pending() && matches!(invoke.message.command(),
+            "save_client_cache_settings" | "init_onboarding_storage" | "save_instance" |
+            "create_alula_instance" | "duplicate_instance" | "install_followed_pack" |
+            "create_workspace_working_copy" | "import_modpack_share" | "import_pack_channel" |
+            "join_pack_as_editor" | "import_featured_modpack" | "import_fabric_modpack" |
+            "import_modrinth_modpack" | "launch_minecraft" | "apply_minecraft_mod_update" |
+            "sign_out_minecraft" | "complete_microsoft_login" | "reserve_launcher_update") {
+            invoke.resolver.reject("Finish or cancel account removal before changing this installation.");
+            return true;
+        }
         if invoke.message.webview_ref().label().starts_with(PREFIX)
-            && !matches!(invoke.message.command(), "partner_request" | "character_preview_minimized")
+            && !matches!(invoke.message.command(), "partner_request" | "character_preview_minimized" | "studio_window_action")
         {
             invoke
                 .resolver
@@ -216,6 +284,14 @@ pub fn restrict_commands(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn session_must_belong_to_the_selected_minecraft_player() {
+        let id = "033eae38-cdc8-432b-954b-77b59edd72e5";
+        assert!(matches_player(&serde_json::json!({"uuid": id.replace('-', "")}), id));
+        assert!(!matches_player(&serde_json::json!({"canOpenStudio": true}), id));
+        assert!(!matches_player(&serde_json::json!({"uuid": Uuid::nil()}), id));
+    }
+
     #[test]
     fn window_can_only_call_partner_routes() {
         let id = "033eae38-cdc8-432b-954b-77b59edd72e5";

@@ -18,7 +18,9 @@ export async function runLauncherUpdate(update: UpdateTransport, attempt: Update
     onProgress(undefined);
     let downloaded = 0;
     let total: number | undefined;
+    let receiving = true;
     const report = (event: DownloadEvent) => {
+      if (!receiving) return;
       if (event.event === "Started") {
         const size = event.data.contentLength;
         total = size && size > 0 && Number.isFinite(size) ? size : undefined;
@@ -30,7 +32,11 @@ export async function runLauncherUpdate(update: UpdateTransport, attempt: Update
     };
     // The SDK's Finished event precedes signature verification. A resolved
     // download is the boundary that makes the installer safe to hand off.
-    await update.download(report);
+    try {
+      await update.download(report);
+    } finally {
+      receiving = false;
+    }
     attempt.stage = "downloaded";
     onProgress(100);
   }

@@ -1,6 +1,7 @@
 import { AccountSkinPortrait } from "./SkinThumbnail";
 import { SocialPlay, type PlayLauncher } from "./SocialPlay";
 import { copyTextWithFeedback } from "../services/clipboard";
+import { FriendsRecovery } from "./FriendsRecovery";
 import { deviceApproved } from "../services/account-panels";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fitFloatingMenu } from "../services/menu-position";
@@ -335,8 +336,8 @@ function ConversationView({ onBack, me, friend, messages, invites, busy, encrypt
   const [contextMenu, setContextMenu] = useState<{ messageId: string; x: number; y: number } | null>(null);
   const [pinsOpen, setPinsOpen] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
-  useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [friend.id, messages.length]);
   const visible = messages.filter(message => message.friendId === friend.id && message.kind === "message");
+  useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [friend.id, visible.length]);
   const pinnedMessages = visible.filter(message => message.pinned);
   const visibleInvites = invites.filter(invite => (invite.sender.id === me.id && invite.recipient.id === friend.id) || (invite.recipient.id === me.id && invite.sender.id === friend.id));
   const timeline = [...visible.map(message => ({ type: "message" as const, createdAt: message.createdAt, message })), ...visibleInvites.map(invite => ({ type: "invite" as const, createdAt: invite.createdAt, invite }))].sort((left, right) => left.createdAt - right.createdAt);
@@ -422,8 +423,9 @@ function GroupConversationView({ onBack, me, group, messages, busy, onMembers, o
     window.addEventListener("blur", close);
     return () => { window.removeEventListener("pointerdown", close); window.removeEventListener("keydown", escape); window.removeEventListener("blur", close); };
   }, []);
-  useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [group.id, messages.length]);
-  useEffect(() => { setNameDraft(group.name); setEditingName(false); setReplyTo(null); setEditing(null); setDraft(""); setContextMenu(null); }, [group.id, group.name]);
+  useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [group.id, visible.length]);
+  useEffect(() => { setNameDraft(group.name); setEditingName(false); }, [group.id, group.name]);
+  useEffect(() => { setReplyTo(null); setEditing(null); setDraft(""); setContextMenu(null); setEmojiOpen(false); setPinsOpen(false); }, [group.id]);
   const submit = () => { const value = draft.trim(); if (!value || busy) return; if (editing) onEdit(editing.id, value); else onSend(value, replyTo?.id); setDraft(""); setReplyTo(null); setEditing(null); setEmojiOpen(false); };
   const commitName = () => { const value = nameDraft.trim(); setEditingName(false); if (value.length >= 2 && value !== group.name) onRename(value); else setNameDraft(group.name); };
   return <section className="social-conversation social-group-conversation">
@@ -475,7 +477,7 @@ function GroupDrawer({ group, friends, me, busy, onClose, onCreate, onAdd, onRem
 export type SocialDestination = { friendId?: string; section?: SocialSection };
 export { socialDirectoryChanged };
 
-function DevicePairing({ trusted, onConnected }: { trusted: boolean; onConnected?: () => void }) {
+export function DevicePairing({ trusted, onConnected }: { trusted: boolean; onConnected?: () => void }) {
   const [input, setInput] = useState("");
   const [output, setOutput] = useState("");
   const [error, setError] = useState("");
@@ -497,8 +499,8 @@ function DevicePairing({ trusted, onConnected }: { trusted: boolean; onConnected
     } catch (cause) { setError(String(cause)); }
     finally { setBusy(false); }
   }
-  return <details className="social-device-pairing" open={trusted ? undefined : true}>
-    <summary>{trusted ? "Approve another device" : "Connect this device to Friends"}</summary>
+  return <details className="social-device-pairing">
+    <summary>{trusted ? "Approve another device" : "Use another trusted device"}</summary>
     <p>{trusted ? "Paste the request from your own new device. Approving it lets that device receive encrypted messages." : "Get a request, then open Friends on your trusted device and choose Approve another device."}</p>
     {!trusted && <button disabled={busy} onClick={() => void run("request")}>Get device request</button>}
     <textarea aria-label={trusted ? "Device request" : "Signed approval"} placeholder={trusted ? "Paste device request" : "Paste signed approval"} value={input} onChange={event => setInput(event.target.value)} />
@@ -520,6 +522,7 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
   const [groupDrawer, setGroupDrawer] = useState<"create" | "members" | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [deviceLimit,setDeviceLimit]=useState(false);
   const [needsApproval, setNeedsApproval] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [query, setQuery] = useState("");
@@ -566,6 +569,7 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
       const state = await invoke<SessionState>("social_session_state");
       if (requestNumber !== loadSequence.current || mutationInFlight.current > 0 || versionAtStart !== mutationVersion.current) return false;
       setNeedsApproval(false);
+      setDeviceLimit(false);
       if (state.signedIn && !state.needsUsername) {
         const next = await invoke<Snapshot>("social_snapshot");
         if (requestNumber !== loadSequence.current || mutationInFlight.current > 0 || versionAtStart !== mutationVersion.current) return false;
@@ -588,7 +592,12 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
     } catch (error) {
       if (requestNumber !== loadSequence.current || mutationInFlight.current > 0 || versionAtStart !== mutationVersion.current) return false;
       const message = String(error);
-      if (message === "device_approval_required") {
+      if (message.includes("device_storage_limit")) {
+        setDeviceLimit(true);
+        setLoading(false);
+        return true;
+      }
+      if (message.replace(/^Error: /,"") === "device_approval_required") {
         setNeedsApproval(true);
         setLoading(false);
         return true;
@@ -761,7 +770,14 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
     return () => window.clearTimeout(retry);
   },[loadFailed]);
   if (loading) return <div className="social-loading"><RefreshCw className="spin" size={22} /> Loading Social…</div>;
-  if (needsApproval) return <section className="social-auth-state"><DevicePairing trusted={false} onConnected={() => void hydrate(true)} /></section>;
+  if (deviceLimit) return <section className="friends-recovery"><div>
+    <h2>Friends device limit reached</h2>
+    <p>Contact Delight support to review your registered devices. You can still open Partner Studio from Accounts.</p>
+    <button onClick={()=>void hydrate(true)}>Try again</button>
+  </div></section>;
+  if (needsApproval) return <FriendsRecovery connected={() => void hydrate(true)}>
+    <DevicePairing trusted={false} onConnected={() => void hydrate(true)} />
+  </FriendsRecovery>;
   if (loadFailed) return <div className="social-loading">
     <span>Friends is reconnecting…</span>
     <button type="button" onClick={() => { setLoading(true); void hydrate(true); }}>Try again</button>

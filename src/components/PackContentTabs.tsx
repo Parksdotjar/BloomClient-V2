@@ -38,7 +38,7 @@ export function PackTabs({id, panelId, label, tabs, selected, onSelect, tabsRef}
           onSelect(next);
           event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
         }}>
-        <Icon size={16} aria-hidden="true" />{label}
+        <Icon size={16} aria-hidden="true" /><span className="segment-label">{label}</span>
       </button>)}
     </div>
   </div>;

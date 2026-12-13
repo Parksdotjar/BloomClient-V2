@@ -196,22 +196,28 @@ export function createDelightViewer(canvas: HTMLCanvasElement, options: Options 
   canvas.addEventListener("webglcontextlost", lost);
   canvas.addEventListener("webglcontextrestored", restored);
 
-  async function setSkin(source?: string | CanvasImageSource | ImageData, variant?: "auto" | "classic" | "slim") {
+  let skinOwner: string | undefined;
+  async function setSkin(source?: string | CanvasImageSource | ImageData, variant?: "auto" | "classic" | "slim", owner?: string) {
     if (disposed) return;
     skinRequest?.abort();
     const request = (skinRequest = new AbortController());
-    // Account changes immediately retire the old skin. Only the current decode may repopulate it.
-    skin = undefined;
-    select();
-    motion.invalidate();
+    const refreshing = !!source && !!owner && owner === skinOwner && !!skin;
+    if (!refreshing) {
+      skinOwner = undefined;
+      skin = undefined;
+      select();
+      motion.invalidate();
+    }
     try {
       const next = await loadSkin(source, variant, request.signal);
       if (request.signal.aborted) return;
+      skinOwner = source ? owner : undefined;
       skin = next;
       select();
       motion.invalidate();
     } catch (e) {
       if (request.signal.aborted) return;
+      if (refreshing) throw e;
       skin = undefined;
       if (source) {
         const fallback = await loadSkin(undefined, "classic", request.signal);

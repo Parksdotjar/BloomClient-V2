@@ -38,7 +38,20 @@ await page.addInitScript(() => {
         if (args.change?.action === "leave") party = undefined;
         return structuredClone({party, invites:[],currentServer:{server:"shared.example.net",visit:"fixture"}});
       }
-      if (command === "social_session_state") return session;
+      if (command === "social_session_state") {
+        if(window.reinstall)throw "device_approval_required";
+        return session;
+      }
+      if(command==="get_saved_minecraft_profile" && window.reinstall)return {id:self.id,name:"Tester"};
+      if(command==="social_player_settings" && args.action==="recover")return {attempt:"local",code:"TESTCODE",interval:1};
+      if(command==="copy_text_to_clipboard"){window.copied=args.text;return;}
+      if(command==="plugin:opener|open_url"){window.opened=args.url;return;}
+      if(command==="social_recovery_status"){
+        if(args.cancel)return {state:"cancelled"};
+        if(window.wrongPlayer)return {state:"wrong_player"};
+        window.reinstall=false;
+        return {state:"ready"};
+      }
       if (command === "social_wait_for_updates") return new Promise(() => {});
       if (command === "social_encryption_details") return {
         friendId: args.friendId, status: "not_verified", firstSeenAt: Date.now(), friendDeviceCount: 1,
@@ -92,8 +105,31 @@ try {
   const workspace = page.locator("main[data-desktop-page]");
   const underlying = await workspace.getAttribute("data-desktop-page");
   const workspaceBounds = await workspace.boundingBox();
+  await page.evaluate(()=>{window.reinstall=true;window.wrongPlayer=true;});
   await social.hover();
   const panel = page.locator("#social-dock-panel");
+  const recover = panel.getByRole("button",{name:"Verify with Microsoft"});
+  await recover.waitFor();
+  await page.waitForTimeout(350);
+  if(process.env.RECOVERY_DIR)await panel.screenshot({path:process.env.RECOVERY_DIR+"/Friends.png"});
+  await page.setViewportSize({width:900,height:680});
+  await panel.getByText("Use another trusted device").click();
+  const field = panel.getByLabel("Signed approval");
+  assert.ok((await field.boundingBox()).y >= (await panel.getByRole("button",{name:"Get device request"}).boundingBox()).y+32);
+  assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  if(process.env.RECOVERY_DIR)await panel.screenshot({path:process.env.RECOVERY_DIR+"/Alternative.png"});
+  await panel.getByText("Use another trusted device").click();
+  await recover.click();
+  await panel.getByRole("button",{name:"Cancel",exact:true}).click();
+  await recover.click();
+  await panel.getByText(/different Minecraft player/).waitFor();
+  await page.evaluate(()=>{window.wrongPlayer=false;});
+  await page.setViewportSize({width:1100,height:740});
+  await recover.click();
+  await panel.getByText("TESTCODE").waitFor();
+  await panel.getByRole("button",{name:"Copy code and open Microsoft"}).click();
+  await page.waitForFunction(()=>window.copied==="TESTCODE" && window.opened==="https://www.microsoft.com/link");
+  if(process.env.RECOVERY_DIR)await panel.screenshot({path:process.env.RECOVERY_DIR+"/Verify.png"});
   const main = panel.locator(".social-main");
   await main.getByRole("button",{name:"Create party"}).waitFor();
   await page.mouse.move(4,100);

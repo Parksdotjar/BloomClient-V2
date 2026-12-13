@@ -59,10 +59,16 @@ fn write_store(path: &Path, store: &Store) -> Result<(), String> {
     result.map_err(|error| format!("Delight could not save instance folders: {error}"))
 }
 
-fn prune(store: &mut Store, valid: &HashSet<String>) {
+fn prune(store: &mut Store, valid: &HashSet<String>, records: &Path) {
     let mut assigned = HashSet::new();
     for folder in &mut store.folders {
-        folder.instance_ids.retain(|id| valid.contains(id) && assigned.insert(id.clone()));
+        folder.instance_ids.retain(|id| {
+            // A locked or partially restored record can be absent from a library scan.
+            // Discard membership only after confirming the record is gone.
+            let present = valid.contains(id) || (crate::instance_actions::validate_id(id).is_ok()
+                && records.join(format!("{id}.json")).try_exists().unwrap_or(true));
+            present && assigned.insert(id.clone())
+        });
     }
 }
 
@@ -119,11 +125,12 @@ fn apply(store: &mut Store, change: FolderChange, valid: &HashSet<String>) -> Re
 
 fn access(change: Option<FolderChange>) -> Result<Vec<InstanceFolder>, String> {
     let _guard = STORE_LOCK.lock().map_err(|_| "Instance folders are temporarily unavailable.")?;
-    let path = super::bloom_data_dir()?.join("instance-folders.json");
+    let data = super::bloom_data_dir()?;
+    let path = data.join("instance-folders.json");
     let mut store = read_store(&path)?;
     let valid = super::list_instances_blocking()?.into_iter().map(|i| i.id).collect();
     let before = store.folders.clone();
-    prune(&mut store, &valid);
+    prune(&mut store, &valid, &data.join("instances"));
     let changed = change.is_some();
     if let Some(change) = change { apply(&mut store, change, &valid)?; }
     if changed || before != store.folders { write_store(&path, &store)?; }
@@ -195,7 +202,19 @@ mod tests {
     }
     #[test]
     fn stale_memberships_are_removed_without_removing_empty_folders() {
-        let mut s = Store::default(); create(&mut s, "Keep", &["one", "two"]); prune(&mut s, &["two".into()].into());
-        assert_eq!(s.folders[0].instance_ids, ["two"]); prune(&mut s, &HashSet::new()); assert_eq!(s.folders.len(), 1); assert!(s.folders[0].instance_ids.is_empty());
+        let records = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&records).unwrap();
+        let mut s = Store::default();
+        create(&mut s, "Keep", &["one", "two"]);
+        fs::write(records.join("one.json"), b"{").unwrap();
+        prune(&mut s, &["two".into()].into(), &records);
+        assert_eq!(s.folders[0].instance_ids, ["one", "two"]);
+        fs::remove_file(records.join("one.json")).unwrap();
+        prune(&mut s, &["two".into()].into(), &records);
+        assert_eq!(s.folders[0].instance_ids, ["two"]);
+        prune(&mut s, &HashSet::new(), &records);
+        assert_eq!(s.folders.len(), 1);
+        assert!(s.folders[0].instance_ids.is_empty());
+        fs::remove_dir(records).unwrap();
     }
 }

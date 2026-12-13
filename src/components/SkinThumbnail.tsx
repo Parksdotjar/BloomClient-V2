@@ -66,16 +66,27 @@ function renderThumbnail(texture:string, variant:Variant, framing:Framing, cance
   return render;
 }
 
-export function SkinThumbnail({ texture, variant, framing = "full" }: { texture: string; variant: Variant; framing?: Framing }) {
+type ThumbnailProps = { texture: string; variant: Variant; framing?: Framing; owner?: string };
+export function SkinThumbnail(props: ThumbnailProps) {
+  return <ThumbnailImage key={JSON.stringify([props.framing, props.owner || props.texture])} {...props} />;
+}
+
+function ThumbnailImage({ texture, variant, framing = "full" }: ThumbnailProps) {
   const warm = cache.get(framing + ":" + variant + ":" + texture);
   const [loaded, setImage] = useState("");
   const image = warm || loaded;
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let stopped = false;
-    setImage(warm || ""); setFailed(false);
-    if (warm) return;
-    void renderThumbnail(texture,variant,framing,()=>stopped).then(png => { if (!stopped) setImage(png); }, () => { if (!stopped) setFailed(true); });
+    setFailed(false);
+    if (warm) { setImage(warm); return; }
+    void renderThumbnail(texture, variant, framing, () => stopped).then(async png => {
+      if (stopped || !png) return;
+      const preview = new Image();
+      preview.src = png;
+      await preview.decode();
+      if (!stopped) setImage(png);
+    }).catch(() => { if (!stopped) { setImage(""); setFailed(true); } });
     return () => { stopped = true; };
   }, [texture, variant, framing]);
   if (framing === "account") {

@@ -1,0 +1,55 @@
+/* Keep focus on the control edge. Let Windows provide high contrast focus in forced colors. */
+@media (forced-colors: none) {
+  :root { --focus-edge: color-mix(in srgb, var(--text, #ddd) 42%, transparent); }
+  :root :focus-within, :root :focus-visible::after, :root :focus-visible::before { outline: 0 !important; }
+  :root :focus-visible { box-shadow: inset 0 0 0 1px var(--focus-edge) !important; }
+  :root :is(input:not([type=range],[type=radio],[type=checkbox],[type=color]),textarea,select):focus {
+    border-color: var(--focus-edge) !important;
+    box-shadow: none !important;
+  }
+  :root :is(input,textarea)[aria-invalid=true]:focus { border-color: var(--danger, #c28888) !important; }
+  :root :is(.shop-search,.content-search,.download-search,.social-thread-filter,.creation-memory-amount,
+    .creation-directory,.creation-searchbar label,.instance-nav-filters label,.pp-handle-field,
+    .cape-library-search label,.give-tools label,.partner-search):focus-within {
+    border-color: var(--focus-edge) !important;
+  }
+  :root :is(.pack-file-review-versions .instance-list-row,.role-choices label):has(input:focus-visible) { box-shadow: inset 0 0 0 1px var(--focus-edge); }
+  @media (prefers-reduced-motion: no-preference) {
+    :root:not([data-animations=off],[data-performance=ultra]) :is(input:not([type=range],[type=radio],[type=checkbox],[type=color]),textarea,select,.shop-search,
+      .content-search,.download-search,.social-thread-filter,.creation-memory-amount,.creation-directory,
+      .creation-searchbar label,.instance-nav-filters label,.pp-handle-field,.cape-library-search label,
+      .give-tools label,.partner-search) {
+      transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+    }
+  }
+}
+/* Keep native number validation and keyboard stepping, with themed pointer targets. */
+.number-field { display: grid; gap: 5px; min-width: 0; align-content: start; }
+.number-field .number-control { position: relative; min-width: 0; }
+.number-field .number-control input[type=number] { appearance: textfield; padding-right: 32px; font-variant-numeric: tabular-nums; }
+.number-control input::-webkit-inner-spin-button,
+.number-control input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.number-control .number-arrows {
+  position: absolute; inset: 2px 2px 2px auto; width: 26px;
+  display: grid; grid-template-rows: 1fr 1fr;
+}
+.number-control .number-arrows > button {
+  display: grid; place-items: center; min-height: 0; min-width: 0; width: 100%; height: auto;
+  padding: 0; margin: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted);
+  cursor: pointer;
+}
+.number-control .number-arrows > button:enabled:hover {
+  color: var(--text); background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+.number-control .number-arrows > button:disabled { opacity: .4; cursor: default; }
+.number-arrows i {
+  width: 7px; height: 7px; border: solid currentColor; border-width: 1.5px 1.5px 0 0;
+  transform: translateY(2px) rotate(-45deg);
+}
+.number-arrows button:last-child i { transform: translateY(-2px) rotate(135deg); }
+
+:root .theme-choices [aria-pressed=true] .theme-preview,
+:root .setup-colors button[aria-pressed=true] i {
+  outline: 0;
+  box-shadow: inset 0 0 0 1px var(--focus-edge);
+}

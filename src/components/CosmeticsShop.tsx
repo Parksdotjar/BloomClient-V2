@@ -1,3 +1,4 @@
+import { VerifiedMark } from "./CreatorIdentity";
 import { useChangedRows } from "./useChangedRows";
 import { useMemo, useEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -143,7 +144,7 @@ function Store({ accountId, modelAccountId, motion, onAdded, onOpenLocker, onNot
           <span className="store-card-art cosmetic-preview-surface"><Artwork item={item} motion={motion}/></span>
           <span className="store-card-type">{item.category}</span><strong>{item.name}</strong>
         </button>
-        {item.partner && <button className="store-byline" type="button" aria-label={"View " + item.partner.name + "'s partner page"} data-store-link={"by:" + key} onClick={() => onPartner(item.partner!.id)}>{item.partner.name}<ArrowRightIcon size={12}/></button>}
+        {item.partner && <button className="store-byline" type="button" aria-label={"View " + item.partner.name + "'s partner page"} data-store-link={"by:" + key} onClick={() => onPartner(item.partner!.id)}>{item.partner.name}<VerifiedMark creator={item.partner}/><ArrowRightIcon size={12}/></button>}
         {item.category === "Cloaks" ? action(item) : <button type="button" className="shop-claim" data-store-link={"inspect:" + key} onClick={() => openItem(item)}>View item<ArrowRightIcon size={13}/></button>}
       </article>;
     })}</div>{pagination}</>;
@@ -159,7 +160,7 @@ function Store({ accountId, modelAccountId, motion, onAdded, onOpenLocker, onNot
       <section className="store-section" aria-label="Cosmetics catalog">
         <header className="store-section-head"><h2>Catalog</h2>{toolbar}</header>
         <div className="store-filters" role="group" aria-label="Shop categories">{[{ label: "All", icon: StackIcon } as const, ...shopCategories].map(({ label, icon: Icon }) =>
-          <button type="button" key={label} aria-pressed={label === category} onClick={() => { setCategory(label); setPage(1); }}><Icon size={15}/>{label}</button>)}</div>
+          <button type="button" key={label} aria-pressed={label === category} onClick={() => { setCategory(label); setPage(1); }}><Icon size={15}/><span className="segment-label">{label}</span></button>)}</div>
         {filtered.length ? grid(filtered) : empty(loading || busy ? "Loading cosmetics…" : text ? "No matching cosmetics." : stale.length ? "Catalog items are unavailable." : "No cosmetics are available here yet.")}
       </section>
     </>}

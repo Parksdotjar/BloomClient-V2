@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ArrowsLeftRightIcon as ArrowRightLeft, CropIcon as Crop, XIcon as X } from "../launcher-icons";
 import { invoke } from "../services/invoke";
 import { Avatar, socialDirectoryChanged, userLabel, type SocialUser } from "./SocialPage";
@@ -56,7 +56,9 @@ export function useLauncherImage(active: boolean, slot: "selected" | "wallpaper"
   const input = useRef<HTMLInputElement>(null);
   const rail = useRef<HTMLElement>(null);
   const [image, setImage] = useState<SavedSidebarImage | null>();
-  const [source, setSource] = useState<string>();
+  const [decoded, setDecoded] = useState<{ source: string; image: SavedSidebarImage }>();
+  const source = active && image ? decoded?.source : undefined;
+  const committed = useRef<string | undefined>(undefined);
   const [error, setError] = useState("");
   const [operation, setOperation] = useState<"saving" | "removing" | "cropping" | null>(null);
   const file = image?.file;
@@ -73,11 +75,28 @@ export function useLauncherImage(active: boolean, slot: "selected" | "wallpaper"
   }, [active, image, slot]);
 
   useEffect(() => {
-    if (!active || !file) { setSource(undefined); return; }
+    if (!active || !file || !image) { setDecoded(undefined); return; }
     const url = URL.createObjectURL(file);
-    setSource(url);
-    return () => URL.revokeObjectURL(url);
+    let live = true;
+    const preview = new Image();
+    preview.src = url;
+    void preview.decode().then(() => {
+      if (live) setDecoded({ source: url, image });
+    }, () => {
+      if (live) { setDecoded(undefined); setError("Couldn’t load the saved image."); }
+      URL.revokeObjectURL(url);
+    });
+    return () => {
+      live = false;
+      if (url !== committed.current) URL.revokeObjectURL(url);
+    };
   }, [active, file]);
+
+  // Retire the displayed URL only after React has committed its replacement.
+  useLayoutEffect(() => {
+    committed.current = decoded?.source;
+    return () => { if (decoded) URL.revokeObjectURL(decoded.source); };
+  }, [decoded]);
 
   async function save(file: File | null) {
     setError("");
@@ -122,7 +141,8 @@ export function useLauncherImage(active: boolean, slot: "selected" | "wallpaper"
     } finally { setOperation(null); }
   }
 
-  return { image, source, rail, error, operation, input, choose: () => input.current?.click(), save, saveCrop, clearError: () => setError("") };
+  const visibleImage = source && decoded && decoded.image.file !== file ? decoded.image : image;
+  return { image: visibleImage, source, rail, error, operation, input, choose: () => input.current?.click(), save, saveCrop, clearError: () => setError("") };
 }
 
 export function SidebarImageSettings({ image, source, rail, input, choose, save, saveCrop, clearError, error, operation }: ReturnType<typeof useLauncherImage>) {
@@ -226,12 +246,14 @@ export function FriendsSidebar({ openSocial }: { openSocial: (friendId?: string)
     void refresh();
     const timer = window.setInterval(refresh, 45_000);
     window.addEventListener(socialDirectoryChanged, invalidate);
+    window.addEventListener("online", refresh);
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
     return () => {
       mounted = false;
       window.clearInterval(timer);
       window.removeEventListener(socialDirectoryChanged, invalidate);
+      window.removeEventListener("online", refresh);
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };

@@ -2,13 +2,24 @@ import { useEffect, useState, type ReactNode } from "react";
 import { invoke } from "../services/invoke";
 import { CheckIcon as Check, ArrowSquareOutIcon as ExternalLink, PlusIcon as Plus, TimerIcon as Timer } from "../launcher-icons";
 
+// Visible rows can share an icon. Retain only outstanding native reads.
+const artworkReads = new Map<string, Promise<string | null>>();
+function readArtwork(sourceUrl: string) {
+  const pending = artworkReads.get(sourceUrl);
+  if (pending) return pending;
+  const request = invoke<string | null>("load_catalog_artwork", { sourceUrl })
+    .finally(() => artworkReads.delete(sourceUrl));
+  artworkReads.set(sourceUrl, request);
+  return request;
+}
+
 export function useCatalogArtwork(source?: string | null) {
   const [loaded, setLoaded] = useState<{ source: string; image: string }>();
   const native = !!source && /^https?:/i.test(source) && URL.canParse(source) && new URL(source).hostname.toLowerCase() === "cdn.modrinth.com";
   useEffect(() => {
     if (!native || !source) return;
     let active = true;
-    void invoke<string | null>("load_catalog_artwork", { sourceUrl: source }).then(image => {
+    void readArtwork(source).then(image => {
       if (active && image) setLoaded({ source, image });
     }).catch(() => {});
     return () => { active = false; };

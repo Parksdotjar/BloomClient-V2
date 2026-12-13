@@ -2,7 +2,7 @@ import { invoke } from "./invoke";
 import { clearPlayerPanels } from "./panel-storage";
 import { panelCache } from "./panel-cache";
 
-export type ProfileRole = { uuid: string; role: "User" | "Partner"; icon: string; background: string; canOpenStudio: boolean; needsDeviceApproval?: boolean };
+export type ProfileRole = { uuid: string; role: "User" | "Partner"; icon: string; background: string; canOpenStudio: boolean };
 export const accountKey = (id: string) => id.toLowerCase().replaceAll("-", "");
 const forgetOnError = (error: string) => /account changed|access is unavailable|invalid player|sign in|unauthori[sz]ed|forbidden/i.test(error);
 export const roles = panelCache<ProfileRole>(8, { forgetOnError, persist: {
@@ -26,7 +26,7 @@ export function accountSession(id: string) {
     if (typeof state.user?.id !== "string" || accountKey(state.user.id) !== key) throw Error("Minecraft account changed.");
     deviceApprovalRequired.delete(key);
   }).catch(error => {
-    if (sessions.get(key) === ready && String(error).includes("device_approval_required")) deviceApprovalRequired.set(key,Date.now() + 60_000);
+    if (sessions.get(key) === ready && /device_approval_required|device_storage_limit/.test(String(error))) deviceApprovalRequired.set(key,Date.now() + 60_000);
     throw error;
   }).finally(() => {
     if (sessions.get(key) === ready) sessions.delete(key);
@@ -55,13 +55,16 @@ async function needsAccountProof(player: string) {
   if ((deviceApprovalRequired.get(accountKey(player)) ?? 0) > Date.now()) return true;
   try { await accountSession(player); return false; }
   catch (error) {
-    if (String(error).includes("device_approval_required")) return true;
+    if (/device_approval_required|device_storage_limit/.test(String(error))) return true;
     throw error;
   }
 }
 export function deviceApproved(player: string) {
   const key = accountKey(player);
   deviceApprovalRequired.delete(key);
+  sessions.delete(key);
+  checkingProof.delete(key);
+  roles.invalidate(key);
   void roles.refresh(key, () => readRole(player));
 }
 export async function readRole(accountId: string) {
@@ -69,7 +72,7 @@ export async function readRole(accountId: string) {
   const result = limited ? (await readProofStatus(accountId)).profile : await invoke<ProfileRole>("partner_session", { accountId });
   if (typeof result?.uuid !== "string" || accountKey(result.uuid) !== accountKey(accountId) || !["User", "Partner"].includes(result.role) || typeof result.canOpenStudio !== "boolean") throw Error("Invalid player role");
   const { uuid, role, background, icon, canOpenStudio } = result;
-  return { uuid, role, background, icon, canOpenStudio: !limited && canOpenStudio, needsDeviceApproval: limited && canOpenStudio };
+  return { uuid, role, background, icon, canOpenStudio };
 }
 export async function readWebsiteLink(player: string) {
   if (await needsAccountProof(player)) return (await readProofStatus(player)).linked;

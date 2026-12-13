@@ -6,7 +6,10 @@ import "./purge-client.css";
 
 type Player = { id: string; name: string };
 
-export function PurgeClient({ player }: { player: Player | null }) {
+export function PurgeClient({ player, unresolved }: {
+  player: Player | null;
+  unresolved: React.MutableRefObject<string | null>;
+}) {
   const windows = /^Win/i.test(navigator.platform);
   const dialog = useRef<HTMLDialogElement>(null);
   const [target, setTarget] = useState<Player | null>(null);
@@ -14,14 +17,20 @@ export function PurgeClient({ player }: { player: Player | null }) {
   const [pending, setPending] = useState(false);
   const submitting = useRef(false);
   const [error, setError] = useState("");
+  const [cancelFailed, setCancelFailed] = useState(false);
   async function close() {
     if (pending || !target) return;
     if (!error) { dialog.current?.close(); return; }
     setPending(true);
     try {
       await invoke("cancel_client_purge", { player: target.id });
+      if (unresolved.current === target.id) unresolved.current = null;
       dialog.current?.close();
-    } catch (cause) { setError(userError(cause)); }
+    } catch (cause) {
+      setError(userError(cause));
+      unresolved.current = target.id;
+      setCancelFailed(true);
+    }
     finally { setPending(false); }
   }
 
@@ -33,6 +42,7 @@ export function PurgeClient({ player }: { player: Player | null }) {
   async function purge() {
     if (!target || player?.id !== target.id || confirmation !== "PURGE" || submitting.current) return;
     submitting.current = true;
+    setCancelFailed(false);
     setPending(true);
     setError("");
     try {
@@ -51,7 +61,11 @@ export function PurgeClient({ player }: { player: Player | null }) {
     ? "Permanently delete your Delight account and remove this launcher and its local data."
     : "Sign in with the Minecraft player whose Delight data you want to delete."}>
     <button className="danger-button" disabled={!player || !windows} onClick={() => {
-      setConfirmation(""); setError(""); setTarget(player);
+      const resume = unresolved.current === player?.id;
+      setConfirmation("");
+      setError(resume ? "Cancellation has not been confirmed." : "");
+      setCancelFailed(resume);
+      setTarget(player);
     }}>Purge client</button>
     {target && <dialog ref={dialog} className="purge-dialog" aria-labelledby="purge-title"
       aria-describedby="purge-scope purge-local" onCancel={event => { event.preventDefault(); void close(); }}
@@ -65,7 +79,10 @@ export function PurgeClient({ player }: { player: Player | null }) {
           disabled={pending} onChange={event => setConfirmation(event.target.value)} />
         {pending && <p role="status">Processing deletion. If your browser opens, confirm the linked account there.</p>}
         {error && <p role="alert">{error}</p>}
+        {cancelFailed && <p>Closing this window leaves the deletion request unresolved. Return here to retry or cancel it.</p>}
         <footer>
+          {cancelFailed && <button className="settings-action" type="button" disabled={pending}
+            onClick={() => dialog.current?.close()}>Close for now</button>}
           <button className="settings-action" type="button" disabled={pending} onClick={() => void close()}>Cancel</button>
           <button className="danger-button" type="submit" disabled={pending || confirmation !== "PURGE" || player?.id !== target.id}>Purge and uninstall</button>
         </footer>

@@ -1,3 +1,4 @@
+import { Select } from "../main";
 import { CaretRightIcon as ChevronRight, DownloadIcon as Download, ArrowSquareOutIcon as ExternalLink, CircleNotchIcon as LoaderCircle } from "../launcher-icons";
 import { useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -52,12 +53,13 @@ function EditionAction({ edition, library, pending, onInstall, onDetails }: Acti
   const source = older.length === 1 ? older[0] : older.find(instance => instance.id === sourceId);
   const chooseSource = older.length > 1;
   return <>
-    {chooseSource && !onDetails && <label className="featured-update-source">Copy settings and worlds from
-      <select value={source?.id ?? ""} onChange={event => setSourceId(event.target.value)} disabled={installing}>
-        <option value="">Choose an instance</option>
-        {older.map(instance => <option key={instance.id} value={instance.id}>{instance.name} · {instance.featuredPack!.version}</option>)}
-      </select>
-    </label>}
+    {chooseSource && !onDetails && <div className="featured-update-source">Copy settings and worlds from
+      <Select ariaLabel="Copy settings and worlds from" value={source?.id ?? ""} options={older.map(instance => instance.id)}
+        disabled={installing} onChange={setSourceId} renderOption={id => {
+          const instance = older.find(item => item.id === id);
+          return instance ? `${instance.name} · ${instance.featuredPack!.version}` : "Choose an instance";
+        }}/>
+    </div>}
     <button className="creation-button" disabled={Boolean(pending) || !library.ready || library.busy || installing || (chooseSource && !source && !onDetails)}
     aria-label={`${label} ${edition.name}`} title={!library.ready ? "Waiting for your instance library" : library.busy && !installing ? "Another install or game is active" : undefined}
     onClick={() => chooseSource && onDetails ? onDetails() : onInstall(edition, source?.id)}>

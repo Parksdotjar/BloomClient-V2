@@ -340,7 +340,7 @@
 .social-dock-panel .play-friends-heading {margin-top:0}
 .social-dock-panel .social-auth-state {min-height:0;flex:1}
 @media(prefers-reduced-motion:reduce){.social-dock {transition:none}}
-:root[data-animations=off] .social-dock {transition:none}
+:root:is([data-animations=off],[data-performance=ultra]) .social-dock {transition:none}
 /* Keep high-layer Home picker triggers within the underlying workspace. */
 .app-shell:has(.social-dock[data-open=true]) > main.content {isolation:isolate}
 .social-dock-panel .play-columns {border-top:0}
@@ -446,7 +446,13 @@ button[role=menuitemradio] .account-skin-portrait {width:25px;height:25px;flex:n
 .social-wall-return.bottom {top:calc(100% - 1px);transform:scaleY(-1)}
 .social-dock {background:linear-gradient(var(--desktop-frame),var(--desktop-frame)) right top/calc(var(--desktop-trailing-edge) + var(--return-size)) 100% no-repeat}
 .social-dock[data-open=false] :is(.social-wall-return,.social-dock-panel),.social-dock[data-open=false]::before,.social-dock[data-open=false]::after {visibility:hidden;transition:visibility 0s 380ms}
-@media(prefers-reduced-motion:reduce){.social-dock[data-open=false] *,.social-dock[data-open=false]::before,.social-dock[data-open=false]::after {transition-delay:0s}}
+:root:is([data-animations=off],[data-performance=ultra]) .social-dock[data-open=false] :is(.social-wall-return,.social-dock-panel),
+:root:is([data-animations=off],[data-performance=ultra]) .social-dock[data-open=false]::before,
+:root:is([data-animations=off],[data-performance=ultra]) .social-dock[data-open=false]::after {transition:none}
+@media(prefers-reduced-motion:reduce){
+  .social-dock[data-open=false] :is(.social-wall-return,.social-dock-panel),
+  .social-dock[data-open=false]::before,.social-dock[data-open=false]::after {transition:none}
+}
 
 .party-player {position:relative}
 .party-player-portrait {position:relative;display:inline-flex;flex:none}

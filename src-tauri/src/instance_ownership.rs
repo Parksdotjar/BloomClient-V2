@@ -73,7 +73,7 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
     result.map_err(|error| error.to_string())
 }
 
-fn replace_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
+pub(super) fn replace_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
     let temporary = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
     let bytes = serde_json::to_vec_pretty(value).map_err(|error| error.to_string())?;
     let result = write_new(&temporary, &bytes)
@@ -387,6 +387,31 @@ mod tests {
             "customResolution": false, "visible": true, "shortcut": false
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn replacing_metadata_keeps_prior_readers_intact() {
+        let scratch = std::env::temp_dir().join(format!("delight-write-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&scratch).unwrap();
+        let path = scratch.join("one.json");
+        let previous = scratch.join("reader.json");
+        fs::write(&path, b"{}").unwrap();
+        fs::hard_link(&path, &previous).unwrap();
+        let updated = config("one", &scratch);
+        replace_json(&path, &updated).unwrap();
+        assert_eq!(fs::read(&previous).unwrap(), b"{}");
+        let saved: InstanceConfig = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved.id, updated.id);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let _locked = fs::OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
+            assert!(replace_json(&path, &config("other", &scratch)).is_err());
+            let saved: InstanceConfig = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            assert_eq!(saved.id, updated.id);
+            assert_eq!(fs::read_dir(&scratch).unwrap().count(), 2);
+        }
+        fs::remove_dir_all(scratch).unwrap();
     }
 
     #[test]
