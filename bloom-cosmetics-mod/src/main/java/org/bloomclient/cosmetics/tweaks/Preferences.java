@@ -100,6 +100,17 @@ final class Preferences {
         if (!value.equals(values.setProperty(key, value))) dirty = true;
     }
 
+    static String sound() { return values.getProperty("PICKUPS.sound", "Vanilla"); }
+    static void sound(String name) { put("PICKUPS.sound", name); }
+    static java.util.List<String> hidden() {
+        return Arrays.stream(values.getProperty("PICKUPS.hidden","").split(",")).filter(id -> !id.isBlank()).distinct().limit(50).toList();
+    }
+    static void hide(String id, boolean add) {
+        var ids = new java.util.LinkedHashSet<>(hidden());
+        if (add) ids.add(id); else ids.remove(id);
+        put("PICKUPS.hidden", String.join(",", ids));
+    }
+
     static void save() {
         if (!dirty) return;
         try {

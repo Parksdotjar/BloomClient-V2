@@ -5,6 +5,10 @@
   "client": [
     "AbstractClientPlayerEntityMixin",
     "CapeLayerMixin",
+    "TweaksPickupMixin",
+    "TweaksContainerMixin",
+    "TweaksInputMixin",
+    "TweakActions",
     "TweaksMouseMixin",
     "TweaksFovMixin",
     "TweaksCrosshairMixin",

@@ -1,3 +1,4 @@
+import { readProviderJson } from "../provider-response.mjs";
 export const releaseTool = {
   type: "function", name: "latest_modrinth_release", strict: true,
   description: "Look up the latest stable Modrinth release for a named project and exact Minecraft version. Ask for a missing version. Use the requested loader or null for all loaders.",
@@ -32,7 +33,7 @@ export async function lookupRelease(args, { question, recent }) {
     const [metadata, releases] = await Promise.all([fetch(projectApi, options), fetch(versionsApi, options)]);
     if (metadata.status === 404) return result("I couldn’t find that project on Modrinth. What’s its Modrinth project link?", "clarify");
     if (!metadata.ok || !releases.ok) throw Error();
-    const [info, versions] = await Promise.all([metadata.json(), releases.json()]);
+    const [info, versions] = await Promise.all([readProviderJson(metadata, 4 * 1024 * 1024), readProviderJson(releases, 8 * 1024 * 1024)]);
     if (!slugPattern.test(info.slug ?? "") || !projectTypes.has(info.project_type) || typeof info.title !== "string" || !Array.isArray(versions)) throw Error();
     const page = "https://modrinth.com/" + info.project_type + "/" + info.slug;
     const matches = versions.filter(v => v.project_id === info.id && v.version_type === "release"

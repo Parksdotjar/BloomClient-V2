@@ -1,0 +1,120 @@
+/* The portal covers the trigger exactly; only the lower edge travels. */
+.desktop-redesign .home-launch-stack .spotlight-select-trigger {
+  background: var(--switch-face);
+  border: 1px solid color-mix(in srgb, var(--switch-face) 90%, var(--text));
+  border-radius: 10px;
+}
+:root { --switch-face: #141414; }
+:root[data-theme="light"] { --switch-face: #fafafa; }
+.spotlight-instance-picker:has(.spotlight-select-trigger[aria-expanded="true"]) .spotlight-select-trigger {
+  opacity: 0;
+}
+:root .select-menu.select-menu-portal.launcher-instance-picker {
+  position: fixed;
+  z-index: 10002;
+  right: auto;
+  max-height: none;
+  height: var(--picker-height);
+  box-sizing: border-box;
+  padding: 5px;
+  overflow: hidden;
+  border-radius: 10px;
+  opacity: 1;
+  translate: none;
+  --switch-ease: cubic-bezier(.22,.78,.22,1);
+}
+:root .launcher-instance-picker.select-menu-portal:is(:not([data-ready]), [inert]) {
+  height: var(--trigger-height, 42px);
+  box-shadow: none;
+}
+.launcher-instance-picker .picker-choices {
+  position: relative;
+  flex: none;
+  max-height: calc(var(--picker-limit) - 12px);
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.launcher-instance-picker .picker-choices > button {
+  padding-right: 36px;
+  border-radius: 6px;
+}
+.launcher-instance-picker .picker-choices:not([data-pointing]) > button[aria-pressed="false"]:hover {
+  background: transparent;
+}
+.launcher-instance-picker .picker-choices > button span {
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.launcher-instance-picker .switch-caption {
+  position: absolute;
+  left: 12px;
+  top: 0;
+  height: calc(var(--trigger-height) - 2px);
+  display: flex;
+  align-items: center;
+  font-size: var(--switch-font);
+  pointer-events: none;
+  opacity: 0;
+  translate: 0 -3px;
+}
+.launcher-instance-picker .switch-mark {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  right: 7px;
+  top: -10px;
+  width: 20px;
+  height: 20px;
+  pointer-events: none;
+  translate: 0 var(--check-y);
+}
+.switch-mark svg { grid-area: 1 / 1; }
+.switch-mark svg:first-child { color: var(--muted); opacity: 0; rotate: -90deg; }
+.launcher-instance-picker:is(:not([data-ready]), [inert]) .switch-mark {
+  translate: 0 var(--arrow-y, 15px);
+}
+.launcher-instance-picker:is(:not([data-ready]), [inert]) :is(.switch-caption, .switch-mark svg:first-child) {
+  opacity: 1;
+  rotate: 0deg;
+  translate: none;
+}
+.launcher-instance-picker:is(:not([data-ready]), [inert]) .switch-mark svg:last-child { opacity: 0; rotate: 90deg; }
+.launcher-instance-picker:is(:not([data-ready]), [inert]) .picker-choices > button {
+  opacity: 0;
+  translate: 0 -4px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-animations="on"]:not([data-performance="ultra"]) {
+    .rail-destinations > button::before {
+      transition: scale 95ms ease-in, opacity 95ms ease-in;
+    }
+    .rail-destinations > button[aria-current]::before {
+      animation: rail-select 175ms cubic-bezier(.22,.72,.3,1);
+    }
+    .select-menu.select-menu-portal.launcher-instance-picker {
+      transition: height 230ms var(--switch-ease), box-shadow 160ms ease;
+    }
+    .select-menu.select-menu-portal.launcher-instance-picker[inert] {
+      transition-duration: 175ms;
+      transition-timing-function: cubic-bezier(.4,0,.25,1);
+    }
+    .launcher-instance-picker .switch-caption { transition: opacity 80ms ease, translate 110ms ease; }
+    .launcher-instance-picker .switch-mark { transition: translate 215ms var(--switch-ease); }
+    .launcher-instance-picker .switch-mark svg { transition: opacity 120ms ease, rotate 175ms var(--switch-ease); }
+    .launcher-instance-picker .picker-choices > button[data-enter] {
+      transition: opacity 130ms ease-out, translate 145ms var(--switch-ease);
+      transition-delay: var(--row-delay, 0ms);
+    }
+    .launcher-instance-picker[inert] .switch-caption { transition-delay: 85ms; }
+    .launcher-instance-picker[inert] .switch-mark { transition-duration: 160ms; }
+    .launcher-instance-picker[inert] .picker-choices > button[data-enter] { transition-delay: 0ms; transition-duration: 95ms; }
+  }
+}
+@keyframes rail-select {
+  0% { scale: .92; opacity: .45; }
+  70% { scale: 1.018; opacity: 1; }
+  100% { scale: 1; opacity: 1; }
+}

@@ -24,10 +24,20 @@ async function setup(t){
   await wait(m=>m.type==='hello');
   return {ws,messages,wait,send:m=>ws.send(JSON.stringify(m))};
  }
- return {connect,advance:ms=>now+=ms,address,revoke:n=>revoked.add(n)};
+ return {connect,advance:ms=>now+=ms,address,revoke:n=>revoked.add(n),purge:players=>relay.purgePlayers(players)};
 }
 const subscribe=(c,room=scope)=>c.send({type:'subscribe',scope:room,players:ids});
 const start=(c,extra={})=>c.send({type:'start',emote:'bloom:wave',revision,playbackId,mode:'once',duration:2.5,...extra});
+test('account purge closes the active actor and clears playback for a connected viewer',async t=>{
+ const env=await setup(t),viewer=await env.connect(1),actor=await env.connect(0);
+ subscribe(viewer);subscribe(actor);await viewer.wait(m=>m.type==='snapshot');await actor.wait(m=>m.type==='snapshot');
+ start(actor,{mode:'loop'});await viewer.wait(m=>m.type==='start');
+ const disconnected=once(actor.ws,'close');
+ env.purge([ids[0]]);
+ await disconnected;
+ assert.equal((await viewer.wait(m=>m.type==='stop')).uuid,ids[0]);
+ assert.equal(viewer.ws.readyState,WebSocket.OPEN);
+});
 test('relay authenticates identity, isolates rooms, sends late snapshot and exact stops',async t=>{
  const env=await setup(t),a=await env.connect(0),b=await env.connect(1),c=await env.connect(2);
  a.send({type:'subscribe',scope,players:[ids[1]]});

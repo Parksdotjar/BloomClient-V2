@@ -1,3 +1,4 @@
+import {readProviderText} from '../provider-response.mjs';
 import { ApiError } from './assets.mjs';
 
 // The service key is supplied by the existing isolated deployment, never by a
@@ -8,12 +9,12 @@ export class SupabaseCosmeticsStore {
     this.publicUrl = publicUrl.replace(/\/$/, '');
   }
   async request(path, method = 'GET', body, headers = {}) {
-    const response = await this.fetcher(`${this.url}${path}`, { method, signal: AbortSignal.timeout(12000),
+    const response = await this.fetcher(`${this.url}${path}`, { method, redirect:"error", signal: AbortSignal.timeout(12000),
       headers: { apikey:this.key, authorization:`Bearer ${this.key}`, 'content-type':'application/json', ...headers },
       body: body === undefined ? undefined : Buffer.isBuffer(body) ? body : JSON.stringify(body) });
     if (!response.ok) throw new ApiError(503, 'cosmetics_storage_unavailable');
     if (response.status === 204) return null;
-    const text = await response.text();
+    const text = await readProviderText(response, 4 * 1024 * 1024);
     return text ? JSON.parse(text) : null;
   }
   async catalog() { return this.request('/rest/v1/bloom_capes?published=eq.true&select=id,name,current_revision&order=name.asc'); }

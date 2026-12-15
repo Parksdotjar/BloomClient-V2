@@ -19,6 +19,19 @@ final class TweaksMenu extends TweaksScreen {
     private ModualsList moduals;
     private int firstCategory;
     private int page;
+    private String query="";
+    private ButtonWidget previous,next;
+    private double priorScroll;
+    private void search(String value) {
+        if (query.isBlank()) priorScroll=moduals.getScrollY();
+        query=value;
+        moduals.filter(query);
+        if (value.isBlank()) moduals.setScrollY(priorScroll);
+        if (previous!=null) {
+            previous.active=value.isBlank() && firstCategory>0;
+            next.active=value.isBlank() && firstCategory<moduals.lastCategoryStart;
+        }
+    }
 
     private TweaksMenu(String title, Screen parent, Page kind) {
         super(title, parent);
@@ -44,7 +57,14 @@ final class TweaksMenu extends TweaksScreen {
         if (kind == Page.MODUALS) {
             double scroll = moduals == null ? 0 : moduals.getScrollY();
             var frame = new ThreePartsLayoutWidget(this);
-            frame.addHeader(getTitle(), textRenderer);
+            frame.setHeaderHeight(52);
+            previous=next=null;
+            var hint=Text.literal("Search all modules");
+            var field=new net.minecraft.client.gui.widget.TextFieldWidget(textRenderer,x,24,w,18,hint);
+            field.setPlaceholder(hint);
+            field.setText(query);
+            field.setChangedListener(this::search);
+            addDrawableChild(field);
             moduals = addDrawableChild(new ModualsList(width, frame.getContentHeight(), frame.getHeaderHeight(), firstCategory,
                 f -> show(settings(this, f)), () -> show(settings(this, null))));
             moduals.setScrollY(scroll);
@@ -53,11 +73,12 @@ final class TweaksMenu extends TweaksScreen {
             if (moduals.lastCategoryStart == 0) frame.addFooter(done);
             else {
                 var footerRow = DirectionalLayoutWidget.horizontal().spacing(4);
-                footerRow.add(categoryArrow("<", "Previous categories", -1)).active = firstCategory > 0;
+                footerRow.add(previous=categoryArrow("<", "Previous categories", -1)).active = firstCategory > 0;
                 footerRow.add(done);
-                footerRow.add(categoryArrow(">", "Next categories", 1)).active = firstCategory < moduals.lastCategoryStart;
+                footerRow.add(next=categoryArrow(">", "Next categories", 1)).active = firstCategory < moduals.lastCategoryStart;
                 frame.addFooter(footerRow);
             }
+            if (!query.isBlank()) { search(query); moduals.setScrollY(scroll); }
             frame.refreshPositions();
             frame.forEachChild(this::addDrawableChild);
             return;
@@ -94,7 +115,7 @@ final class TweaksMenu extends TweaksScreen {
 
     @Override public void render(DrawContext g, int mx, int my, float delta) {
         super.render(g,mx,my,delta);
-        if (kind != Page.MODUALS) g.drawCenteredTextWithShadow(textRenderer, getTitle(), width / 2, 12, -1);
+        g.drawCenteredTextWithShadow(textRenderer, getTitle(), width / 2, kind==Page.MODUALS ? 8 : 12, -1);
         drawGears(g);
     }
 }

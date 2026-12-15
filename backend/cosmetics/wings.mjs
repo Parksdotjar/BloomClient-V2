@@ -143,13 +143,15 @@ export async function wingRequest(path, method, { store, request, url, json, res
     const player = await identity(request);
     result = { items: wings.catalog(player, true), equipped: wings.equipped(player) };
   } else if (path === playerPath + 'claim' && method === 'POST') {
+    const body = await readBody(request, 1024);
     const player = await identity(request);
     limit(category + '-claim:' + player, 30);
-    result = wings.claim(player, await readBody(request, 1024));
+    result = wings.claim(player, body);
   } else if (path === playerPath + 'equipped' && method === 'PUT') {
+    const body = await readBody(request, 2048);
     const player = await identity(request);
     limit(category + '-equip:' + player, 30);
-    result = { equipped: wings.equip(player, await readBody(request, 2048)) };
+    result = { equipped: wings.equip(player, body) };
   } else if (path === playerPath + 'equipped' && method === 'GET') {
     const players = [...new Set((url.searchParams.get('uuids') || '').split(',').map(uuid))];
     requireValue(players.length > 0 && players.length <= 100, 'invalid_batch');

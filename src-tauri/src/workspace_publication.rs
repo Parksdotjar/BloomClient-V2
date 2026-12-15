@@ -424,7 +424,7 @@ pub(crate) async fn get_workspace_publication(
     instance_id: String,
     refresh: Option<bool>,
 ) -> Result<Option<Publication>, String> {
-    let receipt = tauri::async_runtime::spawn_blocking(move || {
+    let receipt = crate::social::workspace_task(move || {
         let cached = publication(&instance_id)?;
         if !refresh.unwrap_or(false) { return Ok(cached); }
         let Some(cached) = cached else {
@@ -456,12 +456,13 @@ pub(crate) async fn get_workspace_publication(
 pub(crate) async fn get_workspace_release_history(
     instance_id: String,
 ) -> Result<Vec<ReleaseSummary>, String> {
+    let player = crate::social::workspace_player_id();
     let link = if let Some(followed) =
         crate::workspace_install::get_followed_pack(instance_id.clone()).await?
     {
         followed.player_url
     } else {
-        tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+        crate::social::workspace_task_for(player.clone(), move || -> Result<String, String> {
             let service = Service::configured()?;
             let dir = access::path(&service, &instance_id)?;
             if let Some((record, _)) = access::collaboration(&service, &dir)? {
@@ -470,7 +471,7 @@ pub(crate) async fn get_workspace_release_history(
             publication(&instance_id)?.map(|record| record.player_url).ok_or("This instance has no shared releases.".into())
         }).await.map_err(|_| "The release history lookup stopped unexpectedly.")??
     };
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::social::workspace_task_for(player, move || {
         let link = crate::workspace_player::PlayerLink::parse(&link)?;
         let mut client = reqwest::blocking::Client::builder()
             .timeout(std::time::Duration::from_secs(20))
@@ -518,7 +519,7 @@ pub(crate) struct ReleaseSummary {
 pub(crate) async fn get_pack_publisher(
     instance_id: Option<String>,
 ) -> Result<Option<Publisher>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::social::workspace_task(move || {
         let service = Service::configured()?;
         let Some((id, name)) = service.account()? else {
             return Ok(None);
@@ -627,6 +628,7 @@ pub(crate) async fn publish_workspace_release(
     required: Option<bool>,
 ) -> Result<Publication, PublishError> {
     crate::instance_actions::validate_id(&instance_id)?;
+    let player = crate::social::workspace_player_id();
     // A previous successful POST is authoritative even if the local files have
     // since changed. Recover its receipt before asking for a fresh snapshot.
     let base = base_revision.unwrap_or(0);
@@ -644,7 +646,7 @@ pub(crate) async fn publish_workspace_release(
     let manifest = review
         .reviewed_manifest(&review_token, &excluded_folders)
         .ok_or_else(|| "stale_review".to_owned())?;
-    tauri::async_runtime::spawn_blocking(move || -> Result<Publication, String> {
+    crate::social::workspace_task_for(player, move || -> Result<Publication, String> {
         let service = Service::configured()?;
         if service.account()?.map(|a| a.0).as_deref() != Some(&publisher_id) {
             return Err("signed_out".into());

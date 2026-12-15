@@ -36,6 +36,8 @@ public final class DelightTweaks implements ClientModInitializer {
         zoom = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.delight_tweaks.zoom", InputUtil.GLFW_KEY_C, category));
         capture = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.delight_tweaks.screenshot", InputUtil.GLFW_KEY_F8, category));
         inventoryPreview = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.delight_tweaks.inventory_preview", InputUtil.GLFW_KEY_I, category));
+        Assist.register(category);
+        ClientTickEvents.START_CLIENT_TICK.register(Assist::before);
         ClientTickEvents.END_CLIENT_TICK.register(DelightTweaks::tick);
         HudElementRegistry.attachElementAfter(VanillaHudElements.HOTBAR, Identifier.of("bloom_cosmetics", "tweaks"),
             (graphics, delta) -> {
@@ -57,6 +59,8 @@ public final class DelightTweaks implements ClientModInitializer {
 
     private static void tick(MinecraftClient client) {
         Hud.refresh();
+        Assist.after(client);
+        PickupFeed.tick(client);
         while (menu.wasPressed()) if (playing()) open(null);
         boolean captureRequested = false;
         while (capture.wasPressed()) captureRequested = true;

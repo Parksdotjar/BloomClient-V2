@@ -165,3 +165,48 @@
 .pack-downgrade-prompt .minecraft-mod-update-list { overflow-wrap: anywhere; }
 
 .minecraft-mod-recovery { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 8px; }
+
+.mod-replace {
+  justify-self: stretch;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  min-width: 0;
+  padding: 11px 22px 11px 15px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  color: var(--text);
+  font-size: 14px;
+}
+.mod-replace-info, .mod-replace-files, .mod-replace-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mod-replace-info { flex: 1 1 280px; min-width: 0; gap: 13px; }
+.mod-replace-info > svg { flex: none; color: var(--accent); }
+.mod-replace-info > div { min-width: 0; }
+.mod-replace-files { margin-top: 3px; color: var(--muted); font-size: 13px; }
+.mod-replace-files svg { flex: none; }
+.mod-replace-files span { overflow-wrap: anywhere; }
+.mod-replace-files span:last-child { color: var(--text); }
+.mod-replace-actions { margin-inline-start: auto; }
+.mod-replace-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 13px;
+  height: 33px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.mod-replace-actions .mod-replace-confirm { background: var(--accent); color: var(--launcher-on-accent); border-color: transparent; }
+.mod-replace-actions button:hover:enabled { background: color-mix(in srgb, var(--text) 9%, transparent); }
+.mod-replace-actions .mod-replace-confirm:hover:enabled { background: color-mix(in srgb, var(--accent) 89%, white); }

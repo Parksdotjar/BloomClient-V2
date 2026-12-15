@@ -1,3 +1,4 @@
+import { useDropdownPresence } from "./useDropdownPresence";
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { CheckIcon as Check, CaretRightIcon as ChevronRight, ArrowCounterClockwiseIcon as RotateCcw } from "../launcher-icons";
@@ -18,10 +19,13 @@ function usePosition(menu: RefObject<HTMLDivElement | null>, anchor: Anchor, chi
       const width = Math.min(child ? 204 : 196, window.innerWidth - 2 * edge);
       const size = fitFloatingMenu(row, width, element.scrollHeight + 2, row.left);
       if (child) {
-        const parent = button.closest('[role="menu"]')!.getBoundingClientRect();
+        const surface = button.closest<HTMLElement>('[role="menu"]')!;
+        const parent = surface.getBoundingClientRect();
+        // Anchor at the settled position even if the parent is still sliding.
+        const offset = parent.top - surface.offsetTop;
         size.left = parent.right + gap + width <= window.innerWidth - edge
           ? parent.right + gap : Math.max(edge, parent.left - gap - width);
-        size.top = Math.max(edge, Math.min(row.top, window.innerHeight - edge - Math.min(120, element.scrollHeight + 2)));
+        size.top = Math.max(edge, Math.min(row.top - offset, window.innerHeight - edge - Math.min(120, element.scrollHeight + 2)));
         size.maxHeight = Math.min(380, window.innerHeight - edge - size.top);
       }
       Object.assign(element.style, { left: size.left + "px", top: size.top + "px", width: size.width + "px", maxHeight: size.maxHeight + "px" });
@@ -49,17 +53,20 @@ function navigateRows(event: KeyboardEvent<HTMLDivElement>) {
   if (next) { event.preventDefault(); event.stopPropagation(); next.focus(); }
 }
 
-export function FilterMenu({ id, title, anchor, onClose, children }: {
-  id: string; title: string; anchor: Anchor; onClose: () => void; children: ReactNode;
+export function FilterMenu({ open, id, title, anchor, onClose, children }: {
+  open: boolean; id: string; title: string; anchor: Anchor; onClose: () => void; children: ReactNode;
 }) {
   const menu = useRef<HTMLDivElement>(null);
   const [section, openSection] = useState<string | null>(null);
   const close = () => { onClose(); anchor.current?.focus({ preventScroll: true }); };
-  usePosition(menu, anchor, false, true);
+  const visible = useDropdownPresence(open, menu);
+  usePosition(menu, anchor, false, open);
   useLayoutEffect(() => {
+    if (!open) { openSection(null); return; }
     menu.current?.querySelector<HTMLElement>("input,button:enabled")?.focus({ preventScroll: true });
-  }, []);
+  }, [open]);
   useLayoutEffect(() => {
+    if (!open) return;
     const outside = (event: PointerEvent | FocusEvent) => {
       const target = event.target;
       if (!(target instanceof Element) || anchor.current?.contains(target) || target.closest("[data-filter-owner]")?.getAttribute("data-filter-owner") === id) return;
@@ -67,9 +74,10 @@ export function FilterMenu({ id, title, anchor, onClose, children }: {
     };
     document.addEventListener("pointerdown", outside); document.addEventListener("focusin", outside);
     return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("focusin", outside); };
-  }, [id, anchor, onClose]);
+  }, [open, id, anchor, onClose]);
+  if (!visible) return null;
   return createPortal(<FilterContext.Provider value={{owner:id,section,openSection,close}}>
-    <div ref={menu} id={id} data-filter-owner={id} role="menu" aria-label={title} className="launcher-filter-menu"
+    <div ref={menu} inert={!open} id={id} data-filter-owner={id} role="menu" aria-label={title} className="launcher-filter-menu"
       onKeyDown={e => {
         if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
         else if (e.key === "Tab") { close(); }
@@ -85,6 +93,7 @@ export function FilterSection({ label, value, options, onChange, disabled }: {
   const state = useContext(FilterContext)!;
   const button = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
   const id = useId(), open = state.section === id;
+  const visible = useDropdownPresence(open, menu);
   usePosition(menu, button, true, open);
   useLayoutEffect(() => {
     if (open) (menu.current?.querySelector<HTMLElement>('[aria-checked="true"]') ?? menu.current?.querySelector('button'))?.focus({preventScroll:true});
@@ -96,7 +105,7 @@ export function FilterSection({ label, value, options, onChange, disabled }: {
       onKeyDown={e => { if (e.key === "ArrowRight") {e.preventDefault(); state.openSection(id);} }}>
       <span>{label}</span><ChevronRight size={15} aria-hidden="true"/>
     </button>
-    {open && createPortal(<div ref={menu} id={id} className="launcher-filter-menu filter-choice-menu" data-filter-owner={state.owner} role="menu" aria-label={label}
+    {visible && createPortal(<div ref={menu} inert={!open} id={id} className="launcher-filter-menu filter-choice-menu" data-filter-owner={state.owner} role="menu" aria-label={label}
       onKeyDown={e => {
         if (e.key === "Escape" || e.key === "ArrowLeft") {
           e.preventDefault(); e.stopPropagation(); state.openSection(null); button.current?.focus();

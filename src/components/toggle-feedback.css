@@ -18,6 +18,11 @@
   box-shadow: var(--ceramic-action-depth) !important;
 }
 
+/* Keep the installed Mods list on a solid accent fill during its first paint. */
+[data-mods-layer="installed"] .toggle[aria-pressed="true"] {
+  background-image: none;
+}
+
 .toggle:enabled:hover {
   border-color: color-mix(in srgb, var(--text) 54%, transparent);
 }

@@ -1,0 +1,26 @@
+@launcher_web {
+  host delightproductions.org
+  path /mcp/oauth/authorize /mcp/oauth/connections
+}
+handle @launcher_web {
+  request_body {
+    max_size 32KB
+  }
+  reverse_proxy 172.30.244.5:8080 {
+    header_up -Authorization
+    header_up X-Delight-Peer {remote_host}
+  }
+}
+@launcher_mcp {
+  host delightproductions.org
+  path /mcp/launcher /mcp/device/* /mcp/oauth/register /mcp/oauth/token /mcp/oauth/revoke /.well-known/oauth-authorization-server /.well-known/oauth-protected-resource/mcp/launcher /.well-known/oauth-protected-resource
+}
+handle @launcher_mcp {
+  request_body {
+    max_size 32KB
+  }
+  reverse_proxy 172.30.244.5:8080 {
+    header_up -Cookie
+    header_up X-Delight-Peer {remote_host}
+  }
+}

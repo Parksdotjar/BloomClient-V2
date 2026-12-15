@@ -32,7 +32,7 @@
         "open settings",
         "remember last page"
       ],
-      "steps": "Client settings → General → Startup Behavior. Choose what happens when Delight Client starts. Choices include Open Home, Open Settings, Remember last page.",
+      "steps": "Client settings → General → Startup Behavior. Choose what happens when Delight Launcher starts. Choices include Open Home, Open Settings, Remember last page.",
       "source": "src/main.tsx"
     },
     {
@@ -40,7 +40,7 @@
       "aliases": [
         "minimize to system tray"
       ],
-      "steps": "Client settings → General → Minimize to System Tray. Close button will minimize Delight Client to your system tray.",
+      "steps": "Client settings → General → Minimize to System Tray. Close button will minimize Delight Launcher to your system tray.",
       "source": "src/main.tsx"
     },
     {
@@ -93,6 +93,38 @@
       "source": "src/main.tsx"
     },
     {
+      "id": "ui-client-settings-appearance-icon-library",
+      "aliases": [
+        "icon library"
+      ],
+      "steps": "Client settings → Appearance → Icon library. Choose Material Symbols or Phosphor for launcher icons.",
+      "source": "src/main.tsx"
+    },
+    {
+      "id": "ui-client-settings-appearance-material-shape",
+      "aliases": [
+        "material shape"
+      ],
+      "steps": "Client settings → Appearance → Material shape. Choose rounded, standard or sharp corners for Material Symbols.",
+      "source": "src/main.tsx"
+    },
+    {
+      "id": "ui-client-settings-appearance-material-fill",
+      "aliases": [
+        "material fill"
+      ],
+      "steps": "Client settings → Appearance → Material fill. Default keeps the launcher's mix of filled and outline icons. Choose Filled or Outline to use one style throughout.",
+      "source": "src/main.tsx"
+    },
+    {
+      "id": "ui-client-settings-appearance-phosphor-weight",
+      "aliases": [
+        "phosphor weight"
+      ],
+      "steps": "Client settings → Appearance → Phosphor weight. Choose a stroke weight, solid fill or duotone shading for Phosphor icons.",
+      "source": "src/main.tsx"
+    },
+    {
       "id": "ui-client-settings-appearance-interface-size",
       "aliases": [
         "interface size"
@@ -114,6 +146,14 @@
         "reduce motion"
       ],
       "steps": "Client settings → Appearance → Reduce motion. Use fewer animations throughout the launcher.",
+      "source": "src/main.tsx"
+    },
+    {
+      "id": "ui-client-settings-appearance-show-now-playing",
+      "aliases": [
+        "show now playing"
+      ],
+      "steps": "Client settings → Appearance → Show Now Playing. Show media from supported Windows apps in the top bar.",
       "source": "src/main.tsx"
     },
     {
@@ -149,19 +189,11 @@
       "source": "src/main.tsx"
     },
     {
-      "id": "ui-client-settings-appearance-show-now-playing",
+      "id": "ui-client-settings-appearance-button-press-duration",
       "aliases": [
-        "show now playing"
+        "button press duration"
       ],
-      "steps": "Client settings → Appearance → Show Now Playing. Show media from supported Windows apps in the top bar.",
-      "source": "src/main.tsx"
-    },
-    {
-      "id": "ui-client-settings-appearance-button-pop-duration",
-      "aliases": [
-        "button pop duration"
-      ],
-      "steps": "Client settings → Appearance → Button Pop Duration. Choose how quickly buttons press and spring back. Set to 0 for no button pop.",
+      "steps": "Client settings → Appearance → Button press duration. Choose how quickly buttons press and spring back. Set to 0 for no button pop.",
       "source": "src/main.tsx"
     },
     {
@@ -322,21 +354,11 @@
       "source": "src/main.tsx"
     },
     {
-      "id": "ui-client-settings-launcher-launch-method",
-      "aliases": [
-        "launch method",
-        "standard window",
-        "fullscreen"
-      ],
-      "steps": "Client settings → Launcher → Launch Method. Choose how Minecraft windows open. Choices include Standard window, Fullscreen.",
-      "source": "src/main.tsx"
-    },
-    {
       "id": "ui-client-settings-launcher-close-launcher-after-launch",
       "aliases": [
         "close launcher after launch"
       ],
-      "steps": "Client settings → Launcher → Close Launcher After Launch. Automatically close Delight Client after Minecraft starts.",
+      "steps": "Client settings → Launcher → Close Launcher After Launch. Automatically close Delight Launcher after Minecraft starts.",
       "source": "src/main.tsx"
     },
     {
@@ -437,7 +459,7 @@
       "aliases": [
         "reset preferences"
       ],
-      "steps": "Client settings → Advanced → Reset Preferences. Return Delight Client settings to their defaults.",
+      "steps": "Client settings → Advanced → Reset Preferences. Return Delight Launcher settings to their defaults.",
       "source": "src/main.tsx"
     },
     {
@@ -471,54 +493,6 @@
       ],
       "steps": "Open an instance → JVM arguments. Extra flags passed to Java when this instance launches. Choosing a profile replaces these flags. Invalid or conflicting arguments can prevent launch. Reset to default clears the custom flags. Save changes applies your edits.",
       "source": "src/main.tsx"
-    },
-    {
-      "id": "ui-utilities-sync-across-instances-game-settings",
-      "aliases": [
-        "game settings"
-      ],
-      "steps": "Utilities → Sync Across Instances → Game Settings. Copy Minecraft settings, including controls, video, and sound, from the selected instance to every other instance. This replaces their game settings. Choose Off to leave them alone.",
-      "source": "src/components/UtilitiesPage.tsx"
-    },
-    {
-      "id": "ui-utilities-sync-across-instances-saved-servers",
-      "aliases": [
-        "saved servers"
-      ],
-      "steps": "Utilities → Sync Across Instances → Saved Servers. Copy the selected instance’s multiplayer server list to every other instance. This replaces each destination’s list rather than combining lists.",
-      "source": "src/components/UtilitiesPage.tsx"
-    },
-    {
-      "id": "ui-utilities-sync-across-instances-voice-chat-settings",
-      "aliases": [
-        "voice chat settings"
-      ],
-      "steps": "Utilities → Sync Across Instances → Voice Chat Settings. Copy Simple Voice Chat client settings from the chosen instance to only the instances you select below. This does not install the voice chat mod.",
-      "source": "src/components/UtilitiesPage.tsx"
-    },
-    {
-      "id": "ui-utilities-sync-across-instances-shared-resource-packs",
-      "aliases": [
-        "shared resource packs"
-      ],
-      "steps": "Utilities → Sync Across Instances → Shared Resource Packs. Connect every instance to one resource-pack folder. Packs are available everywhere, but each instance still chooses which ones to enable. Changes to the shared files affect all connected instances.",
-      "source": "src/components/UtilitiesPage.tsx"
-    },
-    {
-      "id": "ui-utilities-sync-across-instances-shared-shader-packs",
-      "aliases": [
-        "shared shader packs"
-      ],
-      "steps": "Utilities → Sync Across Instances → Shared Shader Packs. Connect every instance to one shader-pack folder. Each instance still needs a compatible shader mod and chooses its own active shader. Changes to the shared files affect all connected instances.",
-      "source": "src/components/UtilitiesPage.tsx"
-    },
-    {
-      "id": "ui-utilities-saving-and-syncing",
-      "aliases": [
-        "saving and syncing"
-      ],
-      "steps": "Utilities → saving and syncing. Save setup remembers your choices without changing game files or the active sync rules. Sync now applies and activates these choices. Changed files are backed up first.",
-      "source": "src/components/UtilitiesPage.tsx"
     },
     {
       "id": "ui-settings-updates-mod-maintenance",
@@ -671,30 +645,6 @@
       ],
       "steps": "Downloads. Controls available in the corresponding view or dialog include Filter, Dismiss missing mods, Cancel task, Remove from history.",
       "source": "src/main.tsx"
-    },
-    {
-      "id": "controls-utilitiespage-utilities-0",
-      "aliases": [
-        "refresh global file sync",
-        "sync now",
-        "back to setup",
-        "back to utilities",
-        "copy share code",
-        "copy share link"
-      ],
-      "steps": "Utilities. Controls available in the corresponding view or dialog include Refresh Global File Sync, Sync now, Back to setup, Back to Utilities, Copy share code, Copy share link.",
-      "source": "src/components/UtilitiesPage.tsx"
-    },
-    {
-      "id": "controls-utilitiespage-utilities-6",
-      "aliases": [
-        "join pack",
-        "join as editor",
-        "copy",
-        "open shared folder"
-      ],
-      "steps": "Utilities. Controls available in the corresponding view or dialog include Join pack, Join as editor, Copy, Open shared folder.",
-      "source": "src/components/UtilitiesPage.tsx"
     },
     {
       "id": "controls-locker-locker-0",
@@ -1043,14 +993,14 @@
     {
       "id": "controls-onboardingflow-microsoft-setup-0",
       "aliases": [
-        "minimize delight client",
-        "maximize or restore delight client",
-        "close delight client",
+        "minimize delight launcher",
+        "maximize or restore delight launcher",
+        "close delight launcher",
         "connect microsoft",
         "finish without signing in",
         "preview local cosmetics"
       ],
-      "steps": "Microsoft setup. Controls available in the corresponding view or dialog include Minimize Delight Client, Maximize or restore Delight Client, Close Delight Client, Connect Microsoft, Finish without signing in, Preview local cosmetics.",
+      "steps": "Microsoft setup. Controls available in the corresponding view or dialog include Minimize Delight Launcher, Maximize or restore Delight Launcher, Close Delight Launcher, Connect Microsoft, Finish without signing in, Preview local cosmetics.",
       "source": "src/components/OnboardingFlow.tsx"
     },
     {

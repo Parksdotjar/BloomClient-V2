@@ -242,7 +242,9 @@ function Chat({ sidebar, instanceId, instances, createPack, openDownloads, accou
   const [usageState, setUsageState] = useState<UsageState>("loading");
   const [details, setDetails] = useState(false);
   const [pending, setPending] = useState(false);
+  const [partial, setPartial] = useState<{ id: string; text: string }>();
   const [revealing, setRevealing] = useState<string>();
+  const followStream = useRef(true);
   const [packProgress, setPackProgress] = useState<Record<string, PackProgress>>({});
   const startedPacks = useRef(new Set<string>());
   async function queuePack(pack: Pack, id: string) {
@@ -275,6 +277,11 @@ function Chat({ sidebar, instanceId, instances, createPack, openDownloads, accou
   const usageSequence = useRef(0);
   const localOnly = account.startsWith("session:");
   const thread = history.threads.find(item => item.id === history.selected);
+  useEffect(() => {
+    if (partial && active && scroll.current && thread?.messages.at(-1)?.id === partial.id && followStream.current) {
+      scroll.current.scrollTop = scroll.current.scrollHeight;
+    }
+  }, [partial, active, thread]);
   const latestDraft = thread && [...thread.messages].reverse().find(message => message.pack)?.pack;
   const questionTooLong = textBytes(draft.trim()) > questionLimit;
 
@@ -371,6 +378,10 @@ function Chat({ sidebar, instanceId, instances, createPack, openDownloads, accou
 
   useEffect(() => {
     if (!active || !scroll.current) return;
+    if (!followStream.current && thread?.messages.at(-1)?.status !== "pending") {
+      followStream.current = true;
+      return;
+    }
     const arriving = scroll.current.querySelector(".ask-reveal-word")?.closest("article");
     if (arriving && arriving.getBoundingClientRect().bottom > scroll.current.getBoundingClientRect().bottom) {
       const offset = arriving.getBoundingClientRect().top - scroll.current.getBoundingClientRect().top;
@@ -415,9 +426,10 @@ function Chat({ sidebar, instanceId, instances, createPack, openDownloads, accou
     const thinking: Message = { id: crypto.randomUUID(), at: Date.now(), role: "answer", text: "Thinking…", status: "pending" };
     const item = { id: current?.id ?? crypto.randomUUID(), updated: Date.now(), messages: [...previous.slice(-58), question, thinking] };
     if (!state.current.save || localOnly) sessionThreads.current.add(item.id);
+    let streamed = false;
     const finish = (answer: Partial<Message> & Pick<Message, "text">) => {
       if (!alive.current || closedThreads.current.has(item.id)) return;
-      if (activeRef.current && state.current.selected === item.id && answer.status !== "failed") setRevealing(thinking.id);
+      if (!streamed && activeRef.current && state.current.selected === item.id && answer.status !== "failed") setRevealing(thinking.id);
       saveThread({ ...item, updated: Date.now(), messages: [...item.messages.slice(0, -1), { ...thinking, status: "ready", ...answer }] });
     };
     setDraft("");
@@ -438,8 +450,24 @@ function Chat({ sidebar, instanceId, instances, createPack, openDownloads, accou
     }
     inFlight.current = true;
     setPending(true);
+    let buffer = "";
+    let flush: ReturnType<typeof setTimeout> | undefined;
+    let finished = false;
+    const receive = (delta: string) => {
+      if (finished || !alive.current || closedThreads.current.has(item.id)) return;
+      buffer += delta;
+      if (flush !== undefined) return;
+      flush = setTimeout(() => {
+        flush = undefined;
+        if (!alive.current || closedThreads.current.has(item.id)) return;
+        const el = scroll.current;
+        followStream.current = !el || el.scrollHeight - el.clientHeight - el.scrollTop < 64;
+        streamed = true;
+        setPartial({ id: thinking.id, text: buffer });
+      }, 40);
+    };
     try {
-      const reply = await askRemote(account, context, question, previous, attachment);
+      const reply = await askRemote(account, context, question, previous, attachment, usage.conversationV2 ? receive : undefined);
       const answer = validResult(reply.result, context, questionText);
       const targetInstanceId = attachment ? attachment.instanceId : instanceId;
       if (answer?.action === "instance-memory" && !targetInstanceId) answer.action = undefined;
@@ -447,6 +475,9 @@ function Chat({ sidebar, instanceId, instances, createPack, openDownloads, accou
     } catch (error) {
       finish({ text: usageMessage[String(error)] ?? usageMessage.offline, status: "failed" });
     } finally {
+      finished = true;
+      clearTimeout(flush);
+      if (alive.current) setPartial(undefined);
       inFlight.current = false;
       if (alive.current) { setPending(false); void refreshUsage(); }
     }
@@ -485,7 +516,7 @@ function Chat({ sidebar, instanceId, instances, createPack, openDownloads, accou
         return <article key={message.id} className={`ask-message ask-${message.role}`} data-status={message.status}>
           <div className="ask-message-content">
             <span className="ask-speaker">{message.role === "question" ? "You" : "Alula"}</span>
-            {message.status === "pending" ? <Thinking /> : message.role === "answer" ? <AnswerText text={message.text} reveal={message.id === revealing} /> : <p>{message.text}</p>}
+            {message.status === "pending" ? (partial?.id === message.id ? <p style={{ whiteSpace: "pre-wrap" }}>{partial.text}</p> : <Thinking />) : message.role === "answer" ? <AnswerText text={message.text} reveal={message.id === revealing} /> : <p>{message.text}</p>}
             {message.status === "clarify" && message.choices?.length === 2 && thread.messages.at(-1)?.id === message.id &&
               <div className="ask-choices" role="group" aria-label="Reply to Alula">
                 {message.choices.map(choice => <button key={choice} disabled={pending} onClick={() => void submit(choice)}>{choice}</button>)}

@@ -5,7 +5,7 @@ import { invoke } from "./invoke";
 
 export type NotificationItem = {
   id: string;
-  kind: "modUpdateCompleted" | "modUpdateFailed" | "launcherUpdate" | "followedRelease";
+  kind: "reportFix" | "modUpdateCompleted" | "modUpdateFailed" | "launcherUpdate" | "followedRelease";
   modId?: string;
   instanceId?: string | null;
   instanceName?: string | null;

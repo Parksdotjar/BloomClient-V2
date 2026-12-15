@@ -4,7 +4,7 @@ import http from 'node:http';
 import {mkdtempSync, rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,randomBytes,createHash} from 'node:crypto';
 import {createSocialApi} from '../social/api.mjs';
 import {createCosmeticsApi} from './api.mjs';
 import {createCapeAdmin} from './admin.mjs';
@@ -31,7 +31,8 @@ test('published partner pages, private media, live grants, website actions and r
     identities.set(name,id);return id;
   }
   const artist=identity('artist',true);
-  identity('another',true);
+  const defaultSkin='https://textures.minecraft.net/texture/'+'ab'.repeat(32);
+  social.playerDirectory.verified(identity('another',true),2,defaultSkin);
   const consumer=identity('player',false);
   identity('late',false);
   const server=http.createServer(async (req,res)=>{
@@ -59,6 +60,7 @@ test('published partner pages, private media, live grants, website actions and r
   async function call(path,method='GET',body,account=null,origin=site){
     const headers={'content-type':'application/json',origin};
     if (account==='reviewer') headers.authorization='Bearer synthetic-reviewer';
+    else if(account?.startsWith('bca_')) headers.authorization='Bearer '+account;
     else if(account) headers.cookie='session='+account;
     const response=await fetch(base+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)});
     const data=response.headers.get('content-type')?.includes('json')?await response.json():Buffer.from(await response.arrayBuffer());
@@ -75,6 +77,7 @@ test('published partner pages, private media, live grants, website actions and r
   assert.equal(upload.status,200);const media=upload.data.id;
   assert.equal((await get('/v1/partner/media/'+media,'another')).status,404);
   assert.equal((await get('/v1/partners/media/'+media)).status,404);
+  assert.equal(state.data.profile.accent,'');
   const profile={...state.data.profile,handle:'Test-Artist',displayName:'The Artist',bio:'A shared collection.',coverId:media,
     coverCrop:{x:33,y:67,zoom:1.7},socials:[{label:'Portfolio',url:'https://example.org/art'}]};
   assert.equal((await call(path,'PUT',{expectedVersion:0,expectedAccountId:'wrong',profile},actor)).status,409);
@@ -93,14 +96,70 @@ test('published partner pages, private media, live grants, website actions and r
   const inventory=()=>get('/v1/capes/locker','player');
   const equip=(account,id)=>call('/v1/capes/equipped','PUT',{capeId:id},account);
   assert.equal((await equip('player',artifact)).status,404);
-  const catalog={...profile,catalog:[artifact],featuredId:artifact};
+  const layout={banner:'tall',align:'center',shape:'circle',size:'large',catalog:'rows'};
+  assert.equal((await call(path,'PUT',{expectedVersion:1,profile:{...profile,layout:{shape:'invalid'}}},actor)).status,400);
+  const startsAt=Date.now()+600000, endsAt=startsAt+600000;
+  const drop={name:'Nightfall',ids:[artifact],startsAt,endsAt};
+  const brand={theme:'signature',emblem:'planet',specialty:'Pixel artist',spotlight:true};
+  for (const invalid of [{...brand,emblem:'verified'},{...brand,specialty:'Admin'},{...brand,spotlight:1},{...brand,theme:'unknown'}])
+    assert.equal((await call(path,'PUT',{expectedVersion:1,profile:{...profile,brand:invalid}},actor)).status,400);
+  const collection={id:randomUUID(),name:'Stargazers',description:'Summer skies',coverId:media,ids:[artifact]};
+  for (const invalid of [{...collection,name:''},{...collection,ids:[randomUUID()]},{...collection,ids:[artifact,artifact]},
+      {...collection,coverId:'f'.repeat(64)}])
+    assert.equal((await call(path,'PUT',{expectedVersion:1,profile:{...profile,catalog:[artifact],featuredId:artifact,collections:[invalid]}},actor)).status,400);
+  const catalog={...profile,collections:[collection],accent:'#deaa81',layout,catalog:[artifact],featuredId:artifact,drop,brand:{...brand,verified:true},verifiedPartner:false};
+  for(const invalid of [{...drop,endsAt:startsAt},{...drop,ids:[randomUUID()]},{...drop,ids:[artifact,artifact]}])
+    assert.equal((await call(path,'PUT',{expectedVersion:1,profile:{...catalog,drop:invalid}},actor)).status,400);
   assert.equal((await call(path,'PUT',{expectedVersion:1,profile:catalog},actor)).data.version,2);
   store.close();open();
   assert.deepEqual((await get(path,actor)).data.profile.catalog,[artifact]);
   assert.equal((await get('/v1/partners/test-artist')).status,404);
   assert.equal((await call(path+'/publish','POST',{expectedVersion:2},actor)).data.publishedVersion,3);
+  const feed='/v1/partners?drops=1';
+  store.now=()=>startsAt-1;
+  assert.equal((await get('/v1/partners')).data.spotlight,null);
+  const announcement=(await get(feed)).data.drops[0];
+  assert.equal(announcement.live,false);
+  assert.deepEqual((await get('/v1/partners/test-artist')).data.collections,[]);
+  assert.deepEqual(announcement.ids,[]);
+  assert.deepEqual((await get('/v1/partners/test-artist')).data.items,[]);
+  assert.equal((await equip('late',artifact)).status,404);
+  assert.equal((await call('/v1/capes/claim','POST',{capeId:artifact},'late')).status,404);
+  store.now=()=>startsAt;
+  assert.deepEqual((await get(feed)).data.drops[0].ids,[artifact]);
   const page=(await get('/v1/partners/test-artist')).data, item=page.items[0];
-  assert.deepEqual(page.coverCrop,profile.coverCrop);assert.equal(item.id,artifact);
+  assert.deepEqual(page.collections,[{id:collection.id,name:collection.name,description:collection.description,ids:[artifact],coverUrl:page.coverUrl}]);
+  assert.deepEqual(page.brand,brand);
+  assert.equal(page.verifiedPartner,true);
+  assert.equal((await get('/v1/partners')).data.spotlight.partnerId,page.partnerId);
+  assert.equal((await get('/v1/partners?q=test')).data.spotlight,null);
+  const offer=(await get('/v1/capes/shop')).data.items.find(entry=>entry.id===artifact);
+  assert.equal(offer.partner.verifiedPartner,true);
+  assert.deepEqual(offer.partner.brand,brand);
+  const saved='/v1/capes/saved';
+  async function playerSession(id) {
+    const key='bca_'+randomBytes(32).toString('base64url');
+    await store.createSession({token_hash:createHash('sha256').update(key).digest('hex'),uuid:id,
+      last_seen:new Date().toISOString(),expires_at:new Date(Date.now()+3600000).toISOString()});
+    return key;
+  }
+  const fan=randomUUID(), first=await playerSession(fan.replaceAll('-','')), second=await playerSession(randomUUID().replaceAll('-',''));
+  const save=(savedState,itemId,account=first)=>call(saved,'PUT',{partnerId:page.partnerId,itemId,saved:savedState},account);
+  assert.equal((await get(saved)).status,401);
+  assert.equal((await save(true,randomUUID())).status,404);
+  assert.equal((await save(true)).data.entries.length,1);
+  assert.equal((await save(true,artifact)).data.entries.length,2);
+  assert.equal((await save(true,artifact)).data.entries.length,2);
+  assert.deepEqual((await get(saved,second)).data.entries,[]);
+  assert.equal((await save(false)).data.entries[0].itemId,artifact);
+  assert.equal((await save(true)).data.entries.length,2);
+  assert.equal((await save(true,artifact,second)).data.entries.length,1);
+  store.close();open();
+  store.now=()=>startsAt+1;
+  assert.equal((await get('/v1/capes/drops',first)).data.drops[0].name,drop.name);
+  assert.deepEqual((await get('/v1/capes/drops',second)).data.drops,[]);
+  assert.equal((await get(saved,first)).data.profiles[0].items[0].id,artifact);
+  assert.deepEqual(page.layout,layout);assert.deepEqual(page.coverCrop,profile.coverCrop);assert.equal(item.id,artifact);
   assert.equal(JSON.stringify(page).includes('account-artist'),false);
   assert.equal((await get('/v1/partners/by-id/'+page.partnerId)).data.handle,page.handle);
   assert.equal((await get(new URL(page.coverUrl).pathname)).data.toString('base64'),texture);
@@ -111,12 +170,32 @@ test('published partner pages, private media, live grants, website actions and r
   const game=await get('/v1/capes/equipped?uuids='+consumer);
   assert.equal(game.data.items[0].textureRevision,item.revision);
   assert.equal((await get(new URL(game.data.items[0].textureUrl).pathname)).data.toString('base64'),texture);
-  const renamed={...catalog,handle:'second-handle'};
-  await call(path,'PUT',{expectedVersion:3,profile:renamed},actor);
+  store.now=()=>endsAt;
+  assert.deepEqual((await get(feed)).data.drops,[]);
+  assert.equal((await get(new URL(item.textureUrl).pathname)).status,404);
+  assert.equal((await equip('late',artifact)).status,404);
+  assert.equal((await equip('player',null)).status,200);
+  assert.equal((await equip('player',artifact)).status,200);
+  store.now=Date.now;
+  const renamed={...catalog,drop:null,accent:'',handle:'second-handle'};
+  delete renamed.collections;
+  delete renamed.brand;
+  delete renamed.layout; // Earlier Studio versions only send the original profile fields.
+  assert.deepEqual((await call(path,'PUT',{expectedVersion:3,profile:renamed},actor)).data.profile.layout,layout);
   await call(path+'/publish','POST',{expectedVersion:4},actor);
+  assert.equal((await get('/v1/partners/test-artist')).data.accent,'');
   assert.equal((await get('/v1/partners/test-artist')).data.handle,'second-handle');
+  assert.equal((await get('/v1/partners/second-handle')).data.collections[0].id,collection.id);
   const publicPath=new URL(item.textureUrl).pathname;
   social.playerDirectory.setRole(artist,{assign:true,role:'User',expectedRole:'Partner'});
+  assert.equal((await get('/v1/partners')).data.spotlight,null);
+  assert.notEqual((await inventory()).data.items[0].partner?.verifiedPartner,true);
+  assert.deepEqual((await get(saved,first)).data.profiles,[]);
+  assert.equal((await save(true,artifact)).status,404);
+  assert.equal((await save(false,artifact)).data.entries.length,1);
+  api.purgeAccounts({website:'disposable-fan',players:[fan]});
+  assert.equal(store.db.prepare('SELECT COUNT(*) n FROM partner_saves').get().n,1);
+  assert.equal((await get(saved,second)).data.entries[0].itemId,artifact);
   assert.equal((await get(path,actor)).status,403);assert.equal((await get('/v1/partners/second-handle')).status,404);
   assert.equal((await get(publicPath)).status,404);
   assert.equal((await equip('late',artifact)).status,404);
@@ -151,18 +230,20 @@ test('published partner pages, private media, live grants, website actions and r
   assert.equal((await get('/v1/capes/locker?player='+extra,'player')).data.items[0].textureRevision,approved.data.revision);
   const codes=await call(cosmetic+'/codes','POST',{expectedRevision:approved.data.revision,code:'PARTNERLIMIT',maxUses:1},actor);
   assert.equal(codes.data.maxUses,1);
-  const attempts=await Promise.all(['another','late'].map(name=>call('/v1/capes/redeem?player='+identities.get(name),'POST',{code:'PARTNERLIMIT'},name)));
+  const attempts=await Promise.all(['another','late'].map(name=>call('/v1/capes/redeem?player='+identities.get(name),'POST',{code:codes.data.code},name)));
   assert.deepEqual(attempts.map(x=>x.status).sort(),[200,409]);
   assert.equal(store.db.prepare('SELECT used_count FROM custom_cape_codes WHERE id=?').get(codes.data.id).used_count,1);
 
   await t.test('incomplete social links survive private autosave and are checked on publish',async()=>{
     const editor='another', publicPath='/v1/partners/draft-links';
+    assert.equal((await get('/v1/partner/skin',editor)).data.skinUrl,defaultSkin);
     const original={...(await get(path,editor)).data.profile, handle:'draft-links'};
     const blank={label:'',url:''};
     const write=(expectedVersion,socials)=>call(path,'PUT',{expectedVersion,profile:{...original,socials}},editor);
     const publish=expectedVersion=>call(path+'/publish','POST',{expectedVersion},editor);
     assert.equal((await write(0,[blank])).data.version,1);
     assert.equal((await publish(1)).data.publishedVersion,2);
+    assert.equal((await get(publicPath)).data.defaultSkinUrl,defaultSkin);
     assert.deepEqual((await get(publicPath)).data.socials,[]);
     const incomplete=[blank,{label:'Channel',url:'https://'}];
     assert.equal((await write(2,incomplete)).data.version,3);
@@ -178,6 +259,8 @@ test('published partner pages, private media, live grants, website actions and r
     assert.equal((await publish(5)).data.publishedVersion,6);
     assert.deepEqual((await get(publicPath)).data.socials,[{...complete,url:'https://example.org/'}]);
   });
+  api.purgeAccounts({website:'account-artist',players:[]});
+  assert.deepEqual((await get(saved,second)).data.entries,[]);
 });
 
 test('legacy partner migration preserves public claimants, equipped users and code holders across restart',async t=>{
@@ -200,7 +283,7 @@ test('legacy partner migration preserves public claimants, equipped users and co
   assert.equal((await store.shop()).length,0);assert.equal(store.requiresCode(id),true);
   assert.equal((await store.locker(oldPlayer))[0].id,id);assert.equal((await store.locker(wearer))[0].id,id);
   await assert.rejects(store.equip(newPlayer,id),e=>e.status===404);
-  assert.equal(store.redeemCode(newPlayer,'LEGACY').id,id);
+  assert.equal(store.redeemCode(newPlayer,originalCode.code).id,id);
   assert.equal(store.codes(id).find(code=>code.id===originalCode.id).usedCount,1);
   store.close();store=new SqliteCosmeticsStore(options);createCosmeticsApi({store});
   assert.equal((await store.players([wearer]))[0].cape_id,id);

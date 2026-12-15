@@ -141,3 +141,22 @@ test("pack channels enforce per-person roles, revocation, and invite invalidatio
   assert.deepEqual(invalidated, [pending.id]);
   assert.equal((await fetch(`${base}/v1/pack-channels/invites/redeem`, { method: "POST", body: JSON.stringify({ code: pending.code }) })).status, 403);
 });
+
+test("invalid and failed requests preserve successful share capacity across both routes", async () => {
+  const store = new MemoryShareStore();
+  const api = createSharingApi({store, now: () => 1, fetchProvider: async () => ({ok:false})});
+  async function send(index, body, route) {
+    const req = {method:"POST", headers:{}, socket:{remoteAddress:"192.0.2."+index},
+      async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify(body)); }};
+    let status;
+    await api.handle(req, {writeHead(code){status=code;return this},end(){}}, route);
+    return status;
+  }
+  for (let i=1;i<=201;i++) {
+    assert.equal(await send(i,{}, "/v1/packs"),400);
+    assert.equal(await send(i,manifest,"/v1/pack-channels"),503);
+  }
+  const valid={...manifest,files:[]};
+  for(let i=1;i<=200;i++) assert.equal(await send(i,valid,i%2?"/v1/packs":"/v1/pack-channels"),201);
+  assert.equal(await send(201,valid,"/v1/packs"),429);
+});

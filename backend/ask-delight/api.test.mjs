@@ -34,12 +34,13 @@ async function fixture(t, options = {}, second = false) {
     const server = createServer((req, res) => void worker.handle(req, res, req.url.replace(/^\/minecraft\//, "/")));
     await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
     servers.push({ server, worker });
-    return async (body, token = "token-a") => {
+    return async (body, token = "token-a", stream = false) => {
       const res = await fetch("http://127.0.0.1:" + server.address().port + route + (body ? "answer" : "usage"), {
         method: body ? "POST" : "GET",
-        headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        headers: { ...(stream ? {Accept: "application/x-ndjson"} : {}), Authorization: "Bearer " + token, "Content-Type": "application/json" },
         ...(body ? { body: JSON.stringify(body) } : {}),
       });
+      if (stream) return res;
       return { status: res.status, ...await res.json() };
     };
   }
@@ -116,15 +117,16 @@ test("live provider answers general Minecraft questions and grounds Delight guid
     generations.push(prompt);
     let answer;
     if (prompt.question.includes("zombie villager")) {
-      assert.deepEqual(payload.tools.map(t=>t.name),["read_minecraft_wiki"]);
+      assert.equal(payload.tools[0].name, "read_minecraft_wiki");
+      assert.ok(payload.tools.some(t => t.name === "read_server_docs"));
       assert.equal(prompt.help, undefined);
       assert.equal(prompt.recent, undefined);
       assert.deepEqual(payload.text.format.schema.properties.action, { type: "null" });
       answer = { scope: "minecraft", answer: "Apply Weakness, then use a golden apple.", helpIds: [], status: "answered", action: null };
     } else if (prompt.question.includes("Global File Sync")) {
-      assert.ok(prompt.help.some(entry => entry.id === "sync-instances" && entry.steps.includes("Utilities")));
+      assert.ok(prompt.help.some(entry => entry.id === "instance-local-settings" && entry.steps.includes("each instance")));
       assert.deepEqual(payload.text.format.schema.properties.helpIds.items.enum, prompt.help.map(entry => entry.id));
-      answer = { scope: "launcher", answer: "Find Global File Sync in Utilities.", helpIds: ["sync-instances"], status: "answered", action: null };
+      answer = { scope: "launcher", answer: "Delight keeps those settings per instance.", helpIds: ["instance-local-settings"], status: "answered", action: null };
     } else {
       answer = { scope: "launcher", answer: "Invented launcher option.", helpIds: [], status: "answered", action: null };
     }
@@ -138,7 +140,7 @@ test("live provider answers general Minecraft questions and grounds Delight guid
   } });
   assert.equal((await request({ ...input(), question: "How do I cure a zombie villager?" })).result.answer, "Apply Weakness, then use a golden apple.");
   assert.deepEqual((await request({ ...input(), question: "Where can I sync settings in Delight with Global File Sync?" })).result,
-    { answer: "Find Global File Sync in Utilities.", helpIds: [], status: "answered", action: null });
+    { answer: "Delight keeps those settings per instance.", helpIds: [], status: "answered", action: null });
   assert.equal((await request({ ...input(), question: "How do I start its secret internal menu?" })).error, "provider_unavailable");
   assert.equal(generations.length, 3);
   assert.equal(api.report().dailyNanodollars, 3 * (750 * 100 + 75 * 500));
@@ -297,7 +299,7 @@ test("client help grounds paraphrases and page-specific questions with bounded c
     ["What is the island at the top?", "island"],
     ["how do i get my screenshot into my clipboard", "screenshots-tools"],
     ["can i make it remember the last page", "ui-client-settings-general-startup-behavior"],
-    ["I want the servers from one setup in another", "sync-instances"],
+    ["I want the servers from one setup in another", "instance-local-settings"],
     ["what can I do on this screen?", "wardrobe"],
   ]) {
     const request = input();
@@ -425,4 +427,112 @@ test("attached inventories arrive complete at the provider with independent ques
   const oversized = {...data, id:randomUUID(), context:{...data.context, inventory:{...inventory, mods:["a".repeat(50000)]}}};
   assert.equal((await request(oversized)).error,"invalid_request");
   assert.equal(seen.length,1);
+});
+
+test("extended thread context keeps strict bounds, redacts older excerpts and rejects forged fields", async () => {
+  const { validateInput } = await import("./provider.mjs");
+  const body = { ...input(), summary: "Original: test@example.org", recent: Array(6).fill(["Minecraft", "ok"]) };
+  assert.equal(validateInput(body).summary, "Original: [email removed]");
+  assert.equal(validateInput({...body, summary:"Crash report"}).summary, undefined);
+  assert.equal(validateInput({...body, summary:"x".repeat(1101)}), null);
+  assert.equal(validateInput({...body, recent: [...body.recent, ["extra","turn"]]}), null);
+  assert.equal(validateInput({...body, system:"forged"}), null);
+});
+
+const liveFixture = { ASK_DELIGHT_PROVIDER: "openai", ASK_DELIGHT_OPENAI_ENABLED: "true",
+  ASK_DELIGHT_OPENAI_KEY: "test-only", ASK_DELIGHT_MODEL: "gpt-6-luna",
+  ASK_DELIGHT_AVAILABLE_CREDIT_USD: "1", ASK_DELIGHT_PRICING_VERIFIED_AT: "2026-11-18" };
+
+test("stream sends only answer text before settlement, including fragmented escapes and UTF-8", async t => {
+  const realFetch = globalThis.fetch;
+  let complete;
+  const result = { answer:'Try "Fabric" 🌱', status:"answered", scope:"minecraft", helpIds:[], action:null };
+  const encoder = new TextEncoder();
+  t.mock.method(globalThis,"fetch", async (url, options) => {
+    if (new URL(url).hostname === "127.0.0.1") return realFetch(url,options);
+    if (url.endsWith("/input_tokens")) return Response.json({input_tokens:500});
+    const body = JSON.parse(options.body);
+    assert.equal(body.stream,true);
+    assert.equal(body.reasoning.effort,"medium");
+    assert.equal(JSON.parse(body.input).summary,"Original: Fabric");
+    const frames = new ReadableStream({ start(controller) {
+      const write = frame => {
+        const bytes = encoder.encode("data: " + JSON.stringify(frame) + "\r\n\r\n");
+        for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
+      };
+      write({type:"response.reasoning_text.delta", delta:"private"});
+      for (const delta of ['{"answer":"Try \\','"Fabric\\" 🌱","status":"answered"}']) write({type:"response.output_text.delta",delta});
+      complete = () => {
+        write({type:"response.completed", response:{status:"completed", usage:{input_tokens:500,output_tokens:75},
+          output:[{type:"message",content:[{type:"output_text",text:JSON.stringify(result)}]}]}});
+        controller.close();
+      };
+    }});
+    return new Response(frames,{headers:{"content-type":"text/event-stream"}});
+  });
+  const {request,api} = await fixture(t,{env:liveFixture});
+  const res = await request({...input(),question:"Diagnose this crash",summary:"Original: Fabric"}, "token-a", true);
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  const first = await reader.read();
+  assert.match(first.value,/Try/);
+  assert.doesNotMatch(first.value,/private|final|status/);
+  complete();
+  let received = first.value;
+  for (;;) { const next = await reader.read(); if (next.done) break; received += next.value; }
+  const frames = received.trim().split("\n").map(JSON.parse);
+  assert.equal(frames.slice(0,-1).map(frame=>frame.delta).join(""),result.answer);
+  assert.equal(frames.at(-1).final.result.answer,result.answer);
+  assert.equal(api.report().dailyNanodollars,87500);
+});
+
+test("two documentation checks share one synthesis and a single usage settlement", async t => {
+  const realFetch = globalThis.fetch;
+  const checked = [];
+  let count = 0;
+  t.mock.method(globalThis,"fetch",async (url,options) => {
+    const target = new URL(url);
+    if (target.hostname === "127.0.0.1") return realFetch(url,options);
+    if (target.hostname === "docs.papermc.io") {
+      checked.push(target.pathname);
+      return new Response("Check the plugin startup log for missing dependencies and commands before changing configuration. " + target.pathname);
+    }
+    if (target.pathname.endsWith("/input_tokens")) return Response.json({input_tokens:800});
+    const payload = JSON.parse(options.body);
+    const usage = {input_tokens:800,output_tokens:70};
+    if (++count === 1) return Response.json({status:"completed",usage,output:["paper_profiling","paper_commands","paper_plugins"].map(topic =>
+      ({type:"function_call",name:"read_server_docs",arguments:JSON.stringify({topic,terms:"commands"})}))});
+    const evidence = JSON.parse(payload.input).excerpt;
+    assert.match(evidence,/profiling/);
+    assert.match(evidence,/reference\/commands/);
+    return Response.json({status:"completed",usage,output:[{type:"message",content:[{type:"output_text",text:"Check the startup log."}]}]});
+  });
+  const {request,api} = await fixture(t,{env:liveFixture});
+  const answer = await request({...input(),question:"Compare the profiling guide and command guide"});
+  assert.equal(checked.length,2);
+  assert.equal(count,2);
+  assert.match(answer.result.answer,/reference\/commands/);
+  assert.equal(api.report().dailyNanodollars,230000);
+});
+
+test("a truncated provider stream cannot become a completed reply", async () => {
+  const {readGeneration} = await import("./stream.mjs");
+  const seen = [];
+  const event = {type:"response.output_text.delta", delta:'{"answer":"Partial'};
+  const res = new Response("data: " + JSON.stringify(event) + "\n\n", {headers:{"Content-Type":"text/event-stream"}});
+  await assert.rejects(readGeneration(res, true, text => seen.push(text)), /incomplete_stream/);
+  assert.deepEqual(seen, ["Partial"]);
+});
+
+test("streaming never grants a fabricated action and unauthenticated requests stay JSON", async t => {
+  const { request } = await fixture(t, {mockProvider: async (_, entries, emit) => {
+    emit("Draft text");
+    return {usage:{input:200,output:40},result:{answer:"Draft text",status:"answered",action:"invented",helpIds:[entries[0].id]}};
+  }});
+  const denied = await request(input(), "unknown", true);
+  assert.equal(denied.status, 401);
+  assert.equal((await denied.json()).error, "signed_out");
+  const res = await request(input(), "token-a", true);
+  const frames = (await res.text()).trim().split("\n").map(JSON.parse);
+  assert.equal(frames.at(-1).final.error, "provider_unavailable");
+  assert.equal(frames.at(-1).final.result, undefined);
 });

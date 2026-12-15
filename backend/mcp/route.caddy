@@ -1,0 +1,13 @@
+@delight_mcp {
+  host delightproductions.org
+  path /mcp
+}
+handle @delight_mcp {
+  request_body {
+    max_size 32KB
+  }
+  reverse_proxy 172.18.0.2:8080 {
+    header_up -Cookie
+    header_up -Authorization
+  }
+}

@@ -1,3 +1,15 @@
+## December 12, 2026 - Module search and flight
+
+Parks requested automatic double-jump equipping over a chestplate, an All search scope and a full-size shulker preview. The module screen filters all categories using a native search field. The first capture placed controls too far from results, so filtered rows now sit under the field. Shulker Preview starts at 100% and respects saved choices.
+
+## December 12, 2026 - In-game Tweaks
+
+Parks requested Minecraft assets and slots for the six new tweaks. The hover preview scales one shulker container and uses its actual item positions. Pickup Feed defaults to the lower right with grouped quantities, interrupted motion retargeting, and an optional local sound folder. Parks spotted high text on Diamond ×12. All rows now align the seven-pixel vanilla lettering to the icon midpoint instead of centering the full line height.
+
+## December 12, 2026 - Mod replacement confirmation
+
+Parks approved the compact drag-and-drop prompt and requested the same interaction in Add Mods for v1.3.18. The former stacked actions hid the filenames under Details. Catalog rows and compatible version choices now share the prompt. Browser tests used simulated native calls.
+
 ## December 2, 2026 — Cloak terminology and artwork in submission lists
 
 Parks chose **Cloaks** for Delight creations and **Minecraft capes** for the official account collection. Partner Studio and Admin use cloak throughout authoring, reviews and codes. Their lists show the tilted front of each saved design in the existing thumbnail box. Submitting a revised design refreshes its preview in both apps.

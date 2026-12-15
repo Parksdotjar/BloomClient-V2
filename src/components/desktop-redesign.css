@@ -426,11 +426,14 @@
   justify-content: center;
   gap: 8px;
   white-space: nowrap;
-  border-style: dashed;
-  border-color: color-mix(in srgb, var(--text) 42%, var(--page));
+  position: relative;
+  border-color: transparent;
 }
-.desktop-redesign .content-toolbar[data-mode="catalog"] .content-toolbar-action {
-  border-color: var(--theme-danger-ink, #d45454);
+.desktop-redesign .content-toolbar .content-action-outline {
+  stroke: color-mix(in srgb, var(--text) 42%, var(--page));
+}
+.desktop-redesign .content-toolbar[data-mode="catalog"] .content-action-outline {
+  stroke: var(--theme-danger-ink, #d45454);
 }
 .desktop-redesign .content-toolbar .content-toolbar-action:hover {
   color: var(--text);
@@ -452,7 +455,6 @@
 }
 .desktop-redesign .instance-tabbar { border-radius: 0; }
 :root:not([data-performance="ultra"]) .desktop-redesign :is(
-  .rail-destinations > button[aria-current],
   .instance-hero-actions .instance-play
 ) {
   /* The shared button reset removes shadows; these controls use an inset rim. */
@@ -698,29 +700,32 @@
   height: 22px;
   display: block;
 }
-.desktop-redesign .rail-destinations > button:active {
-  background: color-mix(in srgb, var(--text) 15%, var(--desktop-frame));
-}
-/* Filter the painted surface and its rim together, leaving the glyph and progress indicator at theme contrast. */
-:root[data-rail-brightness] .desktop-redesign .rail-destinations > button:is(:hover, [aria-current], :active) {
+/* Keep the painted face mounted so deselection can settle without moving the glyph. */
+:root .desktop-redesign .rail-destinations > button {
   isolation: isolate;
   background: transparent;
   box-shadow: none !important;
 }
-:root[data-rail-brightness] .rail-destinations > button:is(:hover, [aria-current], :active)::before {
+:root .desktop-redesign .rail-destinations > button::before {
   content: "";
   position: absolute;
   inset: 0;
   z-index: -1;
   pointer-events: none;
   border-radius: inherit;
-  background: linear-gradient(var(--desktop-selection), var(--desktop-selection)), var(--desktop-frame);
+  background: var(--desktop-selection);
   filter: var(--rail-material-filter);
+  scale: .92;
+  opacity: 0;
 }
-:root[data-rail-brightness] .rail-destinations > button:active::before {
+:root .desktop-redesign .rail-destinations > button:is(:hover, [aria-current], :active)::before {
+  opacity: 1;
+  scale: 1;
+}
+:root .desktop-redesign .rail-destinations > button:active::before {
   background: color-mix(in srgb, var(--text) 15%, var(--desktop-frame));
 }
-:root[data-rail-brightness]:not([data-performance="ultra"]) .rail-destinations > button[aria-current]::before {
+:root:not([data-performance="ultra"]) .rail-destinations > button[aria-current]::before {
   box-shadow: var(--launcher-bevel);
 }
 .app-shell.desktop-redesign > :is(.desktop-context, .content, .workspace-rail) {
@@ -754,7 +759,7 @@
   padding: 16px 12px 10px;
   border-right: 1px solid var(--desktop-line);
 }
-.app-shell.desktop-redesign > main.content { padding-top: 19px; }
+.app-shell.desktop-redesign > main.content { --workspace-top: 19px; padding-top: var(--workspace-top); }
 .desktop-redesign .desktop-context-body { scrollbar-width: thin; }
 .desktop-redesign .instance-navigation { min-width: 0; }
 .instance-nav-heading { display: flex; align-items: center; gap: 2px; margin: 19px 1px 6px 8px; }
@@ -871,6 +876,50 @@
 .desktop-redesign .home-launch-stack .pixel-play { width: min(420px,90%); height: 64px; }
 .desktop-redesign .home-launch-stack .spotlight-instance-picker { width: fit-content; max-width: 100%; }
 .desktop-redesign .home-launch-stack .spotlight-select-trigger { display: flex; justify-content: space-between; width: min(350px,70vw); min-height: 42px; padding: 6px 12px; background: transparent; border: 1px solid var(--launcher-menu-line); border-radius: 7px; box-shadow: none; color: var(--text); font: inherit; }
+.desktop-redesign > main[data-desktop-page="home"] { overscroll-behavior-y: none; }
+/* Anchor the whole scene natively. Only the launch controls recede. */
+.home-launch:has(+ .home-news) {
+  position: sticky;
+  top: 0;
+}
+.home-launch:has(+ .home-news) > .winter-lights {
+  inset: calc(-1 * var(--workspace-top)) calc(-1 * var(--desktop-gutter)) auto calc(11px - var(--desktop-gutter));
+}
+.home-launch + .home-news {
+  position: relative;
+  z-index: 1;
+}
+/* A soft leading edge follows News. Its text and images stay sharp. */
+:root:not([data-performance="ultra"]) .home-launch + .home-news::before {
+  content: "";
+  position: absolute;
+  inset: -36px calc(-1 * var(--desktop-gutter)) -28px;
+  z-index: -1;
+  pointer-events: none;
+  backdrop-filter: blur(4px);
+  mask-image: linear-gradient(to bottom, transparent, black 56px);
+}
+@keyframes home-launch-recede {
+  to { scale: .94; opacity: .38; }
+}
+@keyframes home-news-reveal {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@supports (animation-timeline: scroll()) {
+  .home-launch + .home-news::before {
+    animation: home-news-reveal linear both;
+    animation-timeline: scroll(nearest block);
+    animation-range: 0px 100px;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :root[data-animations="on"]:not([data-performance="ultra"]) .home-launch:has(+ .home-news) > :is(.home-launch-stack, .home-create-instance) {
+      animation: home-launch-recede linear forwards;
+      animation-timeline: scroll(nearest block);
+      animation-range: 1px 32dvh;
+    }
+  }
+}
 .home-news { padding: 14px 0 24px; border-top: 1px solid var(--desktop-line); }
 .home-news header, .home-news nav { display: flex; align-items: center; gap: 18px; }
 .home-news h2 { font-size: 20px; margin: 0; }
@@ -878,11 +927,12 @@
 .desktop-redesign .home-news nav button { border-radius: 0; padding: 7px 2px; color: var(--muted); border-bottom: 2px solid transparent; }
 .desktop-redesign .home-news nav button[aria-pressed="true"] { color: var(--text); border-color: currentColor; }
 .home-news-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,220px),1fr)); gap: 18px; margin-top: 15px; }
-.home-news-grid button { display: grid; align-content: start; gap: 6px; padding: 0; max-width: 480px; }
+.home-news-grid button { display: grid; align-content: start; padding: 0; max-width: 480px; }
+.news-story-content { display: grid; gap: 6px; min-width: 0; }
 .home-news-grid img { width: 100%; aspect-ratio: 2.15; border-radius: 8px; object-fit: cover; }
 .home-news-grid img.brand-cover { object-fit: contain; padding: 18px; background: var(--desktop-selection); }
-.home-news-grid span { font-size: 14px; color: var(--muted); }
-.home-news-grid span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.news-story-content > span { font-size: 14px; color: var(--muted); }
+.news-story-content > span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .home-news-grid time, .news-pagination { font-size: 12px; color: var(--muted); }
 .home-news header { flex-wrap: wrap; }
 .news-pagination { margin-inline-start: auto; display: flex; align-items: center; gap: 8px; }

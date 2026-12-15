@@ -1,3 +1,4 @@
+import { readProviderJson } from "../provider-response.mjs";
 const slug = /^[a-z0-9_-]{2,64}$/i;
 const version = /^\d+\.\d+(?:\.\d+)?$/;
 const categories = ["adventure","worldgen","equipment","mobs","decoration","food","magic","technology","storage","transportation","optimization","utility","game-mechanics","social","management"];
@@ -34,7 +35,7 @@ export async function draftPack(args, read = fetch, previous, question = "") {
     const r = await read("https://api.modrinth.com/v2/" + path + "?" + new URLSearchParams(params), options);
     if (r.status === 404) return null;
     if (!r.ok) throw Error();
-    return r.json();
+    return readProviderJson(r, 8 * 1024 * 1024);
   }
   const facets = [["project_type:mod"],["categories:fabric"],["versions:"+args.minecraft],["client_side:required","client_side:optional"]];
   async function search(query, extra, limit, offset=0) {

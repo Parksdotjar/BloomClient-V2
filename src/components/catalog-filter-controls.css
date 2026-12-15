@@ -26,4 +26,4 @@
 .download-search-tools .download-filter-trigger { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 6px 12px; border: 1px solid var(--launcher-menu-line); border-radius: 7px; background: transparent; color: var(--text); font: inherit; }
 .instance-nav-heading button[data-filtered="true"],.download-search-tools .download-filter-trigger[data-filtered="true"] { background: var(--launcher-menu-hover); }
 
-:root[data-theme] .launcher-filter-menu, :root[data-theme] .launcher-filter-menu button { animation: none !important; transition: none !important; }
+:root[data-theme] .launcher-filter-menu button { animation: none !important; transition: none !important; }

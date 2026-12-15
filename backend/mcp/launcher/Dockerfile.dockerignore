@@ -1,0 +1,9 @@
+*
+!package.json
+!package-lock.json
+!launcher/
+!launcher/*.mjs
+!launcher/releases.json
+!launcher/marks/
+!launcher/marks/chatgpt.svg
+!launcher/marks/delight.png

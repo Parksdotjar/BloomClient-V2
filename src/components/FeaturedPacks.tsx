@@ -6,6 +6,7 @@ import catalog from "../../modpacks/delight-optimized/catalog.json";
 import { formatBytes } from "../services/format-bytes";
 import { userError } from "../services/user-error";
 
+export const featuredEdition = catalog.editions[0];
 export const featuredMinecraftVersion = catalog.minecraft;
 export const featuredEditionForInstance = (instanceId?: string) => catalog.editions.find(edition => instanceId?.startsWith(`-featured-${edition.id}-`));
 export type FeaturedEdition = typeof catalog.editions[number];
@@ -72,11 +73,28 @@ function PackMark() {
   return <span className="creation-pack-art"><img src="/delightfully-optimized.png" alt="" /></span>;
 }
 
+export function FeaturedPackStart({ onDetails, error, ...actions }: Actions & { onDetails: () => void; error: string }) {
+  const edition = featuredEdition;
+  return <section className="optimized-start" aria-label={edition.name}>
+    <PackMark />
+    <div className="optimized-copy">
+      <h2>{edition.name}</h2>
+      <p className="optimized-meta">Minecraft {catalog.minecraft} · Fabric · {edition.mods.length} mods · {formatBytes(edition.downloadBytes)}</p>
+      <div className="optimized-actions">
+        <EditionAction edition={edition} {...actions} onDetails={onDetails} />
+        <button className="creation-button" disabled={Boolean(actions.pending)} onClick={onDetails}
+          aria-label={`Details for ${edition.name}`}>View details</button>
+      </div>
+      {error && <p className="creation-notice" role="alert">{error}</p>}
+    </div>
+  </section>;
+}
+
 export function FeaturedPackChoices({ onChoose, error, ...actions }: Actions & {
   onChoose: (edition: FeaturedEdition) => void;
   error: string;
 }) {
-  const edition = catalog.editions[0];
+  const edition = featuredEdition;
   return <li aria-label={edition.name}>
     <PackMark />
     <div className="creation-pack-copy"><b>{edition.name}</b><small>{edition.summary}</small>

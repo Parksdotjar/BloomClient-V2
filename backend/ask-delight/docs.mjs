@@ -1,3 +1,4 @@
+import { readProviderText } from "../provider-response.mjs";
 const fabric = "https://docs.fabricmc.net/players/troubleshooting/";
 const paper = "https://docs.papermc.io/paper/";
 const pages = {
@@ -26,7 +27,7 @@ export async function readDocs({ topic, terms } = {}) {
     const source = url.startsWith(paper) ? url + "index.md" : url.replace("https://docs.fabricmc.net/", "https://raw.githubusercontent.com/FabricMC/fabric-docs/main/") + ".md";
     const response = await fetch(source, { redirect: "error", signal: AbortSignal.timeout(3000) });
     if (!response.ok) throw Error("Documentation unavailable");
-    const markdown = (await response.text()).replace(/^---[\s\S]*?---\s*/, "").trim();
+    const markdown = (await readProviderText(response, 4 * 1024 * 1024)).replace(/^---[\s\S]*?---\s*/, "").trim();
     if (!markdown || markdown.startsWith("<!DOCTYPE")) throw Error("No documentation");
     page = { paragraphs: markdown.split(/\n\s*\n/), expires: Date.now() + 3600_000 };
     cache.set(topic, page);

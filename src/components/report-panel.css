@@ -1,0 +1,178 @@
+/* The Home instance picker sits at 10001. Keep its hit target below the open form. */
+.desktop-titlebar:has(.report-anchor > button[aria-expanded="true"]) { z-index: 10002; }
+.report-anchor { position: relative; height: 100%; }
+.report-divider { flex: 0 0 1px; width: 1px; height: 16px; background: color-mix(in srgb, var(--text) 32%, transparent); align-self: center; }
+.desktop-titlebar .report-anchor > button.desktop-frame-control { background: transparent; outline: none; }
+.report-circle {
+  display: grid;
+  place-items: center;
+  width: calc(var(--desktop-title-height) - 8px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--desktop-island-color, #050505);
+  color: var(--desktop-island-ink, #fff);
+}
+.report-anchor > button:hover .report-circle { box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 22%, transparent); }
+.report-anchor > button:focus-visible .report-circle { outline: 1px solid var(--text); outline-offset: 2px; }
+.report-panel {
+  position: absolute; top: calc(100% + 5px); right: 0; z-index: 5;
+  box-sizing: border-box; width: min(504px, calc(100vw - 148px));
+  max-height: calc(100dvh - var(--desktop-title-height) - 16px);
+  overflow: hidden; padding: 16px 0;
+  border: 1px solid var(--desktop-line); border-radius: 14px;
+  background: var(--desktop-frame); color: var(--text); box-shadow: 0 8px 25px var(--theme-shadow);
+  font-weight: 500; font-size: 15px; line-height: 1.4; text-align: left;
+  transform-origin: right top; display: grid; grid-template-columns: minmax(0,1fr);
+  color-scheme: dark;
+}
+:root[data-theme="light"] .report-panel { color-scheme: light; }
+.report-panel[inert] { pointer-events: none; opacity: 0; transform: translateY(-6px) scale(.985); visibility: hidden; }
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-animations="on"]:not([data-performance="ultra"]) .report-panel {
+    transition: transform 155ms ease-out, opacity 130ms ease-out;
+  }
+  /* Only delay hiding. On reopen the layout effect needs a focusable field immediately. */
+  :root[data-animations="on"]:not([data-performance="ultra"]) .report-panel[inert] {
+    transition: transform 155ms ease-out, opacity 130ms ease-out, visibility 0s 155ms;
+  }
+  @starting-style {
+    :root[data-animations="on"]:not([data-performance="ultra"]) .report-panel[data-open="true"] {
+      transform: translateY(-6px) scale(.985); opacity: 0;
+    }
+  }
+}
+.report-panel strong { font-size: 18px; font-weight: 650; }
+.report-fields { display: grid; grid-template-columns: 2fr 3fr; gap: 9px; }
+.report-panel :is(textarea, select) {
+  width: 100%; min-width: 0; box-sizing: border-box; resize: none; margin: 0; padding: 8px;
+  background: var(--desktop-canvas, var(--page)); color: var(--text); border: 1px solid var(--desktop-line);
+  border-radius: 8px; font: inherit; line-height: 1.5; user-select: text;
+}
+.report-panel :is(textarea, select, button):focus-visible { outline: 1px solid var(--muted); outline-offset: 1px; }
+.report-line, .report-frequency { display: flex; align-items: center; justify-content: space-between; gap: 5px; flex-wrap: wrap; }
+.report-line.report-meta { margin-top: -8px; }
+.report-meta, .report-notice, .report-result span { font-size: 13px; color: var(--muted); }
+.report-notice:not(:empty) { padding-bottom: 10px; }
+.desktop-titlebar .report-panel button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 35px;
+  padding: 0 9px; border-radius: 7px; font: inherit; font-weight: 550; white-space: nowrap;
+}
+.report-panel button:disabled { opacity: .5; cursor: default; }
+.desktop-titlebar .report-panel .report-close { height: 25px; width: 25px; padding: 0; }
+.desktop-titlebar .report-panel .report-action { justify-self: start; margin-top: -6px; background: var(--desktop-selection); height: 23px; }
+.report-frequency { gap: 2px; background: var(--desktop-canvas, var(--page)); border-radius: 8px; padding: 2px; }
+.desktop-titlebar .report-frequency button { height: 30px; padding-inline: 10px; font-size: 13px; color: var(--muted); }
+.desktop-titlebar .report-frequency button[aria-pressed="true"] { color: var(--text); background: var(--desktop-selection); }
+.report-footer { padding-top: 11px; border-top: 1px solid var(--desktop-line); justify-content: end; }
+.desktop-titlebar .report-footer button:first-child { margin-right: auto; padding-inline: 5px; }
+.desktop-titlebar .report-panel button.report-primary { background: var(--text); color: var(--desktop-frame); padding-inline: 13px; }
+.desktop-titlebar .report-panel button.report-primary:enabled:hover { background: color-mix(in srgb,var(--text) 88%,var(--desktop-frame)); }
+.report-result { display: grid; justify-items: center; gap: 8px; padding: 12px 0 3px; }
+.report-result code { font-size: 15px; user-select: all; overflow-wrap: anywhere; }
+.report-result button { margin-top: 8px; }
+
+.report-panel[data-sent="false"] { height: 534px; grid-template-rows: auto minmax(0, 1fr) auto auto; }
+.report-panel > :is(.report-line, .report-notice) { margin-inline: 20px; }
+.report-panel > .report-line:first-child { gap: 12px; }
+.report-panel #report-heading { margin-right: auto; }
+.report-pages { position: relative; overflow: clip; min-height: 0; }
+.report-page {
+  position: absolute; inset: 0; padding: 18px 20px; overflow-y: auto; overscroll-behavior: contain;
+  display: grid; grid-template-columns: minmax(0,1fr); align-content: start; gap: 18px;
+  outline: none; overflow-wrap: anywhere; white-space: normal;
+}
+.report-page[inert] { visibility: hidden; pointer-events: none; }
+.report-page label { display: grid; min-width: 0; gap: 6px; }
+.report-page textarea { padding: 9px 11px; }
+.report-page:first-child textarea { height: 150px; }
+.report-page select { display: flex; align-items: center; justify-content: space-between; height: 39px; padding: 0 10px; cursor: pointer; }
+.report-page select:hover { border-color: var(--muted); }
+.report-page select, .report-page select::picker(select) { appearance: base-select; }
+.report-page select::picker(select) {
+  margin-block: 4px; padding: 4px; max-height: min(240px,45vh); overscroll-behavior: contain;
+  border-radius: 10px; border: 1px solid var(--desktop-line); background: var(--desktop-frame);
+  color: var(--text); font: inherit; box-shadow: 0 6px 18px var(--theme-shadow);
+}
+.report-page select::picker-icon {
+  content: ""; width: 6px; height: 6px; margin: auto 3px auto 8px;
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg);
+}
+.report-page select:open::picker-icon { transform: translateY(2px) rotate(225deg); }
+.report-page option { padding: 7px 10px; border-radius: 6px; cursor: pointer; }
+.report-page option::checkmark { order: 1; margin-left: auto; }
+.report-page option:hover, .report-page option:focus-visible { background: var(--desktop-canvas); }
+.report-page option:checked { background: var(--desktop-selection); }
+.report-page label:has(input[type=checkbox]) { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
+.report-page input[type=checkbox] {
+  appearance: none; margin: 2px 0 0; padding: 0; width: 18px; height: 18px; flex: none;
+  display: grid; place-content: center; background: var(--desktop-canvas);
+  border: 1px solid var(--muted); border-radius: 5px; cursor: pointer;
+}
+.report-page input[type=checkbox]:checked { background: var(--text); border-color: var(--text); }
+.report-page input[type=checkbox]::before {
+  content: ""; width: 5px; height: 9px; border: solid var(--desktop-frame); border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg) scale(0);
+}
+.report-page input[type=checkbox]:checked::before { transform: translateY(-1px) rotate(45deg) scale(1); }
+.report-page input[type=checkbox]:focus-visible { outline: 1px solid var(--text); outline-offset: 2px; }
+.report-page input[type=checkbox]:active { transform: scale(.88); }
+.report-page input[type=checkbox]:disabled { opacity: .5; cursor: default; }
+@media (forced-colors: active) {
+  .report-page input[type=checkbox] { appearance: auto; }
+  .report-page input[type=checkbox]::before { content: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-animations="on"]:not([data-performance="ultra"]) .report-page {
+    & select::picker-icon { transition: transform 160ms ease-out; }
+    & select::picker(select) { transition: opacity 120ms, translate 150ms ease-out; }
+    @starting-style {
+      & select:open::picker(select) { opacity: 0; translate: 0 -5px; }
+    }
+    & input[type=checkbox] { transition: background-color 130ms, border-color 130ms, transform 110ms; }
+    & input[type=checkbox]::before { transition: transform 165ms cubic-bezier(.2,.85,.34,1.4); }
+  }
+}
+.report-options { gap: 13px; }
+.report-options input[hidden] { display: none; }
+.report-files { display: flex; gap: 8px; flex-wrap: wrap; }
+.desktop-titlebar .report-files button { background: var(--desktop-canvas); border: 1px solid var(--desktop-line); }
+.desktop-titlebar .report-files button:hover { background: var(--desktop-selection); }
+.report-page small { color: var(--muted); font-size: 13px; }
+.report-page img { display: block; width: 100%; max-height: 270px; object-fit: contain; background: var(--desktop-canvas); border-radius: 8px; }
+.report-preview { user-select: text; }
+.report-description { margin-top: 6px; font-size: 16px; white-space: pre-wrap; }
+.report-preview dl { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 10px 20px; margin: 0; }
+.report-preview dt { color: var(--muted); }
+.report-preview dd { white-space: pre-wrap; margin: 0; }
+.report-consent { padding: 17px 12px; text-align: center; background: var(--desktop-selection); border-radius: 9px; }
+
+.report-preview .report-meta, .report-preview figcaption { font-size: 14px; color: var(--muted); }
+.report-preview figure { margin: 0; }
+.report-preview figcaption { margin-top: 8px; text-align: center; }
+.desktop-titlebar .report-preview .report-image { display: block; width: 100%; height: auto; padding: 0; cursor: pointer; }
+.report-image img { max-height: 178px; }
+
+.report-consent p { margin: 0 0 15px; line-height: 1.5;
+  color: color-mix(in srgb, var(--text) 80%, var(--desktop-selection)); }
+.report-consent label { font-weight: 600; justify-content: center; width: fit-content; margin-inline: auto; }
+.report-panel .report-page .report-consent label { align-items: center; }
+.report-consent input[type=checkbox] { margin: 0; }
+.report-panel button > svg { display: block; flex: none; }
+.report-footer .report-submit { min-width: 136px; font-variant-numeric: tabular-nums; }
+.report-page label:has(input:disabled) { cursor: default; }
+
+.report-preview > dl:empty { display: none; }
+.report-preview .report-files { justify-content: center; }
+.report-preview .report-files input[hidden] { display: none; }
+.report-consent details { margin-top: 12px; }
+.report-consent summary { cursor: pointer; font-size: 14px; }
+.report-consent details dl { text-align: left; margin: 12px 4px 0; font-size: 14px; }
+.report-account { text-align: center; }
+
+.report-drop-hint { text-align: center; margin-top: -12px; }
+.report-preview .report-crop { position: relative; cursor: crosshair; touch-action: none; user-select: none; }
+.report-preview .report-crop img { max-height: none; pointer-events: none; }
+.report-crop > span { position: absolute; border: 1px solid white; outline: 1px solid black; background: #0004; pointer-events: none; }
+.report-preview figure .report-files { margin-top: 10px; }
+.desktop-titlebar .report-result .report-id { background: var(--desktop-selection); font-size: 18px; letter-spacing: .04em; }
+.report-result { padding-block: 24px; overflow: auto; }

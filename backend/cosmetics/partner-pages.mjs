@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { trustedSkinUrl } from '../social/player-skin.mjs';
 import { ApiError, decodeAsset, validatePng } from './assets.mjs';
 
 const fail = (status, message) => { throw new ApiError(status, message); };
@@ -25,19 +26,68 @@ function socialLink(link, index, publishing) {
   if (publishing && (!label || !url)) fail(400,error);
   return {label,url:publishing ? url.href : raw};
 }
+const layoutOptions = {
+  banner: ['standard','short','tall'], align: ['left','center'],
+  shape: ['rounded','circle','square'], size: ['standard','small','large'], catalog: ['cards','rows']
+};
+function profileLayout(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) fail(400,'Invalid profile layout');
+  return Object.fromEntries(Object.entries(layoutOptions).map(([key,choices])=>{
+    const selected=value[key]??choices[0];
+    if (!choices.includes(selected)) fail(400,'Invalid profile layout option: '+key);
+    return [key,selected];
+  }));
+}
+function scheduledDrop(input,catalog) {
+  if (input===null) return null;
+  const {name,ids,startsAt,endsAt}=input??{};
+  const title=text(name,56,'drop name');
+  const validTime=value=>Number.isSafeInteger(value) && value>0 && value<8640000000000000;
+  if (!title || !validTime(startsAt) || (endsAt!==null && (!validTime(endsAt) || endsAt<=startsAt)))
+    fail(400,'Choose a drop name and valid release window');
+  if (!Array.isArray(ids) || !ids.length || ids.length>48 || new Set(ids).size!==ids.length ||
+      ids.some(id=>!catalog.includes(id))) fail(400,'Choose distinct cosmetics from this catalog');
+  return {name:title,ids,startsAt,endsAt};
+}
+
+function creatorBrand(value) {
+  if (!value || !['classic','signature','pixel'].includes(value.theme) ||
+      !['star','cube','planet','controller','community'].includes(value.emblem) ||
+      !['','Pixel artist','Builder','Streamer','Video creator','Community','SMP'].includes(value.specialty) ||
+      typeof value.spotlight!=='boolean') fail(400,'Invalid creator identity');
+  const {theme,emblem,specialty,spotlight}=value;
+  return {theme,emblem,specialty,spotlight};
+}
+
+function creatorCollections(value,catalog) {
+  if (!Array.isArray(value) || value.length>8) fail(400,'Choose up to eight collections');
+  const seen=new Set();
+  return value.map(entry=>{
+    const {id,name,description,coverId,ids}=entry??{};
+    if (typeof id!=='string' || !idPattern.test(id) || seen.has(id)) fail(400,'Invalid or duplicate collection');
+    seen.add(id);
+    const title=text(name,56,'collection name');
+    if (!title || !Array.isArray(ids) || !ids.length || ids.length>48 || new Set(ids).size!==ids.length ||
+        ids.some(key=>!catalog.includes(key))) fail(400,'Name the collection and choose distinct catalog items');
+    if (coverId!=null && (typeof coverId!=='string'||!/^[a-f0-9]{64}$/.test(coverId))) fail(400,'Invalid collection cover');
+    return {id,name:title,description:text(description??'',240,'collection description'),coverId:coverId??null,ids};
+  });
+}
+
 function profileInput(input) {
   if (!input || typeof input !== 'object') fail(400,'Profile required');
   const handle = text(input.handle,32,'handle').toLowerCase();
   if (handle && (!/^[a-z0-9][a-z0-9_-]{1,30}[a-z0-9]$/.test(handle) || reserved.has(handle))) fail(400,'Choose a different handle');
   const displayName=text(input.displayName,48,'display name'), bio=text(input.bio,280,'bio');
-  if (!/^#[a-f0-9]{6}$/i.test(input.accent)) fail(400,'Invalid accent color');
+  const accent=input.accent??'';
+  if (typeof accent!=='string'||(accent!==''&&!/^#[a-f0-9]{6}$/i.test(accent))) fail(400,'Invalid accent color');
   if (!Array.isArray(input.socials) || input.socials.length > 6) fail(400,'Up to six social links are supported');
   const socials=input.socials.map((link,index)=>socialLink(link,index,false));
   for (const mediaId of [input.avatarId, input.coverId]) if (mediaId!=null && !/^[a-f0-9]{64}$/.test(mediaId)) fail(400,'Invalid artwork');
   if (!Array.isArray(input.catalog) || input.catalog.length>48 || input.catalog.some(id=>!idPattern.test(id)) ||
       new Set(input.catalog).size!==input.catalog.length) fail(400,'Invalid catalog or duplicate cosmetic');
   if (input.catalog.length ? !input.catalog.includes(input.featuredId) : input.featuredId!=null) fail(400,'Choose a featured cosmetic in the catalog');
-  return {handle,displayName,bio,accent:input.accent.toLowerCase(),avatarId:input.avatarId??null,coverId:input.coverId??null,
+  return {handle,displayName,bio,accent:accent.toLowerCase(),avatarId:input.avatarId??null,coverId:input.coverId??null,
     avatarCrop:crop(input.avatarCrop),coverCrop:crop(input.coverCrop),socials,catalog:input.catalog,featuredId:input.featuredId??null};
 }
 
@@ -45,9 +95,14 @@ export class PartnerPages {
   constructor(store) {
     this.store=store;
     this.db=store.db;
+    this.db.function('partner_clock',()=>this.store.now?.() ?? Date.now());
     store.transaction(()=>{
       this.db.exec(`CREATE TABLE IF NOT EXISTS partner_approved_revisions (
           revision_id TEXT PRIMARY KEY, cape_id TEXT NOT NULL, account_id TEXT, availability TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS partner_saves (
+          player_uuid TEXT NOT NULL, public_id TEXT NOT NULL, item_id TEXT NOT NULL,
+          PRIMARY KEY(player_uuid,public_id,item_id));
+        CREATE INDEX IF NOT EXISTS partner_saves_creator ON partner_saves(public_id);
         CREATE TABLE IF NOT EXISTS partner_profiles (
           account_id TEXT PRIMARY KEY, public_id TEXT UNIQUE NOT NULL, version INTEGER NOT NULL DEFAULT 0,
           draft TEXT NOT NULL, published_version INTEGER);
@@ -77,11 +132,16 @@ export class PartnerPages {
         SELECT p.*,s.profile FROM partner_profiles p JOIN partner_profile_snapshots s
           ON s.account_id=p.account_id AND s.version=p.published_version
           WHERE EXISTS(SELECT 1 FROM active_partner_accounts a WHERE a.account_id=p.account_id);
-      CREATE TEMP VIEW listed_partner_capes AS
+      CREATE TEMP VIEW eligible_partner_capes AS
         SELECT c.id AS cape_id,p.account_id,p.public_id FROM live_partner_profiles p,json_each(p.profile,'$.catalog') entry
         JOIN capes c ON c.id=entry.value AND c.published=1
         JOIN partner_approved_revisions a ON a.revision_id=c.current_revision AND a.cape_id=c.id
           AND a.account_id=p.account_id AND a.availability='public_catalog';
+      CREATE TEMP VIEW listed_partner_capes AS
+        SELECT e.* FROM eligible_partner_capes e JOIN live_partner_profiles p ON p.public_id=e.public_id
+        WHERE NOT EXISTS(SELECT 1 FROM json_each(p.profile,'$.drop.ids') d WHERE d.value=e.cape_id)
+          OR (json_extract(p.profile,'$.drop.startsAt')<=partner_clock() AND
+            (json_extract(p.profile,'$.drop.endsAt') IS NULL OR partner_clock()<json_extract(p.profile,'$.drop.endsAt')));
       CREATE TEMP VIEW shop_capes_v2 AS
         SELECT c.id AS cape_id FROM capes c LEFT JOIN cape_access a ON a.cape_id=c.id LEFT JOIN cape_shop s ON s.cape_id=c.id
         WHERE c.published=1 AND COALESCE(a.requires_code,0)=0 AND COALESCE(s.listed,1)=1
@@ -143,9 +203,9 @@ export class PartnerPages {
   draft(player) {
     this.assertManager(player);
     const row=this.db.prepare('SELECT * FROM partner_profiles WHERE account_id=?').get(player.accountId);
-    const profile=row ? JSON.parse(row.draft) : {handle:'',displayName:player.name,bio:'',accent:'#888888',avatarId:null,coverId:null,
+    const profile=row ? JSON.parse(row.draft) : {handle:'',displayName:player.name,bio:'',accent:'',avatarId:null,coverId:null,
       avatarCrop:defaultCrop,coverCrop:defaultCrop,socials:[],catalog:[],featuredId:null};
-    return {version:row?.version??0,publishedVersion:row?.published_version??null,profile};
+    return {supportsCollections:true,supportsBrand:true,supportsDrops:true,version:row?.version??0,publishedVersion:row?.published_version??null,profile:{...profile,layout:profileLayout(profile.layout??{})}};
   }
   checkVersion(current, expected) {
     if (!Number.isSafeInteger(expected) || expected<0) fail(400,'Expected profile version required');
@@ -159,12 +219,24 @@ export class PartnerPages {
   }
   validateMedia(account,profile) {
     const find=this.db.prepare('SELECT 1 FROM partner_profile_media WHERE id=? AND account_id=? AND kind=?');
+    for (const set of profile.collections??[]) {
+      if (set.coverId && !find.get(set.coverId,account,'cover')) fail(400,'Choose your own collection artwork');
+    }
     for (const kind of ['cover','avatar']) if (profile[kind+'Id'] && !find.get(profile[kind+'Id'],account,kind)) fail(400,'Choose your own '+kind+' artwork');
   }
   save(player,input,checkAccess) {
     const profile=profileInput(input.profile);
     return this.store.transaction(()=>{
       checkAccess(); const current=this.draft(player);
+      // Older Studio clients omit layout when saving unrelated edits.
+      const sets=input.profile.collections===undefined ? current.profile.collections : input.profile.collections;
+      if (sets!==undefined) profile.collections=creatorCollections(sets,profile.catalog);
+      const brand=input.profile.brand===undefined ? current.profile.brand : input.profile.brand;
+      if (brand!==undefined) profile.brand=creatorBrand(brand);
+      const drop=input.profile.drop===undefined ? current.profile.drop : input.profile.drop;
+      if (drop!==undefined) profile.drop=scheduledDrop(drop,profile.catalog);
+      const layout=input.profile.layout??current.profile.layout;
+      if (layout!==undefined) profile.layout=profileLayout(layout);
       const row=this.db.prepare('SELECT account_id FROM partner_handles WHERE handle=?').get(profile.handle);
       if(row && row.account_id!==player.accountId) fail(409,'This handle is already taken');
       this.validateMedia(player.accountId,profile);
@@ -177,7 +249,7 @@ export class PartnerPages {
       return this.draft(player);
     });
   }
-  publish(player,input,active,checkAccess) {
+  publish(player,input,active,checkAccess,skinUrl=null) {
     return this.store.transaction(()=>{
       checkAccess(); const current=this.draft(player);
       if (current.version===input.expectedVersion+1 &&
@@ -194,7 +266,7 @@ export class PartnerPages {
         const conflict=this.db.prepare('SELECT account_id FROM partner_handles WHERE handle=?').get(profile.handle);
         if (conflict && conflict.account_id!==player.accountId) fail(409,'This handle is already taken');
         this.db.prepare('INSERT OR IGNORE INTO partner_handles VALUES(?,?)').run(profile.handle,player.accountId);
-        this.db.prepare('INSERT INTO partner_profile_snapshots VALUES(?,?,?,?)').run(player.accountId,next,JSON.stringify({...profile,socials}),this.store.now());
+        this.db.prepare('INSERT INTO partner_profile_snapshots VALUES(?,?,?,?)').run(player.accountId,next,JSON.stringify({...profile,socials,defaultSkinUrl:trustedSkinUrl(skinUrl)}),this.store.now());
       }
       this.db.prepare('UPDATE partner_profiles SET version=?,published_version=? WHERE account_id=?').run(next,active?next:null,player.accountId);
       return this.draft(player);
@@ -209,9 +281,13 @@ export class PartnerPages {
       if (!this.db.prepare('SELECT 1 FROM partner_profile_media WHERE id=?').get(id)) {
         this.db.prepare(`DELETE FROM partner_profile_media WHERE account_id=? AND created_at<?
           AND NOT EXISTS(SELECT 1 FROM partner_profiles p WHERE p.account_id=partner_profile_media.account_id
-            AND partner_profile_media.id IN(json_extract(p.draft,'$.avatarId'),json_extract(p.draft,'$.coverId')))
+            AND (partner_profile_media.id IN(json_extract(p.draft,'$.avatarId'),json_extract(p.draft,'$.coverId')) OR EXISTS(
+              SELECT 1 FROM json_each(p.draft,'$.collections') set_row
+              WHERE json_extract(set_row.value,'$.coverId')=partner_profile_media.id)))
           AND NOT EXISTS(SELECT 1 FROM partner_profile_snapshots s WHERE s.account_id=partner_profile_media.account_id
-            AND partner_profile_media.id IN(json_extract(s.profile,'$.avatarId'),json_extract(s.profile,'$.coverId')))`).run(player.accountId,this.store.now()-86400000);
+            AND (partner_profile_media.id IN(json_extract(s.profile,'$.avatarId'),json_extract(s.profile,'$.coverId')) OR EXISTS(
+              SELECT 1 FROM json_each(s.profile,'$.collections') set_row
+              WHERE json_extract(set_row.value,'$.coverId')=partner_profile_media.id)))`).run(player.accountId,this.store.now()-86400000);
         const size=this.db.prepare('SELECT COALESCE(sum(length(bytes)),0) n FROM partner_profile_media WHERE account_id=?').get(player.accountId).n;
         if(size+bytes.length>64*1024*1024) fail(409,'Partner artwork storage limit reached');
         this.db.prepare('INSERT INTO partner_profile_media VALUES(?,?,?,?,?)').run(id,player.accountId,input.kind,bytes,this.store.now());
@@ -227,7 +303,11 @@ export class PartnerPages {
   }
   publicMedia(id) {
     const row=this.db.prepare(`SELECT m.bytes FROM partner_profile_media m JOIN live_partner_profiles p ON p.account_id=m.account_id
-      WHERE m.id=? AND m.id IN(json_extract(p.profile,'$.avatarId'),json_extract(p.profile,'$.coverId'))`).get(id);
+      WHERE m.id=? AND (m.id IN(json_extract(p.profile,'$.avatarId'),json_extract(p.profile,'$.coverId'))
+        OR EXISTS(SELECT 1 FROM json_each(p.profile,'$.collections') set_row
+          JOIN json_each(set_row.value,'$.ids') member
+          JOIN listed_partner_capes l ON l.public_id=p.public_id AND l.cape_id=member.value
+          WHERE json_extract(set_row.value,'$.coverId')=m.id))`).get(id);
     if(!row) fail(404,'Artwork not found');
     return Buffer.from(row.bytes);
   }
@@ -236,9 +316,23 @@ export class PartnerPages {
     return this.db.prepare(`SELECT c.*,a.availability FROM capes c JOIN partner_approved_revisions a ON a.revision_id=c.current_revision
       WHERE c.published=1 AND a.account_id=? ORDER BY c.name,c.id`).all(player.accountId);
   }
+  spotlight() {
+    // UTC rotation across the entire eligible directory, independent of search and pagination.
+    const day=Math.floor(this.store.now()/86400000);
+    const row=this.db.prepare(`WITH eligible AS (
+      SELECT p.public_id FROM live_partner_profiles p
+      WHERE json_extract(p.profile,'$.brand.spotlight')=1
+        AND EXISTS(SELECT 1 FROM listed_partner_capes c WHERE c.public_id=p.public_id)
+    )
+    SELECT p.* FROM live_partner_profiles p WHERE p.public_id=(
+      SELECT public_id FROM eligible ORDER BY public_id LIMIT 1
+      OFFSET (? % max(1,(SELECT count(*) FROM eligible)))
+    )`).get(day);
+    return row ? this.publicProfiles([row],true)[0] : null;
+  }
   list(query,cursor) {
     if (query.length>100 || cursor.length>32) fail(400,'Invalid partner search');
-    return this.db.prepare(`SELECT * FROM live_partner_profiles
+    return this.db.prepare(`SELECT public_id,account_id,published_version,profile FROM live_partner_profiles
       WHERE json_extract(profile,'$.handle')>? AND (instr(lower(json_extract(profile,'$.displayName')),?) OR instr(json_extract(profile,'$.handle'),?))
       ORDER BY json_extract(profile,'$.handle') LIMIT 25`).all(cursor,query.toLowerCase(),query.toLowerCase());
   }
@@ -254,14 +348,92 @@ export class PartnerPages {
     if(!row) fail(404,'Partner page unavailable');
     return row;
   }
-  publicProfile(row,describe,summary=false) {
-    const data=JSON.parse(row.profile), approved=this.db.prepare(`SELECT c.* FROM capes c JOIN listed_partner_capes l ON l.cape_id=c.id WHERE l.public_id=?`).all(row.public_id);
-    const byId=new Map(approved.map(item=>[item.id,item]));
-    const catalog=data.catalog.filter(id=>byId.has(id)),featuredId=catalog.includes(data.featuredId)?data.featuredId:catalog[0]??null;
+  // Empty item_id denotes a follow. Hidden pages leave removable references but no private metadata.
+  drops(player=null) {
+    const now=this.store.now();
+    const rows=this.db.prepare(`SELECT p.public_id,p.profile,json_group_object(e.cape_id,c.name) titles
+      FROM live_partner_profiles p JOIN eligible_partner_capes e ON e.public_id=p.public_id
+      JOIN capes c ON c.id=e.cape_id
+      JOIN json_each(p.profile,'$.drop.ids') d ON d.value=e.cape_id
+      WHERE (json_extract(p.profile,'$.drop.endsAt') IS NULL OR json_extract(p.profile,'$.drop.endsAt')>?)
+      AND (? IS NULL OR (json_extract(p.profile,'$.drop.startsAt')<=? AND EXISTS
+        (SELECT 1 FROM partner_saves f WHERE f.public_id=p.public_id AND f.player_uuid=? AND f.item_id='')))
+      GROUP BY p.public_id ORDER BY json_extract(p.profile,'$.drop.startsAt')>?,
+        abs(json_extract(p.profile,'$.drop.startsAt')-?),p.public_id`).all(now,player,now,player,now,now);
+    const drops=rows.map(row=>{
+      const {drop,displayName,coverId,coverCrop}=JSON.parse(row.profile);
+      const titles=JSON.parse(row.titles);
+      const ids=drop.ids.filter(id=>Object.hasOwn(titles,id));
+      const live=drop.startsAt<=now;
+      return {partnerId:row.public_id,displayName,name:drop.name,startsAt:drop.startsAt,endsAt:drop.endsAt,
+        live,count:ids.length,ids:live?ids:[],titles:live?ids.map(id=>titles[id]):[],
+        coverUrl:coverId?this.store.publicUrl+'/v1/partners/media/'+coverId:null,coverCrop};
+    });
+    return {now,drops};
+  }
+  saved(player) {
+    const entries=this.db.prepare(`SELECT public_id AS partnerId,item_id AS itemId FROM partner_saves
+      WHERE player_uuid=? ORDER BY rowid DESC`).all(player);
+    const rows=this.db.prepare(`SELECT p.public_id,p.account_id,p.profile,p.published_version
+      FROM live_partner_profiles p JOIN partner_profile_snapshots s
+      ON s.account_id=p.account_id AND s.version=p.published_version
+      WHERE p.public_id IN (SELECT public_id FROM partner_saves WHERE player_uuid=?)
+      ORDER BY s.published_at DESC,p.public_id`).all(player);
+    return {entries,profiles:this.publicProfiles(rows,true,new Set(entries.map(entry=>entry.itemId)))};
+  }
+  // Called inside the same read transaction as list/resolve. Keep all lookups
+  // request-local so unpublishing or losing a grant takes effect on the next read.
+  publicProfiles(rows, summary=false, favorites) {
+    if (!rows.length) return [];
+    const approved=new Map();
+    for (const cape of this.db.prepare(`SELECT l.public_id,c.id,c.current_revision
+      FROM listed_partner_capes l JOIN capes c ON c.id=l.cape_id
+      WHERE l.public_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(rows.map(row=>row.public_id)))) {
+      if (!approved.has(cape.public_id)) approved.set(cape.public_id,new Map());
+      approved.get(cape.public_id).set(cape.id,cape);
+    }
+    const profiles=rows.map(row=>({row,data:JSON.parse(row.profile)}));
+    const missing=profiles.filter(({data})=>!data.avatarId && !trustedSkinUrl(data.defaultSkinUrl));
+    const skins=new Map();
+    if (this.bound && missing.length) {
+      const links=this.db.prepare(`SELECT g.account_id,MIN(a.skin_url) AS skin_url FROM granted_partner_links g
+        JOIN partner_identity.admin_player_activity a ON a.uuid=g.player_id
+        WHERE g.account_id IN (SELECT value FROM json_each(?))
+        GROUP BY g.account_id HAVING COUNT(*)=1`).all(JSON.stringify(missing.map(({row})=>row.account_id)));
+      for (const link of links) skins.set(link.account_id,trustedSkinUrl(link.skin_url));
+    }
+    const revisions=new Set();
     const media=id=>id?this.store.publicUrl+'/v1/partners/media/'+id:null;
-    const contentRevision=createHash('sha256').update(JSON.stringify([row.published_version,...catalog.map(id=>byId.get(id).current_revision)])).digest('hex');
-    return {...data,partnerId:row.public_id,contentRevision,avatarUrl:media(data.avatarId),coverUrl:media(data.coverId),catalog,featuredId,
-      items:(summary ? (featuredId?[featuredId]:[]) : catalog).map(id=>describe(byId.get(id)))};
+    const results=profiles.map(({row,data})=>{
+      // The public feed exposes only the announcement before launch.
+      delete data.drop;
+      const byId=approved.get(row.public_id);
+      const catalog=data.catalog.filter(id=>byId?.has(id));
+      // Filter before publishing any set metadata. Empty and scheduled-only sets stay private.
+      if (summary) delete data.collections;
+      else data.collections=(data.collections??[]).flatMap(set=>{
+        const ids=set.ids.filter(id=>catalog.includes(id));
+        return ids.length ? [{id:set.id,name:set.name,description:set.description,coverUrl:media(set.coverId),ids}] : [];
+      });
+      const featuredId=catalog.includes(data.featuredId)?data.featuredId:catalog[0]??null;
+      const defaultSkinUrl=data.avatarId?null:trustedSkinUrl(data.defaultSkinUrl)??skins.get(row.account_id)??null;
+      const contentRevision=createHash('sha256').update(JSON.stringify([row.published_version,defaultSkinUrl,...catalog.map(id=>byId.get(id).current_revision)])).digest('hex');
+      const items=catalog.filter(id=>!summary || id===featuredId || favorites?.has(id)).map(id=>byId.get(id));
+      for (const item of items) revisions.add(item.current_revision);
+      return {...data,verifiedPartner:true,defaultSkinUrl,partnerId:row.public_id,contentRevision,avatarUrl:media(data.avatarId),coverUrl:media(data.coverId),catalog,featuredId,items};
+    });
+    if (!revisions.size) return results;
+    const records=new Map();
+    for (const revision of this.db.prepare(`SELECT id,cape_id,record FROM revisions
+      WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify([...revisions]))) {
+      records.set(revision.id,revision);
+    }
+    for (const profile of results) profile.items=profile.items.map(cape=>{
+      const revision=records.get(cape.current_revision);
+      if (revision?.cape_id!==cape.id) fail(404,'Revision unavailable');
+      return this.describeRecord(cape,revision.record);
+    });
+    return results;
   }
   asset(capeId,revision,kind) {
     const row=this.db.prepare(`SELECT o.bytes FROM listed_partner_capes l JOIN capes c ON c.id=l.cape_id
@@ -272,7 +444,10 @@ export class PartnerPages {
   description(cape) {
     const row=this.db.prepare('SELECT record FROM revisions WHERE id=? AND cape_id=?').get(cape.current_revision,cape.id);
     if(!row) fail(404,'Revision unavailable');
-    const r=JSON.parse(row.record), base=this.store.publicUrl+'/v1/partners/assets/'+cape.id+'/'+r.id+'/';
+    return this.describeRecord(cape,row.record);
+  }
+  describeRecord(cape,record) {
+    const r=JSON.parse(record), base=this.store.publicUrl+'/v1/partners/assets/'+cape.id+'/'+r.id+'/';
     return {id:cape.id,capeId:cape.id,type:'cloak',name:r.name,revision:r.id,textureRevision:r.id,textureUrl:base+'cape',
       textureSha256:r.texture_sha256,width:r.width,height:r.height,elytraUrl:r.elytra_path?base+'elytra':null,
       elytraSha256:r.elytra_sha256,elytraWidth:r.elytra_width,elytraHeight:r.elytra_height,animation:null};

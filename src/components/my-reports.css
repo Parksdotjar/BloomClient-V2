@@ -1,0 +1,35 @@
+.my-reports {
+  margin-top:20px; padding:18px 20px; border-radius:14px; background:var(--settings-panel);
+  border:1px solid var(--settings-border); color:var(--text); scroll-margin-top:16px;
+  display:grid; gap:14px; grid-template-columns:minmax(0,1fr); font-size:14px;
+}
+.my-reports :is(h3,p) { margin:0; }
+.my-reports h3 { font-size:17px; line-height:1.4; }
+.my-reports :is(small,p) { font-size:13px; line-height:1.5; color:var(--theme-muted,var(--muted)); }
+.my-reports > header,.my-report-actions,.my-report-confirm > div { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.my-reports > header > div { flex:1; min-width:min(180px,100%); }
+.my-reports > .segmented-control { justify-self:start; }
+.desktop-redesign .my-reports button:not(.segmented-control button) {
+  display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:32px; padding:0 11px;
+  border:1px solid var(--settings-border); border-radius:8px; background:var(--desktop-canvas); color:var(--text); font:inherit;
+}
+.desktop-redesign .my-reports button:not(.segmented-control button):enabled:hover { background:var(--desktop-selection); }
+.my-reports button:focus-visible { outline:1px solid var(--text); outline-offset:2px; }
+.my-reports button:disabled { opacity:.65; cursor:default; }
+.my-reports article { min-width:0; border-top:1px solid var(--settings-border); padding-top:8px; }
+.desktop-redesign .my-reports article button.my-report-row {
+  display:grid; width:100%; grid-template-columns:minmax(0,1fr) auto 16px; text-align:left;
+  gap:12px; padding:9px 6px; background:transparent; border:0;
+}
+.my-report-row > span:first-child { min-width:0; display:grid; gap:5px; }
+.my-report-row strong { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-weight:600; }
+.my-report-row[aria-expanded=true] > svg { transform:rotate(180deg); }
+.my-report-state { border-radius:6px; padding:4px 8px; background:var(--desktop-selection); font-size:13px; }
+.my-report-body,.my-report-confirm { display:grid; gap:12px; padding:10px 6px; }
+.my-report-row[aria-expanded=true] strong { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.5; }
+.my-report-actions button:last-child { margin-left:auto; }
+.my-report-confirm { padding:14px; background:var(--desktop-selection); border-radius:10px; }
+.desktop-redesign .my-reports .my-report-confirm button.my-confirm,
+.desktop-redesign .my-reports .my-report-confirm button.my-confirm:enabled:hover { color:var(--desktop-frame); background:var(--text); }
+.my-report-confirm button.my-confirm:hover { opacity:.88; }
+.my-reports > button { justify-self:start; }

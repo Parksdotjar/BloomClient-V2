@@ -37,6 +37,9 @@ export function ContentToolbar({ category, browsing, onAdd, onBack, searchField,
         {!browsing && installedAction}
         <button type="button" className="content-toolbar-action" onClick={browsing ? onBack : onAdd}
           aria-label={browsing ? `Back to installed ${category.toLowerCase()}` : `Add ${category}`}>
+          <svg className="content-action-outline" aria-hidden="true" focusable="false">
+            <rect x=".5" y=".5" rx="6.5" fill="none" strokeDasharray="3 3" />
+          </svg>
           <ToolbarIconSwap active={browsing} resting={<Plus size={17} />} engaged={<ArrowLeft size={17} />} />
           <span ref={actionCopy} className="content-toolbar-action-copy" aria-hidden="true">
             <span ref={addLabel} className="content-toolbar-action-label" data-action-label="add">Add {category.toLowerCase()}</span>

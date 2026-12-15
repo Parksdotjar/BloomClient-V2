@@ -87,20 +87,23 @@ test('code-only capes: private lockers, one claimant, retry, revocation and publ
  try{assert.equal((await thirdConnection.catalog(winner))[0].id,id);assert.equal(thirdConnection.redeemCode(winner,first.code).alreadyClaimed,true);}finally{thirdConnection.close();}
  const custom=await call(codes,'POST',{expectedRevision:revision,code:'Launch2026',maxUses:2},'owner');
  assert.equal(custom.status,201);
- assert.equal(store.createCustomCode(id,revision,'launch2026',2).id,custom.data.id);
- assert.throws(()=>store.createCustomCode(id,revision,'Launch2026',3),e=>e.status===409);
+ assert.match(custom.data.code,/^DC[A-F0-9]{24}$/);
+ const otherCode=store.createCustomCode(id,revision,'A',2);
+ assert.notEqual(otherCode.code,custom.data.code);
+ assert.throws(()=>store.redeemCode('e'.repeat(32),'A'),e=>e.status===400);
+ assert.throws(()=>store.redeemCode('e'.repeat(32),'Launch2026'),e=>e.status===400);
  assert.throws(()=>store.createCustomCode(id,revision,'NOT-ALLOWED',1),e=>e.status===400);
  assert.throws(()=>store.createCustomCode(id,revision,'TEST',0),e=>e.status===400);
  const racers=['e','f','1'].map(p=>p.repeat(32));
- const results=await Promise.allSettled(racers.map((p,i)=>Promise.resolve().then(()=>(i%2?store:secondStore).redeemCode(p,'launch2026'))));
+ const results=await Promise.allSettled(racers.map((p,i)=>Promise.resolve().then(()=>(i%2?store:secondStore).redeemCode(p,custom.data.code.toLowerCase()))));
  assert.equal(results.filter(r=>r.status==='fulfilled').length,2);
  assert.equal(results.find(r=>r.status==='rejected').reason.message,'code_exhausted');
- assert.equal(store.redeemCode(racers[0],'LAUNCH2026').alreadyClaimed,true);
+ assert.equal(store.redeemCode(racers[0],custom.data.code).alreadyClaimed,true);
  const report=store.codes(id).find(c=>c.id===custom.data.id);
  assert.equal(report.maxUses,2);assert.equal(report.usedCount,2);
  secondStore.revokeCode(id,custom.data.id);
  assert.equal((await store.locker(racers[0]))[0].id,id);
  assert.equal((await store.locker(racers[1]))[0].id,id);
  assert.equal(store.canUseCape(racers[1],id),true);
- assert.throws(()=>store.redeemCode(racers[2],'LAUNCH2026'),e=>e.message==='code_unavailable');
+ assert.throws(()=>store.redeemCode(racers[2],custom.data.code),e=>e.message==='code_unavailable');
 });

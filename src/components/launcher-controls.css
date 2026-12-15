@@ -238,13 +238,62 @@
 .app-shell.desktop-redesign .rail-account .profile-popover > .profile-logout.undo-logout .undo-logout-label { font: 400 14px/1.35 var(--interface-font, "Segoe UI"), system-ui, sans-serif; }
 .app-shell.desktop-redesign .rail-account .profile-popover > .profile-popover-rule { height: 1px; margin: 5px 6px; background: var(--launcher-menu-line); }
 
+/* Dropdowns use an opaque surface and a low-contrast edge, independent of the accent. */
+:root .launcher-filter-menu, :root .select-menu.select-menu-portal, .desktop-redesign .desktop-menu-popup {
+  --launcher-menu: #141414;
+  --launcher-menu-line: color-mix(in srgb, var(--launcher-menu) 90%, var(--text));
+  --launcher-menu-hover: color-mix(in srgb, var(--launcher-menu) 93%, var(--text));
+  --menu-choice: color-mix(in srgb, var(--launcher-menu) 89%, var(--text));
+  border-radius: 11px;
+  box-shadow: 0 6px 18px #0003;
+}
+:root[data-theme="light"] :is(.select-menu.select-menu-portal, .desktop-menu-popup, .launcher-filter-menu) {
+  --launcher-menu: #fafafa;
+  box-shadow: 0 5px 16px #00000014;
+}
+:root .select-menu.select-menu-portal > button, .desktop-redesign .desktop-menu-popup > button {
+  border-radius: 6px;
+}
+.desktop-redesign .desktop-menu-popup > button:is(:hover, :focus-visible) {
+  background: var(--launcher-menu-hover);
+}
+:root .select-menu.select-menu-portal > button:focus-visible,
+:root .select-menu .picker-choices button:focus-visible,
+.desktop-redesign .desktop-menu-popup > button:focus-visible {
+  outline: 1px solid currentColor;
+  outline-offset: -2px;
+}
+:is(.select-menu-portal, .desktop-menu-popup, .launcher-filter-menu)[inert] {
+  pointer-events: none;
+  opacity: 0;
+  translate: 0 6px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-animations="on"]:not([data-performance="ultra"]) :is(.select-menu-portal, .desktop-menu-popup, .launcher-filter-menu) {
+    transition: opacity 140ms ease-out, translate 140ms cubic-bezier(.2,.75,.25,1);
+  }
+  :root[data-animations="on"]:not([data-performance="ultra"]) :is(.select-menu-portal, .desktop-menu-popup, .launcher-filter-menu)[inert] {
+    transition-duration: 110ms;
+    transition-timing-function: ease-in;
+  }
+  @starting-style {
+    :is(.select-menu-portal, .desktop-menu-popup, .launcher-filter-menu) { opacity: 0; translate: 0 6px; }
+  }
+}
+
+
 /* Paint a saved preset's two actions on one continuous selected surface. */
 :root :is(
   .select-menu.select-menu-portal > button[aria-pressed="true"],
   .select-menu .picker-choices > button[aria-pressed="true"],
   .appearance-preset-menu .appearance-preset-option.selected,
-  [role="menu"] > [role="menuitemradio"][aria-checked="true"]
+  .launcher-filter-menu > button[aria-checked="true"]
 ) {
+  background: var(--menu-choice);
+  color: var(--text);
+  box-shadow: none;
+}
+:root [role="menu"]:not(.launcher-filter-menu) > [role="menuitemradio"][aria-checked="true"] {
   background: var(--ceramic-accent-face);
   color: var(--launcher-on-accent, var(--theme-on-accent));
   box-shadow: var(--ceramic-action-depth) !important;

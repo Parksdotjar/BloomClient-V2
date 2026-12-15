@@ -106,7 +106,7 @@ fn decode(response: reqwest::blocking::Response) -> Result<Value, String> {
 async fn blocking(
     work: impl FnOnce() -> Result<Value, String> + Send + 'static,
 ) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(work)
+    crate::social::workspace_task(work)
         .await
         .map_err(|_| "The draft request stopped. Try again.".to_owned())?
 }
@@ -135,6 +135,7 @@ pub(crate) async fn save_workspace_draft(
     draft_id: Option<Uuid>,
     version: Option<u64>,
 ) -> Result<Value, String> {
+    let player = crate::social::workspace_player_id();
     let report =
         pack_compatibility::check_pack_compatibility(instance_id.clone(), excluded_local_files)
             .await?;
@@ -142,6 +143,7 @@ pub(crate) async fn save_workspace_draft(
         .reviewed_manifest(&review_token, &excluded_folders)
         .ok_or("The local files changed. Check the contents again before saving.")?;
     blocking(move || {
+        if crate::social::workspace_player_id() != player { return Err("Minecraft account changed.".into()); }
         let target = DraftTarget::load(&instance_id)?;
         let link = target
             .working_copy

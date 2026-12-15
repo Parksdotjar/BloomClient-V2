@@ -2941,10 +2941,12 @@ body,
   justify-self: center;
 }
 .spotlight-select-trigger {
-  position: relative; z-index: 10001; width: 100%; min-height: 70px; display: flex; align-items: center; justify-content: space-between; gap: 17px;
+  position: relative; width: 100%; min-height: 70px; display: flex; align-items: center; justify-content: space-between; gap: 17px;
   padding: 11px 19px; border: 1px solid color-mix(in srgb, var(--border) 90%, var(--theme-edge, #000)); border-radius: 15px;
   background: var(--control); color: var(--text); text-align: left;
 }
+/* The closed trigger belongs below account flyouts and other launcher overlays. */
+.spotlight-select-trigger[aria-expanded="true"] { z-index: 10001; }
 .spotlight-select-trigger > span { min-width: 0; display: grid; gap: 4px; }
 .spotlight-select-trigger b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 850; }
 .spotlight-select-trigger small { color: var(--muted); font-size: 11px; }

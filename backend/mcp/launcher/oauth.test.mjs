@@ -1,0 +1,21 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { oauth,digest,resource,secret } from "./oauth.mjs";
+test("PKCE is bound to client, callback, audience and single use",()=>{
+ let now=0;
+ const auth=oauth(()=>now);
+ const redirect_uri="http://127.0.0.1:4588/callback/test";
+ const {client_id}=auth.register({redirect_uris:[redirect_uri]});
+ const code_verifier=secret();
+ const p={response_type:"code",client_id,redirect_uri,state:secret(),resource,code_challenge_method:"S256",code_challenge:digest(code_verifier)};
+ const issue=()=>new URL(auth.authorize(p,"account","ask")).searchParams.get("code");
+ const swap=changes=>auth.exchange({client_id,redirect_uri,resource,code_verifier,grant_type:"authorization_code",...changes});
+ for(const changes of [{redirect_uri:"https://example.com/callback"},{resource:"elsewhere"},{code_challenge_method:"plain"},{client_id:"unregistered"}])assert.throws(()=>auth.validate({...p,...changes}));
+ for(const changes of [{code_verifier:secret()},{redirect_uri:redirect_uri+"2"},{resource:"elsewhere"},{client_id:"other"}])assert.throws(()=>swap({code:issue(),...changes}));
+ const code=issue(),token=swap({code}).access_token;
+ assert.throws(()=>swap({code}));
+ assert.equal(auth.resolve(token).canFull,false);
+ auth.revoke(token);assert.ok(!auth.resolve(token));
+ const expiring=swap({code:issue()}).access_token;
+ now+=3600001;assert.ok(!auth.resolve(expiring));
+});

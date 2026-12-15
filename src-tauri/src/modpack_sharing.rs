@@ -1,6 +1,33 @@
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 
+// The server normalizes a 256 KiB manifest and adds hashes and channel metadata.
+const SHARE_RESPONSE_LIMIT: usize = 1024 * 1024;
+async fn share_json<T: serde::de::DeserializeOwned>(response: reqwest::Response) -> Result<T, String> {
+    let bytes = super::bounded_response_bytes(response, SHARE_RESPONSE_LIMIT).await?;
+    serde_json::from_slice(&bytes).map_err(|_| "Invalid pack sharing response.".to_owned())
+}
+
+trait LimitedJson {
+    fn limited_json<T: serde::de::DeserializeOwned>(self, limit: usize) -> Result<T, String>;
+}
+impl LimitedJson for reqwest::blocking::Response {
+    fn limited_json<T: serde::de::DeserializeOwned>(self, limit: usize) -> Result<T, String> {
+        super::bounded_blocking_json(self, limit)
+    }
+}
+
+#[cfg(test)]
+mod share_limits {
+    #[tokio::test]
+    async fn reject_large_pack_responses_before_parsing() {
+        let response = reqwest::Response::from(tauri::http::Response::new(vec![0u8; super::SHARE_RESPONSE_LIMIT + 1]));
+        assert!(super::share_json::<serde_json::Value>(response).await.unwrap_err().contains("limit"));
+        let response = reqwest::Response::from(tauri::http::Response::new(b"true".to_vec()));
+        assert!(super::share_json::<bool>(response).await.unwrap());
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ShareHashes {
@@ -273,7 +300,7 @@ fn create_manifest(app: &tauri::AppHandle, instance_id: &str) -> Result<ShareMan
         .map_err(|error| format!("Could not identify this pack through Modrinth: {error}"))?
         .error_for_status()
         .map_err(|error| format!("Modrinth rejected the pack lookup: {error}"))?
-        .json::<std::collections::HashMap<String, super::ModrinthVersion>>()
+        .limited_json::<std::collections::HashMap<String, super::ModrinthVersion>>(16 * 1024 * 1024)
         .map_err(|error| format!("Modrinth returned invalid pack information: {error}"))?;
     let mut files = Vec::new();
     let mut unsupported = Vec::new();
@@ -322,7 +349,7 @@ fn create_modpack_share_blocking(app: tauri::AppHandle, instance_id: String) -> 
         .map_err(|error| format!("Delight's sharing service is unavailable: {error}"))?
         .error_for_status()
         .map_err(|error| format!("Delight could not publish this pack: {error}"))?
-        .json::<ModpackShareCreated>()
+        .limited_json::<ModpackShareCreated>(SHARE_RESPONSE_LIMIT)
         .map_err(|error| format!("Delight returned an invalid share code: {error}"))
 }
 
@@ -387,10 +414,8 @@ pub(crate) async fn import_modpack_share(
                 } else {
                     format!("Delight could not load that pack: {error}")
                 }
-            })?
-            .json::<ModpackShareLoaded>()
-            .await
-            .map_err(|error| format!("Delight returned an invalid shared pack: {error}"))?;
+            })?;
+    let loaded = share_json::<ModpackShareLoaded>(loaded).await?;
     let archive = write_share_archive(&loaded.code, &loaded.manifest)?;
     let instance_id = super::import_fabric_modpack_path_with_icon(app, &state, archive, None, true)?;
     Ok(ModpackShareImport {
@@ -447,7 +472,7 @@ pub(crate) async fn create_pack_channel(app: tauri::AppHandle, instance_id: Stri
             .map_err(|error| format!("Delight's sharing service is unavailable: {error}"))?
             .error_for_status()
             .map_err(|error| format!("Delight could not create the group pack: {error}"))?
-            .json::<Created>()
+            .limited_json::<Created>(SHARE_RESPONSE_LIMIT)
             .map_err(|error| error.to_string())?;
         save_channel_token(&created.code, &created.owner_token)?;
         save_channel_record(PackChannelRecord {
@@ -495,7 +520,7 @@ pub(crate) async fn create_pack_access_invite(
             .map_err(|error| error.to_string())?
             .error_for_status()
             .map_err(|error| format!("Delight could not create that access invitation: {error}"))?
-            .json::<PackAccessInviteCreated>()
+            .limited_json::<PackAccessInviteCreated>(SHARE_RESPONSE_LIMIT)
             .map_err(|error| error.to_string())
     })
     .await
@@ -546,10 +571,8 @@ async fn redeem_pack_access(
     .await
     .map_err(|error| error.to_string())?
     .error_for_status()
-    .map_err(|error| format!("That synced-pack invitation is invalid, expired, or already used: {error}"))?
-    .json::<Joined>()
-    .await
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| format!("That synced-pack invitation is invalid, expired, or already used: {error}"))?;
+    let joined = share_json::<Joined>(joined).await?;
     let response = ChannelResponse {
         code: joined.code,
         revision: joined.revision,
@@ -607,7 +630,7 @@ pub(crate) async fn publish_pack_channel(
             .map_err(|error| error.to_string())?
             .error_for_status()
             .map_err(|error| format!("Delight could not publish this revision: {error}"))?
-            .json::<serde_json::Value>()
+            .limited_json::<serde_json::Value>(SHARE_RESPONSE_LIMIT)
             .map_err(|error| error.to_string())?;
         record.revision = response["revision"]
             .as_u64()
@@ -651,10 +674,8 @@ pub(crate) async fn get_pack_channel_state(
     .await
     .map_err(|error| error.to_string())?
     .error_for_status()
-    .map_err(|error| error.to_string())?
-    .json::<ChannelResponse>()
-    .await
     .map_err(|error| error.to_string())?;
+    let response = share_json::<ChannelResponse>(response).await?;
     if let Some(role) = response.role.as_ref().filter(|role| *role != &record.role) {
         record.role = role.clone();
         save_channel_record(record.clone())?;
@@ -689,7 +710,7 @@ pub(crate) async fn get_pack_access_overview(
             .bearer_auth(token)
             .send().map_err(|error| error.to_string())?
             .error_for_status().map_err(|error| format!("Delight could not load pack access: {error}"))?
-            .json::<PackAccessOverview>().map_err(|error| error.to_string())
+            .limited_json::<PackAccessOverview>(SHARE_RESPONSE_LIMIT).map_err(|error| error.to_string())
     }).await.map_err(|error| error.to_string())?
 }
 
@@ -715,7 +736,7 @@ pub(crate) async fn update_pack_member_role(instance_id: String, access_id: Stri
             .patch(format!("{}/v1/pack-channels/{}/access/{}", super::BACKEND_URL.trim_end_matches('/'), record.code, access_id))
             .bearer_auth(token).json(&serde_json::json!({"role": role})).send().map_err(|error| error.to_string())?
             .error_for_status().map_err(|error| format!("Delight could not change that permission: {error}"))?
-            .json::<PackAccessMember>().map_err(|error| error.to_string())
+            .limited_json::<PackAccessMember>(SHARE_RESPONSE_LIMIT).map_err(|error| error.to_string())
     }).await.map_err(|error| error.to_string())?
 }
 

@@ -1,3 +1,4 @@
+import { readProviderJson } from "./provider-response.mjs";
 import { createHash, randomBytes } from "node:crypto";
 import { profileSkinUrl } from "./social/player-skin.mjs";
 
@@ -24,11 +25,12 @@ export async function verifyMinecraftJoin(profileName, serverId) {
       signal: AbortSignal.timeout(8000),
     });
   } catch { throw new MinecraftProofError(503, "identity_service_unavailable"); }
+  if (!response.ok) await response.body?.cancel().catch(() => {});
   if (response.status === 204 || [401, 403, 404].includes(response.status)) {
     throw new MinecraftProofError(401, "minecraft_proof_invalid");
   }
   if (!response.ok) throw new MinecraftProofError(503, "identity_service_unavailable");
-  try { return await response.json(); }
+  try { return await readProviderJson(response, 256 * 1024); }
   catch { throw new MinecraftProofError(503, "identity_service_invalid"); }
 }
 

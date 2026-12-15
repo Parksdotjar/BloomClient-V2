@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import launcherGuide from "../../backend/ask-delight/launcher-knowledge.json";
 import controlGuide from "../../backend/ask-delight/ui-knowledge.json";
 import catalog from "../../backend/ask-delight/catalog.json";
@@ -59,6 +59,7 @@ type Edit =
   | { type: "clear" }
   | { type: "setSaving"; save: boolean };
 export type Usage = {
+  conversationV2?: boolean;
   monthlyLimit?: number; dailyLimit: number; dailyRemaining: number | null; monthlyRemaining: number | null;
   dailyReset: number; monthlyReset: number; serverTime: number; blocking: string | null; mode: "mock" | "ai";
 };
@@ -81,14 +82,20 @@ export function shortText(text: string, bytes: number) {
   return result;
 }
 
-export function askRemote(account: string, context: Context, question: Message, messages: Message[], attachment?: PackContext) {
+export function askRemote(account: string, context: Context, question: Message, messages: Message[], attachment?: PackContext, onDelta?: (delta: string) => void) {
   const pairs: string[][] = [];
-  for (let index = messages.length - 1; index >= 1 && pairs.length < 2; index--) {
+  for (let index = messages.length - 1; index >= 1 && pairs.length < (onDelta ? 30 : 2); index--) {
     const user = messages[index - 1], answer = messages[index];
     if (user.role === "question" && answer.role === "answer" && (answer.status === "ready" || answer.status === "clarify")) {
       pairs.unshift([shortText(user.text, 650), shortText(answer.text, 650)]);
     }
   }
+  // Summarize older user constraints locally. Never carry attachments or failed turns into the digest.
+  const earlier = pairs.splice(0, Math.max(0, pairs.length - 6));
+  const summary = earlier.length ? shortText([earlier[0], ...earlier.slice(1).slice(-5)]
+    .map(([text], index) => (index ? "Follow-up: " : "Original: ") + shortText(text.replace(/\s+/g, " "), index ? 140 : 300))
+    .join("\n"), 1100) : undefined;
+  const stream = onDelta ? new Channel<string>(onDelta) : undefined;
   const latestPack = [...messages].reverse().find(m => m.pack)?.pack;
   const wantsPack = (text: string) =>
     /\b(?:build|make|draft|create|assemble|design|generate|put together|recommend|want|need)\b/i.test(text)
@@ -96,7 +103,8 @@ export function askRemote(account: string, context: Context, question: Message, 
     && !/\b(?:resource|texture|shader) packs?\b/i.test(text);
   const packRequest = wantsPack(question.text) || (messages.at(-1)?.status === "clarify" && pairs.some(([q]) => wantsPack(q)));
   const pack = !attachment && (latestPack ? { ...latestPack, mods: latestPack.mods.map(mod => mod.slug) } : packRequest || undefined);
-  return invoke<Reply>("ask_delight_remote", { account, body: {
+  return invoke<Reply>("ask_delight_remote", { account, stream, body: {
+    ...(summary ? { summary } : {}),
     id: question.id, question: question.text, recent: pairs,
     context: attachment ? { ...context, loader: attachment.loader, inventory: attachment.inventory } : pack ? { ...context, pack } : context,
   } });

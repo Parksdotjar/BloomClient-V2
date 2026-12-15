@@ -1,6 +1,10 @@
 {
   "key.category.bloom_cosmetics.tweaks": "Delight Tweaks",
   "key.delight_tweaks.menu": "Open Delight Tweaks",
+  "key.delight_tweaks.repeat": "Auto Clicker",
+  "key.delight_tweaks.cycle": "Cycle click mode",
+  "key.delight_tweaks.wings": "Swap elytra and chestplate",
+  "key.delight_tweaks.rocket": "Use firework rocket",
   "key.delight_tweaks.zoom": "Zoom",
   "key.delight_tweaks.screenshot": "Take a clean screenshot",
   "key.delight_tweaks.inventory_preview": "Hold to preview inventory",

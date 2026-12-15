@@ -38,6 +38,7 @@ await page.addInitScript(({ minecraft, version }) => {
         case "plugin:app|version": return "1.3.8";
         case "plugin:event|listen": (state.listeners[args.event] ??= []).push(state.callbacks[args.handler]); return next++;
         case "search_modrinth_content":
+          state.searched = true;
           if (state.offline) throw new Error("Modrinth is offline");
           return { items: [{ provider: "Modrinth", projectId: "test-pack", title: "Fabulously Optimized", summary: "Community catalog result", slug: "fabulously-optimized", gameVersion: minecraft, fileSize: 1024 }], offset: 0, limit: 50, total: 1 };
         case "import_featured_modpack": {
@@ -111,23 +112,108 @@ try {
   await openPack.click();
   await page.getByRole("heading", { name: "My renamed pack" }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.packTest.imports.map(call => call.edition)), ["delightfully-optimized", "delightfully-optimized"]);
-  await page.evaluate(() => {
-    const s = window.packTest;
-    s.instances = s.instances.filter(instance => !instance.featuredPack);
-    for (const name of ["First world", "Second world"]) s.instances.push({ ...s.instances[0], id: name, name, featuredPack: { edition: "delightfully-optimized", version: "0.1.0" } });
-    s.progress("complete", 100);
-  });
-  await openCatalog();
-  const update = button("Install updated copy " + pack.name);
-  await update.click();
-  await page.getByRole("combobox", { name: "Copy settings and worlds from" }).selectOption("Second world");
-  await update.click();
-  assert.equal(await page.evaluate(() => window.packTest.imports.at(-1).previousInstanceId), "Second world");
+  const checkSourceLayout = async () => {
+    const source = page.locator(".creation-source");
+    await source.waitFor();
+    const layout = await source.evaluate(el => {
+      const bounds = el.getBoundingClientRect();
+      const art = el.querySelector(".creation-pack-art").getBoundingClientRect();
+      const actions = [...el.querySelectorAll(".optimized-actions button, .creation-alternatives button")];
+      return {
+        center: art.left + art.width / 2 - (bounds.left + bounds.width / 2),
+        fits: actions.every(button => {
+          const box = button.getBoundingClientRect();
+          return box.left >= bounds.left && box.right <= bounds.right && box.bottom <= window.innerHeight && button.scrollWidth <= button.clientWidth + 1;
+        }),
+      };
+    });
+    assert.ok(Math.abs(layout.center) < 1 && layout.fits, JSON.stringify(layout));
+  };
+  const checkUpdate = async openSource => {
+    await page.evaluate(() => {
+      const s = window.packTest;
+      s.instances = s.instances.filter(instance => !instance.featuredPack);
+      for (const name of ["First world", "Second world"]) s.instances.push({ ...s.instances[0], id: name, name, featuredPack: { edition: "delightfully-optimized", version: "0.1.0" } });
+      s.progress("complete", 100);
+    });
+    await openSource();
+    const update = button("Install updated copy " + pack.name);
+    await update.waitFor();
+    if (await page.locator(".creation-source").count()) await checkSourceLayout();
+    await update.click();
+    await button("Copy settings and worlds from").click();
+    await page.getByRole("dialog", { name: "Copy settings and worlds from" }).getByRole("button", { name: /Second world/ }).click();
+    await update.click();
+    assert.equal(await page.evaluate(() => window.packTest.imports.at(-1).previousInstanceId), "Second world");
+  };
+  await checkUpdate(openCatalog);
   // Cold start without remote catalog data. Bundled details still open.
   await page.reload(); await page.evaluate(() => { window.packTest.offline = true; }); await openCatalog();
   await page.getByRole("alert").filter({ hasText: "Modrinth is offline" }).waitFor();
   await button("Details for " + pack.name).click(); await page.getByRole("heading", { name: pack.name }).waitFor();
   await page.getByText("Voxel coordinate cache on by default", { exact: true }).waitFor();
+  // The primary pack works directly on New instance, independently of the catalog.
+  await page.reload();
+  await page.evaluate(() => { window.packTest.offline = true; });
+  await nav("Instances").click();
+  await button("New instance").click();
+  const sourceIcons = page.locator(".instance-sidebar-sources button > :first-child");
+  await button("Add from Delight").waitFor();
+  const sizes = await sourceIcons.evaluateAll(icons => icons.map(icon => [icon.clientWidth, icon.clientHeight]));
+  assert.deepEqual(sizes, Array(5).fill([18,18]));
+  await button("Add from Delight").click();
+  await page.getByText(pack.mods[0].mechanism, {exact:true}).waitFor();
+  await button("Back to new instance").click();
+  await button("Start from scratch").waitFor();
+  const workspace = page.locator('main[data-desktop-page="instance"]');
+  const sidebarBack = page.getByRole("region",{name:"Instance library"}).getByRole("button",{name:"Back",exact:true});
+  await workspace.waitFor();
+  await sidebarBack.click();
+  await workspace.waitFor();
+  assert.equal(await page.evaluate(() => !!window.packTest.searched), false);
+  const newInstance = async () => {
+    await page.getByRole("menuitem",{name:"File",exact:true}).click();
+    await page.getByRole("menu",{name:"File"}).getByRole("menuitem",{name:"New instance",exact:true}).click();
+  };
+  await newInstance();
+  await checkSourceLayout();
+  await shot("05-source-compact");
+  await page.setViewportSize({width:1588,height:950});
+  await checkSourceLayout();
+  await shot("06-source");
+  await button("Details for " + pack.name).click();
+  await page.getByText(pack.mods[0].mechanism, { exact: true }).waitFor();
+  await button("Back to new instance").click();
+  assert.equal(await page.evaluate(() => !!window.packTest.searched), false);
+  assert.equal(await page.evaluate(() => window.packTest.imports.length), 0);
+  await page.evaluate(() => { window.packTest.fail = true; });
+  await install.click();
+  await page.getByRole("alert").filter({hasText:"Could not install this pack"}).waitFor();
+  await button("Start from scratch").waitFor();
+  await install.click();
+  await page.getByRole("heading", {name:"Downloads",exact:true}).first().waitFor();
+  await newInstance();
+  await active.waitFor();
+  await checkSourceLayout();
+  assert.ok(await active.isDisabled());
+  await page.evaluate(() => window.packTest.complete());
+  await openPack.waitFor();
+  await shot("07-source-installed");
+  await openPack.click();
+  await page.getByRole("heading", {name:"My renamed pack"}).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.packTest.imports.map(call=>call.edition)), [pack.id,pack.id]);
+  await checkUpdate(newInstance);
+  await nav("Instances").click();
+  await button("New instance").click();
+  await button("Add from Modrinth").click();
+  await button("Close Modpacks").click();
+  await workspace.waitFor();
+  await button("Add from Modrinth").click();
+  await button("Close Modpacks").waitFor();
+  await button("New instance").click();
+  await sidebarBack.click();
+  await workspace.waitFor();
+  await button("New instance").waitFor();
   assert.deepEqual(errors, []);
   console.log("Featured packs passed: version/search filtering, offline discovery, locked details, install failure/retry, native progress, renamed installed instance and updated-copy selection. Native calls are fixtures.");
 } finally { await browser.close(); }

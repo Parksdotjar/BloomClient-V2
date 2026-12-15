@@ -80,11 +80,7 @@ for (const storage of ['memory','sqlite']) test(`${storage}: publish, free equip
   const studioPassword='correct horse bloom studio';
   const studioSalt='0123456789abcdef0123456789abcdef';
   const studioPasswordHash=`${studioSalt}:${scryptSync(studioPassword,studioSalt,32).toString('hex')}`;
-  const verifyLegacy = async token => {
-    if (token === 'verified-legacy-player') return other;
-    throw new ApiError(401,'minecraft_sign_in_required');
-  };
-  const api=createCosmeticsApi({store,owners:[owner],verify:verifyLegacy,verifyJoin:async name=>({id:name==='Owner'?owner:other,name}),now:()=>time,studioPasswordHash});
+  const api=createCosmeticsApi({store,owners:[owner],verifyJoin:async name=>({id:name==='Owner'?owner:other,name}),now:()=>time,studioPasswordHash});
   const server=http.createServer(async(req,res)=>{const url=new URL(req.url,'http://localhost');if(!await api.handle(req,res,url.pathname,url)){res.writeHead(404);res.end();}});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>server.close());
   const request=async(path,method='GET',body,token)=>{
@@ -94,7 +90,6 @@ for (const storage of ['memory','sqlite']) test(`${storage}: publish, free equip
   const ownerAccess=await cosmeticsAccess(request,owner,'Owner');
   const otherAccess=await cosmeticsAccess(request,other,'Other');
   assert.equal((await request('/v1/cosmetics/me','GET',undefined,'raw-minecraft-access-token')).status,401);
-  assert.equal((await request('/v1/cosmetics/me','GET',undefined,'verified-legacy-player')).status,200);
   const input={name:'First cape',texture:png().toString('base64'),elytra:png().toString('base64')};
   assert.equal((await request('/v1/admin/studio/session','POST',{password:'not the password'})).status,401);
   const studio=(await request('/v1/admin/studio/session','POST',{password:studioPassword}));assert.equal(studio.status,201);

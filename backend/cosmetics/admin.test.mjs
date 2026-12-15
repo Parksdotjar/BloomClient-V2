@@ -37,8 +37,8 @@ test('Partner drafts stay scoped and private until the owner approves the submit
  const publicApi=createCosmeticsApi({store,verifyJoin:async()=>({id:viewer,name:'Viewer'})});
  const social={partnerIdentity(req){
    const token=req.headers.authorization;
-   if(!['Bearer partner','Bearer other','Bearer member'].includes(token))return null;
-   return {uuid:token==='Bearer other'?other:player,accountId:token==='Bearer other'?'another-website-account':'verified-partner-account',name:playerName,role:token==='Bearer member'?'User':'Partner',canOpenStudio:token!=='Bearer member'&&allowed};
+   if(!['Bearer partner','Bearer other','Bearer member','Bearer unlinked'].includes(token))return null;
+   return {uuid:token==='Bearer other'?other:player,accountId:token==='Bearer unlinked'?null:token==='Bearer other'?'another-website-account':'verified-partner-account',name:playerName,role:token==='Bearer member'?'User':'Partner',canOpenStudio:token!=='Bearer member'&&allowed};
  }};
  const server=http.createServer(async(req,res)=>{
    const url=new URL(req.url,'http://localhost');
@@ -59,9 +59,19 @@ test('Partner drafts stay scoped and private until the owner approves the submit
  assert.equal((await call(route,'PUT',body,'member')).status,403);
  assert.equal((await call(route,'PUT',body)).data.version,1);
  assert.equal((await call(route,'PUT',body)).data.version,1);
+ const legacyId='10000000-0000-4000-8000-000000000002',legacyRoute='/v1/partner/capes/'+legacyId;
+ assert.equal((await call(legacyRoute,'PUT',body)).status,200);
+ store.db.prepare('UPDATE partner_cape_drafts SET account_id=NULL WHERE id=?').run(legacyId);
+ assert.equal((await call(legacyRoute+'/submit','POST',{expectedVersion:1,availability:'public_catalog'},'other')).status,404);
+ assert.equal((await call(legacyRoute+'/submit','POST',{expectedVersion:1,availability:'public_catalog'},'unlinked')).status,409);
+ assert.equal((await call(legacyRoute+'/submit','POST',{expectedVersion:99,availability:'public_catalog'})).status,409);
+ assert.equal(store.db.prepare('SELECT account_id FROM partner_cape_drafts WHERE id=?').get(legacyId).account_id,null);
+ assert.equal((await call(legacyRoute+'/submit','POST',{expectedVersion:1,availability:'public_catalog'})).status,200);
+ assert.equal(store.db.prepare('SELECT account_id FROM partner_cape_drafts WHERE id=?').get(legacyId).account_id,'verified-partner-account');
+ assert.equal(store.db.prepare('SELECT account_id FROM partner_submissions WHERE cape_id=?').get(legacyId).account_id,'verified-partner-account');
  assert.equal((await call(route,'GET',null,'other')).status,404);
  assert.equal((await call(route,'PUT',body,'other')).status,404);
- assert.equal((await call(queue,'GET',null,'owner')).data.items.length,0);
+ assert.equal((await call(queue,'GET',null,'owner')).data.items.length,1);
  assert.equal((await call(queue+'/'+id,'GET',null,'owner')).status,404);
  const submit=()=>call(route+'/submit','POST',{expectedVersion:1});
  assert.equal((await submit()).data.status,'pending');assert.equal((await submit()).data.version,2);
@@ -82,14 +92,16 @@ test('Partner drafts stay scoped and private until the owner approves the submit
  assert.equal((await call(route,'GET',null)).data.history.length,4);
  const code={expectedRevision:revision,code:'PARTNER50',maxUses:50};
  assert.equal((await call(route+'/codes','POST',code,'other')).status,404);
- assert.equal((await call(route+'/codes','POST',code)).data.maxUses,50);
+ const issued=await call(route+'/codes','POST',code);
+ assert.equal(issued.data.maxUses,50);
+ assert.notEqual(issued.data.code,code.code);
  assert.equal((await call(route+'/codes','GET')).data.items.length,1);
  const shop=async()=>(await call('/v1/capes/shop','GET',null,null)).data.items;
  const viewerAccess=await cosmeticsAccess(call,viewer,'Viewer');
  const locker=async()=>(await call('/v1/capes/locker','GET',null,viewerAccess)).data.items;
  assert.deepEqual(await shop(),[],'An approved code-only cloak has no public listing or partner credit');
  assert.deepEqual(await locker(),[]);
- assert.equal((await call('/v1/capes/redeem','POST',{code:code.code},viewerAccess)).status,200);
+ assert.equal((await call('/v1/capes/redeem','POST',{code:issued.data.code},viewerAccess)).status,200);
  const credit={id:player.replaceAll('-',''),name:'Player'};
  assert.deepEqual((await locker())[0].partner,credit);
  // A release predating credits retains enough history to recover this approved revision.
@@ -175,4 +187,26 @@ test('admin publishes into the existing live catalog and equipped-player flow',a
  assert.equal((await equipped()).capeId,id);
  const concurrent=await Promise.all([call(prefix+'/publish','POST',{...input,capeId:id,expectedRevision,name:'A'}),call(prefix+'/publish','POST',{...input,capeId:id,expectedRevision,name:'B'})]);
  assert.deepEqual(concurrent.map(r=>r.status).sort(),[201,409]);
+});
+
+test('partner upload reservations cover the request body and release after failure',async t=>{
+  const {createPartnerCapes}=await import('./partner-capes.mjs');
+  const directory=mkdtempSync(join(tmpdir(),'partner-limit-'));
+  const store=new SqliteCosmeticsStore({directory,publicUrl:'https://fixture.invalid'});
+  t.after(()=>{store.close();rmSync(directory,{recursive:true,force:true});});
+  const api=createPartnerCapes(store);
+  const path='/v1/partner/capes/10000000-0000-4000-8000-000000000001';
+  let resume;
+  const pending=new Promise(resolve=>{resume=resolve});
+  const put=(accountId,limit=0)=>api.partnerRequest({
+    method:'PUT', headers:{'content-type':'application/json',...(limit ? {'content-length':String(limit)} : {})},
+    async *[Symbol.asyncIterator]() { await pending; yield Buffer.from('{}'); }
+  },path,{uuid:'a'.repeat(32),accountId},()=>{});
+  await assert.rejects(put('a',12*1024*1024+1),e=>e.status===413);
+  const a=put('a'), b=put('b');
+  await assert.rejects(put('a'),e=>e.status===429);
+  await assert.rejects(put('c'),e=>e.status===429);
+  resume();
+  await Promise.all([a,b].map(job=>assert.rejects(job,e=>e.status===400)));
+  await assert.rejects(put('a'),e=>e.status===400);
 });

@@ -14,3 +14,11 @@ test('Supabase unpublish sends the publisher to the ownership-checking RPC',asyn
   assert.equal(calls[0].options.method,'POST');
   assert.deepEqual(JSON.parse(calls[0].options.body),{p_id:id,p_owner:owner});
 });
+
+test('storage metadata rejects redirects and oversized replies',async()=>{
+  const store=new SupabaseCosmeticsStore({url:'https://database.example',key:'fixture',fetcher:async(url,options)=>{
+    assert.equal(options.redirect,'error');
+    return new Response('[]',{headers:{'content-length':String(4*1024*1024+1)}});
+  }});
+  await assert.rejects(store.catalog(),/response size/);
+});

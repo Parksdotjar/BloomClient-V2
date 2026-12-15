@@ -64,6 +64,17 @@ export function launcherIcon(name: IconName, defaultFill: "filled" | "outline" =
   };
 }
 
+// Wing ICON, simplified for the sidebar's 18px grid so the feather gaps stay open.
+export function DelightWingIcon({ size = 18, ...props }: IconProps) {
+  return (
+    <svg viewBox="0 0 18 18" width={size} height={size} aria-hidden="true" fill="none"
+      stroke="currentColor" strokeWidth={1.55} strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <path d="M1.5 1.5C6.5 6 14.5 4.5 14.5 11C14.5 13.5 17 14.25 16 16.5C13.5 14.5 10 17.25 7 14C4.5 13.75 3.5 12.5 3 10.5L5.5 11C3 10.25 1.75 8.25 1.5 6.75L4.75 7.5Q1.25 5.5 1.5 1.5Z"/>
+      <path d="M4.75 7.5C7.5 8.25 10 8 11.5 10M5.5 11C8 11.5 10 11 12 13"/>
+    </svg>
+  );
+}
+
 // Public control names stay stable as the launcher changes its icon set.
 export const ArrowArcLeftIcon = launcherIcon("arrow-arc-left");
 export const ArrowBendUpLeftIcon = launcherIcon("arrow-bend-up-left");
@@ -90,6 +101,7 @@ export const ChartBarIcon = launcherIcon("chart-bar");
 export const ChatIcon = launcherIcon("chat");
 export const ChatCircleIcon = launcherIcon("chat-circle");
 export const ChatCircleDotsIcon = launcherIcon("chat-circle-dots");
+export const FeedbackIcon = launcherIcon("chat-text", "outline");
 export const CheckIcon = launcherIcon("check");
 export const ChecksIcon = launcherIcon("checks");
 export const CircleNotchIcon = launcherIcon("circle-notch");

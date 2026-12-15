@@ -83,14 +83,20 @@ export class SqliteCosmeticsStore {
       UNION SELECT cape_id FROM owned_capes_v2 WHERE player_uuid=?) ORDER BY c.name`).all(player);
   }
   async locker(player) {
-    return this.db.prepare(`SELECT c.*,pc.partner_id,pc.partner_name FROM capes c JOIN owned_capes_v2 o ON o.cape_id=c.id
+    return this.db.prepare(`SELECT c.*,pc.partner_id,pc.partner_name,p.public_id AS public_creator,
+      json_extract(p.profile,'$.displayName') AS creator_name,json_extract(p.profile,'$.brand') AS creator_brand FROM capes c JOIN owned_capes_v2 o ON o.cape_id=c.id
       LEFT JOIN cape_partner_credits pc ON pc.revision_id=c.current_revision
+      LEFT JOIN partner_approved_revisions r ON r.revision_id=c.current_revision AND r.cape_id=c.id
+      LEFT JOIN live_partner_profiles p ON p.account_id=r.account_id
       WHERE o.player_uuid=? ORDER BY c.name`).all(player);
   }
   async shop(player=null) {
-    return this.db.prepare(`SELECT c.*,pc.partner_id,pc.partner_name,EXISTS(SELECT 1 FROM owned_capes_v2 WHERE cape_id=c.id AND player_uuid=?) AS owned
+    return this.db.prepare(`SELECT c.*,pc.partner_id,pc.partner_name,p.public_id AS public_creator,
+      json_extract(p.profile,'$.displayName') AS creator_name,json_extract(p.profile,'$.brand') AS creator_brand,EXISTS(SELECT 1 FROM owned_capes_v2 WHERE cape_id=c.id AND player_uuid=?) AS owned
       FROM capes c JOIN shop_capes_v2 s ON s.cape_id=c.id
       LEFT JOIN cape_partner_credits pc ON pc.revision_id=c.current_revision
+      LEFT JOIN partner_approved_revisions r ON r.revision_id=c.current_revision AND r.cape_id=c.id
+      LEFT JOIN live_partner_profiles p ON p.account_id=r.account_id
       ORDER BY c.name`).all(player);
   }
   shopSettings(id) {
@@ -145,16 +151,13 @@ export class SqliteCosmeticsStore {
   createCustomCode(capeId, revision, value, maxUses) {
     if (typeof value !== 'string' || !/^[a-z0-9]{1,32}$/i.test(value) || /^BLM[a-f0-9]{24}$/i.test(value) ||
         !Number.isSafeInteger(maxUses) || maxUses < 1 || maxUses > 1_000_000) throw new ApiError(400,'invalid_custom_code');
-    const code=value.toUpperCase(), codeHash=digest(code);
+    // A label is never a bearer secret. Domain separation also prevents
+    // previously issued user-chosen codes from authorizing new claims.
+    const code='DC'+randomBytes(12).toString('hex').toUpperCase();
+    const codeHash=digest('issued:'+code);
     return this.transaction(()=>{
       const cape=this.db.prepare('SELECT current_revision,published FROM capes WHERE id=?').get(capeId);
       if (!cape?.published || cape.current_revision!==revision) throw new ApiError(409,'Cape changed. Reopen it before creating a code.');
-      const existing=this.db.prepare('SELECT * FROM custom_cape_codes WHERE code_hash=?').get(codeHash);
-      if(existing) {
-        if(existing.cape_id===capeId && existing.max_uses===maxUses && !existing.revoked_at)
-          return {id:existing.id,code,maxUses,usedCount:existing.used_count,createdAt:existing.created_at};
-        throw new ApiError(409,'Code is already in use');
-      }
       if(this.db.prepare('SELECT COUNT(*) n FROM custom_cape_codes WHERE cape_id=? AND revoked_at IS NULL AND used_count<max_uses').get(capeId).n>=200)
         throw new ApiError(409,'Active code limit reached');
       const id=randomUUID(),createdAt=this.now();
@@ -188,11 +191,11 @@ export class SqliteCosmeticsStore {
     if(typeof value!=='string'||value.length>80)throw new ApiError(400,'invalid_code');
     const code=value.toUpperCase().replace(/[\s-]/g,'');
     if(!/^BLM[A-F0-9]{24}$/.test(code)){
-      if(!/^[a-z0-9]{1,32}$/i.test(value))throw new ApiError(400,'invalid_code');
+      if(!/^DC[A-F0-9]{24}$/.test(code))throw new ApiError(400,'invalid_code');
       return this.transaction(()=>{
         this.assertLinkedPlayer(player,account);
         const entry=this.db.prepare(`SELECT k.*,c.name,c.published FROM custom_cape_codes k
-          JOIN capes c ON c.id=k.cape_id WHERE k.code_hash=?`).get(digest(code));
+          JOIN capes c ON c.id=k.cape_id WHERE k.code_hash=?`).get(digest('issued:'+code));
         if(!entry?.published)throw new ApiError(400,'code_unavailable');
         const previous=this.db.prepare('SELECT code_id FROM custom_cape_redemptions WHERE cape_id=? AND player_uuid=?').get(entry.cape_id,player);
         const owns=this.db.prepare('SELECT 1 FROM owned_capes_v2 WHERE cape_id=? AND player_uuid=?').get(entry.cape_id,player);
@@ -271,8 +274,22 @@ export class SqliteCosmeticsStore {
     this.transaction(() => {
       this.assertLinkedPlayer(player,account);
       if (cape && !this.db.prepare('SELECT 1 FROM owned_capes_v2 WHERE cape_id=? AND player_uuid=?').get(cape,player)) this.grantListed(player,cape);
-      this.db.prepare('INSERT INTO players(uuid,cape_id) VALUES(?,?) ON CONFLICT(uuid) DO UPDATE SET cape_id=excluded.cape_id').run(player,cape);
+      this.writeEquippedCape(player,cape);
     });
+  }
+  async equipOwnedRevision(player, cape, revision) {
+    this.transaction(() => {
+      if (cape !== null) {
+        const current = this.db.prepare('SELECT current_revision FROM capes WHERE id=? AND published=1').get(cape);
+        if (!current || current.current_revision !== revision) throw new ApiError(409,'cape_revision_changed');
+        if (!this.db.prepare('SELECT 1 FROM owned_capes_v2 WHERE cape_id=? AND player_uuid=?').get(cape,player))
+          throw new ApiError(403,'cape_not_owned');
+      }
+      this.writeEquippedCape(player,cape);
+    });
+  }
+  writeEquippedCape(player,cape) {
+    this.db.prepare('INSERT INTO players(uuid,cape_id) VALUES(?,?) ON CONFLICT(uuid) DO UPDATE SET cape_id=excluded.cape_id').run(player,cape);
   }
   async players(ids) { return ids.map(id => this.db.prepare('SELECT * FROM players WHERE uuid=?').get(id)).filter(Boolean).map(p=>({...p,badge_visible:!!p.badge_visible})); }
   async badge(player, visible) { this.db.prepare('INSERT INTO players(uuid,badge_visible) VALUES(?,?) ON CONFLICT(uuid) DO UPDATE SET badge_visible=excluded.badge_visible').run(player,visible?1:0); }

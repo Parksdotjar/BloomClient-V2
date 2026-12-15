@@ -130,12 +130,52 @@
 .creation-steps li { display: flex; align-items: center; gap: 9px; font-size: 13px; color: var(--muted); }
 .creation-steps [aria-current] { color: var(--text); font-weight: 650; }
 .creation-header h1:focus { outline: none; }
-.creation-source,.creation-review,.creation-file-setup { max-width: 640px; padding: 18px 0; }
-.creation-source h2,.creation-review h2,.creation-file-setup h2 { margin-bottom: 14px; }
-.creation-source button { display: grid; grid-template-columns: 22px 1fr 16px; align-items: center; gap: 14px; width: 100%; min-height: 54px; padding: 8px 10px; background: transparent; border: 0; border-bottom: 1px solid var(--creation-rule); color: var(--text); text-align: start; font: 500 16px/1.35 var(--interface-font, "Segoe UI"),system-ui,sans-serif; }
-.creation-source button:hover:enabled { background: var(--desktop-selection); }
-.creation-source button > svg { width: 21px; height: 21px; }
-.creation-source button > svg:last-child { width: 15px; color: var(--muted); }
+.creation-review,.creation-file-setup { max-width: 640px; padding: 18px 0; }
+.creation-review h2,.creation-file-setup h2 { margin-bottom: 14px; }
+.creation-workspace:has(> .creation-source) {
+  max-width: none;
+  min-height: calc(100dvh - var(--desktop-title-height) - var(--desktop-trailing-edge) - var(--workspace-top) - 30px);
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
+}
+.creation-workspace:has(> .creation-source) .creation-header { border: 0; padding: 0; }
+.creation-workspace:has(> .creation-source) h1 { font-size: 19px; letter-spacing: -.015em; }
+.creation-source {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(36px, 7dvh, 76px);
+  padding: 24px 12px clamp(42px, 9dvh, 96px);
+  text-align: center;
+}
+.optimized-start { display: grid; justify-items: center; gap: 20px; width: min(100%, 540px); }
+.optimized-start .creation-pack-art { width: clamp(100px, 15dvh, 148px); height: auto; aspect-ratio: 1; border-radius: 14%; }
+.optimized-copy { min-width: 0; }
+.optimized-copy h2 { font-size: clamp(24px, 4.6cqi, 34px); line-height: 1.18; letter-spacing: -.025em; }
+.optimized-copy .optimized-meta { color: var(--muted); font-size: 15px; line-height: 1.45; margin-top: 8px; }
+.optimized-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
+.creation-workspace .optimized-actions .creation-button { min-height: 46px; padding-inline: 18px; font-size: 15px; border-radius: 9px; }
+.creation-workspace .optimized-actions .creation-button:first-child {
+  min-width: min(210px, 100%); background: var(--accent); color: var(--theme-on-accent, #111);
+  border-color: transparent; font-weight: 650; font-size: 16px;
+}
+.creation-workspace .optimized-actions .creation-button:first-child:hover:enabled { background: color-mix(in srgb, var(--accent) 90%, var(--text)); }
+.optimized-copy .creation-notice { justify-content: center; overflow-wrap: anywhere; }
+.creation-alternatives { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: min(100%, 650px); gap: 8px; }
+.creation-alternatives button {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  padding: 13px 4px; border: 0; border-radius: 10px; background: transparent;
+  color: var(--text); font: 500 14px/1.35 var(--interface-font, "Segoe UI"),system-ui,sans-serif;
+}
+.creation-alternatives button > svg { width: 22px; height: 22px; }
+.creation-alternatives button:hover:enabled { background: var(--desktop-selection); }
+@container (max-width: 540px) {
+  .creation-alternatives { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .creation-source { padding-inline: 0; gap: 24px; }
+}
 .modrinth-brand { width: 22px; height: 22px; background: currentColor; mask: url("/modrinth-mark.svg") center / contain no-repeat; }
 .creation-file-setup p { color: var(--muted); font-size: 14px; margin-block: 0 16px; }
 .creation-file-setup .creation-file { margin-bottom: 12px; }
@@ -144,3 +184,41 @@
 .creation-review dt { color: var(--muted); }
 .creation-review dd { margin: 0; overflow-wrap: anywhere; }
 .creation-footer { display: flex; justify-content: space-between; gap: 16px; padding-block: 18px; }
+
+/* The top action stays put. Both panes keep their own scroll position. */
+.desktop-context-body:has(> .instance-navigation) { overflow: clip; }
+.desktop-redesign .instance-navigation { display: flex; flex-direction: column; height: 100%; }
+.instance-navigation > .desktop-create { flex: 0 0 36px; }
+.instance-sidebar-track {
+  display: grid;
+  grid-template-columns: 100% 100%;
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+.instance-sidebar-track[data-creating] { transform: translateX(-100%); }
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-animations="on"]:not([data-performance="ultra"]) .instance-sidebar-track {
+    transition: transform 280ms cubic-bezier(.2,.72,.22,1);
+  }
+}
+.instance-sidebar-library, .instance-sidebar-sources {
+  min-width: 0;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.instance-sidebar-library { display: flex; flex-direction: column; }
+.instance-sidebar-sources { display: flex; flex-direction: column; gap: 4px; padding-top: 14px; }
+.instance-sidebar-sources button {
+  display: flex; align-items: center; gap: 9px; flex: none;
+  min-height: 40px; padding: 8px 9px; border: 0; border-radius: 7px;
+  background: transparent; color: var(--text); text-align: start;
+  font: 500 14px/1.3 var(--interface-font, "Segoe UI"), system-ui, sans-serif;
+}
+.instance-sidebar-sources button:hover:enabled { background: var(--desktop-selection); }
+.instance-sidebar-sources button:focus-visible, .instance-navigation > .desktop-create:focus-visible {
+  outline: 2px solid var(--muted); outline-offset: -2px;
+}
+.instance-sidebar-sources :is(svg, .modrinth-brand) { flex: none; width: 18px; height: 18px; }
+.instance-sidebar-sources button span:last-child { overflow-wrap: anywhere; }

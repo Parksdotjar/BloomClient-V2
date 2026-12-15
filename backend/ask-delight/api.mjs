@@ -1,8 +1,9 @@
+import { generateOrefall, ceilings } from "./orefall.mjs";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import { clientIp } from "../client-ip.mjs";
-import { MODEL, inputLimit, INPUT_LIMIT, OUTPUT_LIMIT, INPUT_PRICE, OUTPUT_PRICE, validateInput, retrieve, validateResult, openAi, mock } from "./provider.mjs";
+import { MODEL, outputBudget, inputLimit, INPUT_LIMIT, OUTPUT_LIMIT, INPUT_PRICE, OUTPUT_PRICE, validateInput, retrieve, validateResult, openAi, mock } from "./provider.mjs";
 
 const prefix = "/v1/social/ask-delight/";
 const DAY = 86_400_000;
@@ -25,7 +26,7 @@ async function readInput(request) {
   let size = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
-    if (size > 12_000 + 49152) { request.resume(); throw new Error("request_too_large"); }
+    if (size > 24_000 + 49152) { request.resume(); throw new Error("request_too_large"); }
     chunks.push(chunk);
   }
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -42,7 +43,7 @@ export function createAskDelight({ authenticate, env = process.env, clock = Date
   const mode = env.ASK_DELIGHT_PROVIDER;
   const credit = Number(env.ASK_DELIGHT_AVAILABLE_CREDIT_USD);
   const verified = Date.parse(env.ASK_DELIGHT_PRICING_VERIFIED_AT);
-  const provider = mode === "mock" ? mockProvider : (data, entries) => openAi(env.ASK_DELIGHT_OPENAI_KEY, data, entries);
+  const provider = mode === "mock" ? mockProvider : (data, entries, emit) => openAi(env.ASK_DELIGHT_OPENAI_KEY, data, entries, emit);
   const limit = (value, ceiling) => value === undefined ? ceiling
     : Math.max(0, Math.min(ceiling, Math.floor(Number(value) * 1e9) || 0));
   const caps = { daily: limit(env.ASK_DELIGHT_DAILY_USD, 1e9), monthly: limit(env.ASK_DELIGHT_MONTHLY_USD, 10e9) };
@@ -92,7 +93,7 @@ export function createAskDelight({ authenticate, env = process.env, clock = Date
       WHERE started >= ? OR settled >= ? OR (settled IS NULL AND started >= ?)`).get(since, since, since - LEASE).total;
   }
 
-  function usage(account, now, reservation = RESERVE) {
+  function usage(account, now, reservation = mode === "openai" ? inputLimit({}, [], true) * INPUT_PRICE + OUTPUT_LIMIT * OUTPUT_PRICE : RESERVE) {
     const { day, month, dailyReset, monthlyReset } = windows(now);
     // Earlier builds charged each dispatch as one tenth of the daily allowance.
     const used = since => db.prepare(`SELECT COALESCE(SUM(COALESCE(p.points, 10)),0) AS n
@@ -107,7 +108,7 @@ export function createAskDelight({ authenticate, env = process.env, clock = Date
     else if (dailyRemaining === 0) blocking = "daily";
     else if (spend(day) + reservation > caps.daily || spend(month) + reservation > caps.monthly
         || (mode === "openai" && spend(verified) + reservation > Math.floor(credit * 1e9))) blocking = "budget";
-    return { dailyLimit: DAILY_POINTS, monthlyLimit: MONTHLY_POINTS, dailyRemaining, monthlyRemaining, dailyReset, monthlyReset, serverTime: now, blocking, mode: mode === "mock" ? "mock" : "ai" };
+    return { conversationV2: true, dailyLimit: DAILY_POINTS, monthlyLimit: MONTHLY_POINTS, dailyRemaining, monthlyRemaining, dailyReset, monthlyReset, serverTime: now, blocking, mode: mode === "mock" ? "mock" : "ai" };
   }
 
   function reserve(account, id, ip, now, reservation) {
@@ -142,6 +143,44 @@ export function createAskDelight({ authenticate, env = process.env, clock = Date
   }
 
   return {
+    // One reservation per six-hour UTC slot across players and service replicas.
+    // Charge the shared budget, never a player's chat allowance.
+    async orefall(topics) {
+      const now=clock();
+      if (mode!=="openai" || env.ORE_FALL_AI_ENABLED!=="true" || !db || !enabled(now)) return [];
+      const id=String(Math.floor(now / (6*3600000)));
+      const account="service:orefall";
+      const held=ceilings.input*INPUT_PRICE + ceilings.output*OUTPUT_PRICE;
+      if (reserve(account,id,account,now,held)) return [];
+      let cost=held, outcome="ambiguous", batch=[];
+      try {
+        const result=await generateOrefall(env.ASK_DELIGHT_OPENAI_KEY,topics);
+        cost=result.input*INPUT_PRICE+result.output*OUTPUT_PRICE;
+        if (result.input>ceilings.input || result.output>ceilings.output || cost>held) {
+          db.prepare("INSERT OR IGNORE INTO ask_pauses VALUES('provider_usage_exceeded')").run();
+          outcome="usage_exceeded";
+        } else {
+          batch=result.batch;
+          outcome=batch.length?"orefall":"invalid_batch";
+        }
+      } finally {
+        db.prepare("UPDATE ask_attempts SET settled=?,cost=?,outcome=? WHERE account=? AND request_id=? AND settled IS NULL")
+          .run(clock(),cost,outcome,account,id);
+      }
+      return batch;
+    },
+    purgeAccounts(ids) {
+      if (!db && env.ASK_DELIGHT_DB_PATH) throw new Error('ask_storage_unavailable');
+      if (!db) return;
+      db.exec('PRAGMA main.secure_delete=ON; BEGIN IMMEDIATE');
+      try {
+        for (const id of ids) for (const table of ['ask_attempts','ask_usage_points','ask_daily_credits']) {
+          db.prepare('DELETE FROM '+table+' WHERE account=?').run(id);
+        }
+        db.exec('COMMIT');
+      } catch(error) { db.exec('ROLLBACK'); throw error; }
+      db.exec('PRAGMA main.wal_checkpoint(TRUNCATE)');
+    },
     report(now = clock()) {
       if (!db) return null;
       const { day, month } = windows(now);
@@ -171,22 +210,31 @@ export function createAskDelight({ authenticate, env = process.env, clock = Date
             return true;
           }
           const ip = createHash("sha256").update(clientIp(request)).digest("hex");
-          const ceiling = inputLimit(input.context);
-          const reservation = ceiling * INPUT_PRICE + OUTPUT_LIMIT * OUTPUT_PRICE;
+          const ceiling = inputLimit(input.context, input.recent, live);
+          const outputLimit = live ? outputBudget(input.question, input.context) : OUTPUT_LIMIT;
+          const reservation = ceiling * INPUT_PRICE + outputLimit * OUTPUT_PRICE;
           const error = db ? reserve(account, input.id, ip, now, reservation) : "paused";
           if (error) { send(response, 429, { error, usage: usage(account, clock()) }); return true; }
+          const streaming = request.headers.accept === "application/x-ndjson";
+          if (streaming) {
+            response.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no" });
+            response.flushHeaders();
+          }
+          const emit = delta => {
+            if (!response.destroyed) response.write(JSON.stringify({ delta }) + "\n");
+          };
           let result = null;
           let cost = reservation;
           let outcome = "ambiguous";
           try {
-            const output = await provider(input, entries);
+            const output = await provider(input, entries, streaming ? emit : undefined);
             result = validateResult(output.result, entries, live);
             const { input: inputUsed, output: outputUsed } = output.usage ?? {};
             if (Number.isInteger(inputUsed) && inputUsed >= 0 && Number.isInteger(outputUsed) && outputUsed >= 0) {
               cost = inputUsed * INPUT_PRICE + outputUsed * OUTPUT_PRICE;
               outcome = result ? "answered" : "unavailable";
             }
-            if (inputUsed > ceiling || outputUsed > OUTPUT_LIMIT || cost > reservation) {
+            if (inputUsed > ceiling || outputUsed > outputLimit || cost > reservation) {
               db.prepare("INSERT OR IGNORE INTO ask_pauses VALUES('provider_usage_exceeded')").run();
               log.error("[Ask Delight] provider usage exceeded token ceilings; dispatch paused");
               result = null;
@@ -204,11 +252,14 @@ export function createAskDelight({ authenticate, env = process.env, clock = Date
             db.exec("ROLLBACK");
             throw error;
           }
-          send(response, result ? 200 : 503, { ...(result ? { result } : { error: "provider_unavailable" }), usage: usage(account, clock()) });
+          const reply = { ...(result ? { result } : { error: "provider_unavailable" }), usage: usage(account, clock()) };
+          if (streaming) response.end(JSON.stringify({ final: reply }) + "\n");
+          else send(response, result ? 200 : 503, reply);
         } else send(response, 404, { error: "not_found" });
       } catch {
         log.error("[Ask Delight] request failed closed");
         if (!response.headersSent) send(response, 503, { error: "paused" });
+        else response.end();
       }
       return true;
     },

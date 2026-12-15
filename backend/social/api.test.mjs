@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import {createServer} from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -41,11 +42,11 @@ const auth = { api: {
   listUserAccounts: async () => [{ providerId: "google" }],
 } };
 
-const call = async (api, { method = "GET", path: requestPath, body, token } = {}) => {
+const call = async (api, { method = "GET", path: requestPath, body, token, origin = "https://bloomclient.org" } = {}) => {
   const request = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]);
   request.method = method;
   request.url = requestPath;
-  request.headers = { ...(token ? { authorization: `Bearer ${token}` } : {}), "content-type": "application/json", origin: "https://bloomclient.org" };
+  request.headers = { ...(token ? { authorization: `Bearer ${token}` } : {}), "content-type": "application/json", origin };
   const chunks = [];
   const response = {
     statusCode: 200,
@@ -62,7 +63,6 @@ const call = async (api, { method = "GET", path: requestPath, body, token } = {}
 const authorize = async (api, accountId, deviceId, {
   identity = enrollmentIdentity(),
   proofSigner = identity,
-  legacy = false,
   approval,
   expectedStatus = 200,
 } = {}) => {
@@ -89,7 +89,7 @@ const authorize = async (api, accountId, deviceId, {
   const deviceProof = sign(proofSigner, deviceProofMessage("native", ready.body.profile, code, deviceId, identity));
   const exchange = await call(api, { method: "POST", path: "/v1/social/native/exchange", body: {
     code, verifier, deviceId, deviceName: "Test", curve25519Key: identity.curve25519Key,
-    ed25519Key: identity.ed25519Key, ...(legacy ? {} : {deviceProof}), ...(approval ? { deviceApproval: approval } : {}),
+    ed25519Key: identity.ed25519Key, deviceProof, ...(approval ? { deviceApproval: approval } : {}),
   } });
   assert.equal(exchange.status, expectedStatus);
   return { ...exchange.body, authorization: { challenge, state, code, verifier, deviceId, identity } };
@@ -99,6 +99,35 @@ const prekeys = (prefix, count) => Array.from({ length: count }, (_, index) => (
   id: `${prefix}-${index}`,
   key: `one-time-key-${prefix}-${index}-material-123456789`,
 }));
+
+test("Microsoft-only accounts retain their provider through native approval and profile refresh from a trusted website origin", async t => {
+  const directory = temporary();
+  const accountDatabase = new DatabaseSync(":memory:");
+  accountDatabase.exec("CREATE TABLE user(id TEXT PRIMARY KEY, name TEXT, image TEXT); CREATE TABLE account(userId TEXT, providerId TEXT, createdAt INTEGER);");
+  accountDatabase.prepare("INSERT INTO user VALUES (?,?,NULL)").run("microsoft-user", "Test Player");
+  accountDatabase.prepare("INSERT INTO account VALUES (?,?,?)").run("microsoft-user", "microsoft", 1);
+  const origin = "https://bloomclient.org";
+  const alias = "https://launcher.delight.test";
+  const api = createSocialApi({ siteOrigin: origin, siteOrigins: [origin, alias], database: accountDatabase, env: { BLOOM_SOCIAL_DATA_DIR: directory },
+    auth: { api: { getSession: async () => ({user:{id:"microsoft-user",name:"Test Player"}}), listUserAccounts: async () => [{providerId:"microsoft"}] } } });
+  t.after(() => { api.database.close(); accountDatabase.close(); fs.rmSync(directory,{recursive:true,force:true}); });
+  const challenge = crypto.randomBytes(32).toString("base64url");
+  const body = { challenge, state:crypto.randomBytes(32).toString("base64url") };
+  for (const action of ["approve", "cancel"]) {
+    const path = "/v1/social/native/" + action;
+    assert.equal((await call(api,{method:"POST", path, origin:"https://unknown.test", body})).status,403);
+    assert.equal((await call(api,{method:"POST", path, origin:alias, body})).status,200);
+    if (action === "approve") {
+      const row = api.database.prepare("SELECT id,provider FROM social_users WHERE account_user_id=?").get("microsoft-user");
+      assert.equal(row.provider,"microsoft");
+      const session = await authorize(api,"microsoft-user",crypto.randomUUID());
+      api.database.prepare("UPDATE social_users SET provider=NULL WHERE id=?").run(row.id);
+      assert.equal((await call(api,{path:"/v1/social/me",token:session.accessToken})).body.user.provider,"microsoft");
+      assert.equal(api.database.prepare("SELECT provider FROM social_users WHERE id=?").get(row.id).provider,"microsoft");
+    }
+    body.state = crypto.randomBytes(32).toString("base64url");
+  }
+});
 
 test("native PKCE codes are single-use and create a credentialed social device", async (t) => {
   const directory = temporary();
@@ -208,24 +237,6 @@ test("native approval supports cancellation and legacy loopback clients", async 
   assert.match(callback.searchParams.get("profile"), /^[0-9a-f-]{36}$/i);
 });
 
-test("older website clients can enroll, renew, and rekey their own devices through PKCE", async (t) => {
-  const directory = temporary();
-  const api = createSocialApi({ auth, siteOrigin: "https://bloomclient.org", env: { BLOOM_SOCIAL_DATA_DIR: directory } });
-  t.after(() => { api.database.close(); fs.rmSync(directory, { recursive: true, force: true }); });
-  const first = await authorize(api, "account-a", crypto.randomUUID(), {legacy: true});
-  const secondId = crypto.randomUUID();
-  const second = await authorize(api, "account-a", secondId, {legacy: true});
-  assert.equal(second.user.id, first.user.id);
-  const foreign = await authorize(api, "account-b", secondId, {legacy: true, expectedStatus: 409});
-  assert.equal(foreign.error, "device_belongs_to_another_account");
-  api.database.prepare("UPDATE social_devices SET revoked_at=1 WHERE id=?").run(secondId);
-  const returned = await authorize(api, "account-a", secondId, {legacy: true, identity: second.authorization.identity});
-  assert.equal((await call(api, {path: "/v1/social/me", token: returned.accessToken})).status, 200);
-  const rekeyed = await authorize(api, "account-a", secondId, {legacy: true});
-  assert.equal((await call(api, {path: "/v1/social/me", token: returned.accessToken})).status, 401);
-  assert.equal((await call(api, {path: "/v1/social/me", token: rekeyed.accessToken})).status, 200);
-});
-
 test("device enrollment requires private-key possession and existing-device approval", async (t) => {
   const directory = temporary();
   const api = createSocialApi({ auth, siteOrigin: "https://bloomclient.org", env: { BLOOM_SOCIAL_DATA_DIR: directory } });
@@ -256,8 +267,6 @@ test("device enrollment requires private-key possession and existing-device appr
   };
   const approved = await authorize(api, "account-a", additionalId, { identity: additionalIdentity, approval });
   assert.equal(approved.user.id, first.user.id);
-  const returning = await authorize(api, "account-a", additionalId, { identity: additionalIdentity });
-  assert.equal(returning.user.id, first.user.id);
   assert.deepEqual({...api.database.prepare("SELECT approved_by_device_id, approval_signature FROM social_devices WHERE id = ?").get(additionalId)}, {
     approved_by_device_id: first.authorization.deviceId,
     approval_signature: approval.signature,
@@ -726,6 +735,18 @@ test("instance invites are idempotent, friend-scoped, and claimed exactly once",
   api.purgeExpiredData(true);
   assert.equal(api.packClaimAccepted(secureCode, karsten.user.id, grant.claimHash), true);
   assert.equal(api.database.prepare("SELECT icon_data_url IS NULL AND icon_artwork_id IS NULL artwork_reclaimed FROM social_instance_invites WHERE id = ?").get(secureInvite.body.invites[0].id).artwork_reclaimed, 1);
+  const pendingCode = "CD".repeat(32);
+  const pending = await call(api, { method: "POST", path: "/v1/social/instance-invites", token: parks.accessToken, body: {
+    ...declineRequest, requestKey: "synced-before-unfriend", invites: [{ recipientId: karsten.user.id, shareCode: pendingCode, role: "member" }],
+  } });
+  assert.equal(pending.status, 201);
+  const pendingPath = `/v1/social/instance-invites/${pending.body.invites[0].id}`;
+  const pendingClaim = await call(api, { method: "POST", path: `${pendingPath}/claim`, token: karsten.accessToken });
+  assert.equal(pendingClaim.status, 200);
+  assert.equal((await call(api, { method: "DELETE", path: `/v1/social/friends/${karsten.user.id}`, token: parks.accessToken })).status, 204);
+  assert.equal(api.authorizePackClaim(recipient, pendingCode, pendingClaim.body.claimToken), null);
+  assert.ok(closedCodes.includes(pendingCode));
+  assert.equal(api.packClaimAccepted(secureCode, karsten.user.id, grant.claimHash), true);
 });
 
 test("instance invite storage deduplicates artwork, enforces quotas, and reclaims terminal rows", async (t) => {
@@ -844,21 +865,220 @@ test("group chats cap membership, require friendships, and deliver only to membe
   assert.equal(removed.status, 200);
   assert.equal(removed.body.group.members.length, 2);
   assert.equal((await call(api, { path: "/v1/social/groups", token: alex.accessToken })).body.groups.length, 0);
+  const close = { method: "DELETE", path: `/v1/social/groups/${groupId}/members/${parks.user.id}`, token: parks.accessToken };
+  assert.equal((await call(api, close)).status, 403);
+  assert.equal((await call(api, { method: "DELETE", path: `/v1/social/groups/${groupId}/members/${karsten.user.id}`, token: karsten.accessToken })).status, 200);
+  assert.equal((await call(api, close)).status, 200);
+  assert.equal(api.database.prepare("SELECT COUNT(*) n FROM social_groups WHERE id=?").get(groupId).n, 0);
+});
+
+test("game sessions share the Minecraft Friends graph without enrolling a messaging device", async t => {
+  const directory = temporary();
+  const ids = { MenuOne: crypto.randomUUID(), MenuTwo: crypto.randomUUID() };
+  const api = createSocialApi({auth, siteOrigin:"https://bloomclient.org", env:{BLOOM_SOCIAL_DATA_DIR:directory},
+    verifyPlayerProof: async name => ({id:ids[name].replaceAll("-",""),name})});
+  t.after(() => { api.database.close(); fs.rmSync(directory,{recursive:true,force:true}); });
+  const request = (method, suffix, token, body) => call(api,{method,path:"/v1/social/"+suffix,token,body});
+  async function challenge(name, route = "game/challenge") {
+    const result = await request("POST", route, null, {profileId:ids[name]});
+    assert.equal(result.status,201);
+    return result.body.serverId;
+  }
+  const logIn = async (name, serverId = null) => request("POST","game/session",null,
+    {profileName:name, serverId:serverId ?? await challenge(name)});
+
+  // An existing launcher installation keeps its encrypted device and full session.
+  const identity = enrollmentIdentity(), deviceId = crypto.randomUUID();
+  const proof = await challenge("MenuOne","native/player/challenge");
+  const launcher = await request("POST","native/player",null,{serverId:proof,profileName:"MenuOne",deviceId,
+    curve25519Key:identity.curve25519Key,ed25519Key:identity.ed25519Key,
+    deviceProof:sign(identity,deviceProofMessage("player",ids.MenuOne,proof,deviceId,identity))});
+  assert.equal(launcher.status,200);
+  const devices = () => api.database.prepare("SELECT * FROM social_devices ORDER BY id").all();
+  const original = devices();
+  const serverId = await challenge("MenuOne");
+  const alice = await logIn("MenuOne",serverId), bob = await logIn("MenuTwo");
+  assert.equal(alice.status,201);
+  assert.equal(bob.status,201);
+  assert.equal(alice.body.user.id,launcher.body.user.id);
+  assert.equal(alice.body.refreshToken,undefined);
+  assert.deepEqual(devices(),original);
+  assert.equal((await logIn("MenuOne",serverId)).status,401);
+  assert.equal((await logIn("MenuOne",await challenge("MenuOne","native/player/challenge"))).status,401);
+  assert.equal((await logIn("MenuTwo",await challenge("MenuOne"))).status,401);
+  const first = alice.body.accessToken, second = bob.body.accessToken;
+  assert.equal((await request("POST","friend-requests",first,{username:"MenuTwo"})).status,201);
+  assert.equal((await request("GET","friend-requests",second)).body.incoming[0].id,ids.MenuOne);
+  const accepted = await request("POST",`friend-requests/${ids.MenuOne}/accept`,second);
+  assert.equal(accepted.status,200);
+  assert.equal(accepted.body.conversationId,undefined);
+  const roster = (await request("GET","friends",first)).body.friends;
+  assert.equal(roster[0].id,ids.MenuTwo);
+  assert.equal(roster[0].online,true);
+  assert.equal((await request("GET","friends",launcher.body.accessToken)).body.friends[0].id,ids.MenuTwo);
+  assert.equal((await request("GET","conversations",launcher.body.accessToken)).body.conversations[0].friend.id,ids.MenuTwo);
+  // The launcher's existing End party command and scoped game commands operate on one authority.
+  const server = createServer((req,res) => {
+    const url = new URL(req.url,"http://127.0.0.1");
+    api.handle(req,res,url.pathname,url).catch(() => { res.writeHead(500); res.end(); });
+  });
+  await new Promise((resolve,reject) => server.once("error",reject).listen(0,"127.0.0.1",resolve));
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+  async function partyRequest(token, body) {
+    const reply = await fetch("http://127.0.0.1:"+server.address().port+"/v1/social/party", {
+      method:body ? "POST" : "GET", redirect:"error", headers: {authorization:"Bearer "+token,
+        origin:"https://bloomclient.org","content-type":"application/json"}, body:body ? JSON.stringify(body) : undefined
+    });
+    return {status:reply.status,body:await reply.json()};
+  }
+  const legacy = launcher.body.accessToken;
+  const created = await partyRequest(legacy,{action:"create"});
+  assert.equal(created.status,200);
+  assert.equal(created.body.self,ids.MenuOne);
+  const partyId = created.body.party.id;
+  const membershipId = created.body.party.members[0].membershipId;
+  const intent = (action, fields) => ({protocol:2,action,requestId:crypto.randomUUID(),issuedAt:Date.now(),...fields});
+  const invite = intent("invite",{partyId,membershipId,friendId:ids.MenuTwo});
+  assert.equal((await partyRequest(first,invite)).status,200);
+  for (let i=0;i<62;i++) assert.equal((await partyRequest(first,invite)).body.command.replayed,true);
+  const inbox = await partyRequest(second);
+  assert.equal(inbox.body.self,ids.MenuTwo);
+  const accept = intent("accept",{partyId,inviteId:inbox.body.invites[0].inviteId});
+  const joined = await partyRequest(second,accept);
+  assert.equal(joined.status,200);
+  assert.deepEqual((await partyRequest(legacy)).body.party.members,joined.body.party.members);
+  assert.equal((await partyRequest(first)).body.party.revision,joined.body.party.revision);
+  assert.equal((await partyRequest(legacy,{action:"leave",partyId})).status,200);
+  const repeated = await partyRequest(second,accept);
+  assert.equal(repeated.status,200);
+  assert.equal(repeated.body.command.replayed,true);
+  assert.equal(repeated.body.party,undefined);
+  const nextParty = (await partyRequest(first,intent("create",{}))).body.party;
+  const hostStay = {partyId:nextParty.id,membershipId:nextParty.members[0].membershipId};
+  async function refriend() {
+    assert.equal((await request("POST","friend-requests",first,{username:"MenuTwo"})).status,201);
+    assert.equal((await request("POST",`friend-requests/${ids.MenuOne}/accept`,second)).status,200);
+  }
+  for (const [actor,other] of [[first,ids.MenuTwo],[second,ids.MenuOne]]) {
+    const sent = (await partyRequest(first,intent("invite",{...hostStay,friendId:ids.MenuTwo}))).body.party;
+    const prior = (await partyRequest(second)).body.invites[0];
+    assert.equal((await request("DELETE","friends/"+other,actor)).status,204);
+    await refriend();
+    const refreshed = (await partyRequest(legacy)).body.party;
+    assert.equal(refreshed.revision,sent.revision+1);
+    assert.deepEqual(refreshed.invited,[]);
+    assert.deepEqual((await partyRequest(second)).body.invites,[]);
+    assert.equal((await partyRequest(second,intent("accept",{partyId:prior.id,inviteId:prior.inviteId}))).body.code,"invite_changed");
+  }
+  await partyRequest(first,intent("invite",{...hostStay,friendId:ids.MenuTwo}));
+  const pending = (await partyRequest(second)).body.invites[0];
+  const partyBefore = (await partyRequest(second,intent("accept",{partyId:pending.id,inviteId:pending.inviteId}))).body.party;
+  assert.equal((await request("DELETE","friends/"+ids.MenuOne,second)).status,204);
+  assert.deepEqual((await partyRequest(legacy)).body.party,partyBefore);
+  await refriend();
+  assert.equal((await partyRequest(legacy,{action:"leave",partyId:nextParty.id})).status,200);
+  for (const [method,path] of [["GET","conversations"],["GET","envelopes"],["POST","envelopes"],
+    ["GET","groups"],["GET","group-envelopes"],["GET","prekeys"],["PUT","prekeys"],
+    ["GET",`users/${ids.MenuTwo}/devices`],["GET","changes"],["POST","me/link-code"],
+    ["POST","native/exchange"],["GET","instance-invites"],["GET","future-private-route"]]) {
+    assert.equal((await request(method,path,first)).status,403,path);
+  }
+  assert.equal((await request("GET","prekeys",launcher.body.accessToken)).status,200);
+  assert.equal(api.partnerIdentity({headers:{authorization:"Bearer "+first}}),null);
+  assert.equal((await request("POST","game/logout",first)).status,200);
+  assert.equal((await request("GET","friends",first)).status,401);
+  api.database.prepare("UPDATE social_game_sessions SET expires_at=0 WHERE user_id=?").run(ids.MenuTwo);
+  assert.equal((await request("GET","friends",second)).status,401);
+  assert.equal((await request("GET","friends",launcher.body.accessToken)).body.friends[0].online,false);
+  assert.deepEqual(devices(),original);
+});
+
+test("Reinstall separates Studio authority from encrypted device recovery", async t => {
+  const directory=temporary(), id=crypto.randomUUID(), name="Reinstall";
+  let verified=crypto.randomUUID();
+  const api=createSocialApi({auth,siteOrigin:"https://bloomclient.org",env:{BLOOM_SOCIAL_DATA_DIR:directory},
+    verifyPlayerProof:async()=>({id:id.replaceAll("-",""),name}),
+    recoveryProvider:{start:async()=>({code:"TESTCODE",secret:"hidden",interval:0,ttl:120}),
+      poll:async()=>({id:verified.replaceAll("-","")})}});
+  t.after(()=>{api.database.close();fs.rmSync(directory,{recursive:true,force:true});});
+  const post=(path,body)=>call(api,{method:"POST",path:"/v1/social/native/"+path,body});
+  const login=async(device,action)=>{
+    const route=action?"account-panel":"player";
+    const {serverId}= (await post(route+"/challenge",{profileId:id,action})).body;
+    const body={serverId,profileName:name,action,recognizeDevice:true};
+    if(device){
+      const {deviceId,identity}=device;
+      Object.assign(body,{deviceId,curve25519Key:identity.curve25519Key,ed25519Key:identity.ed25519Key,
+        deviceProof:sign(identity,deviceProofMessage(action||"player",id,serverId,deviceId,identity))});
+    }
+    return post(route,body);
+  };
+  const fresh=()=>({deviceId:crypto.randomUUID(),identity:enrollmentIdentity()});
+  const original=fresh(),next=fresh();
+  const initial=await login(original);
+  assert.equal(initial.status,200);
+  const recognized=await login({...original,deviceId:crypto.randomUUID()});
+  assert.equal(recognized.body.recognizedId,original.deviceId);
+  const me=token=>call(api,{path:"/v1/social/me",token});
+  assert.equal((await me(initial.body.accessToken)).body.ed25519Key,original.identity.ed25519Key);
+  assert.equal((await login(next)).body.error,"device_approval_required");
+  assert.equal((await login(null,"studio")).status,403);
+  api.playerDirectory.setRole(id,{role:"Partner",expectedRole:"User",assign:true});
+  const studio=await login(null,"studio");
+  assert.equal(studio.status,200);
+  const req={headers:{authorization:"Bearer "+studio.body.token}};
+  assert.equal(api.partnerIdentity(req).uuid,id);
+  assert.equal((await me(studio.body.token)).status,401);
+  assert.equal((await login(next)).status,403);
+  api.playerDirectory.setRole(id,{role:"User",expectedRole:"Partner",assign:true});
+  assert.equal(api.partnerIdentity(req),null);
+  const begin=async(device=next)=>{
+    const res=await login(device,"recover");
+    assert.equal(res.status,200);
+    assert.equal(res.body.secret,undefined);
+    return res.body.attempt;
+  };
+  const wrong=await begin();
+  assert.equal((await post("recovery",{attempt:wrong})).body.state,"wrong_player");
+  assert.equal((await login(next)).status,403);
+  verified=id;
+  const cancelled=await begin();
+  await post("recovery",{attempt:cancelled,cancel:true});
+  assert.equal((await post("recovery",{attempt:cancelled})).body.state,"expired");
+  const attempt=await begin();
+  assert.equal((await post("recovery",{attempt})).body.state,"ready");
+  assert.equal((await login(fresh())).status,403);
+  const restored=await login(next);
+  assert.equal(restored.status,200);
+  assert.equal(restored.body.user.id,id);
+  assert.equal((await post("recovery",{attempt})).body.state,"expired");
+  assert.equal((await login(next)).status,200);
+  assert.equal((await me(initial.body.accessToken)).status,200);
+  assert.equal(api.database.prepare("SELECT count(*) n FROM social_devices WHERE user_id=?").get(id).n,2);
+  // A Windows credential can survive even when the vault does not.
+  const replacement={deviceId:original.deviceId,identity:enrollmentIdentity()};
+  assert.equal((await login(replacement)).status,403);
+  const restoreExisting=await begin(replacement);
+  assert.equal((await post("recovery",{attempt:restoreExisting})).body.state,"ready");
+  assert.equal((await login(replacement)).status,200);
+  assert.equal((await me(initial.body.accessToken)).status,401);
+  assert.equal((await me(restored.body.accessToken)).status,200);
+  assert.equal((await login(original)).status,403);
+  assert.equal(api.database.prepare("SELECT count(*) n FROM social_devices WHERE user_id=?").get(id).n,2);
 });
 
 test("Java players keep separate social graphs when linked and unlinked from one website login", async t => {
   const directory = temporary();
   const people = Object.fromEntries(["MainPlayer","AltPlayer","Third"].map(name=>[name,{id:crypto.randomUUID().replaceAll("-",""),name}]));
   let owner="web-account";
-  const api=createSocialApi({auth:{api:{getSession:async()=>({user:{id:owner}})}},siteOrigin:"https://bloomclient.org",env:{BLOOM_SOCIAL_DATA_DIR:directory},verifyPlayer:async(token)=>{
-    if (token === 'verified-legacy-player') return {id: legacyId, name:'OlderPlayer'};
-    throw Object.assign(new Error("Invalid Minecraft identity"),{status:401});
-  },verifyPlayerProof:async(name)=>{
+  const accounts = new DatabaseSync(":memory:");
+  accounts.exec("CREATE TABLE user(id TEXT PRIMARY KEY,name TEXT,image TEXT); CREATE TABLE account(userId TEXT,providerId TEXT,createdAt INTEGER); INSERT INTO user(id) VALUES ('web-account'),('another-owner');");
+  const api=createSocialApi({database:accounts,auth:{api:{getSession:async()=>({user:{id:owner}})}},siteOrigin:"https://bloomclient.org",env:{BLOOM_SOCIAL_DATA_DIR:directory},verifyPlayerProof:async(name)=>{
     const player=Object.values(people).find(p=>p.name===name);
     if(!player)throw Object.assign(new Error("Invalid proof"),{status:401});
     return player;
   }});
-  t.after(()=>{api.database.close();fs.rmSync(directory,{recursive:true,force:true});});
+  t.after(()=>{accounts.close();api.database.close();fs.rmSync(directory,{recursive:true,force:true});});
   const playerId = token => people[token]?.id.toLowerCase().replace(/^(........)(....)(....)(....)(............)$/, "$1-$2-$3-$4-$5") || crypto.randomUUID();
   const playerDevices = new Map();
   const loginWith = async (token, enrollment) => {
@@ -871,38 +1091,57 @@ test("Java players keep separate social graphs when linked and unlinked from one
     if(!playerDevices.has(token))playerDevices.set(token,{deviceId:crypto.randomUUID(),identity:enrollmentIdentity()});
     return loginWith(token,playerDevices.get(token));
   };
-  const legacyId=crypto.randomUUID().replaceAll("-","");
-  const legacy=enrollmentIdentity();
-  const olderDevice={deviceId:crypto.randomUUID(),deviceName:"Existing launcher",curve25519Key:legacy.curve25519Key,ed25519Key:legacy.ed25519Key};
-  const oldLogin = (body = olderDevice) => call(api,{path:"/v1/social/native/player",method:"POST",token:"verified-legacy-player",body});
-  assert.equal((await oldLogin()).status,200);
-  api.database.prepare("UPDATE social_devices SET revoked_at=1 WHERE id=?").run(olderDevice.deviceId);
-  assert.equal((await oldLogin()).status,200);
-  assert.equal((await oldLogin({...olderDevice, deviceId: crypto.randomUUID()})).status,200);
-  assert.equal((await oldLogin({...olderDevice, ed25519Key: enrollmentIdentity().ed25519Key})).status,409);
   const raw=await call(api,{path:"/v1/social/native/player",method:"POST",token:"reusable-minecraft-token",body:{deviceId:crypto.randomUUID(),curve25519Key:"verified-device-curve-key",ed25519Key:"verified-device-sign-key"}});
   assert.equal(raw.status,401);
   assert.equal((await login("invalid")).status,401);
   const first=(await login("MainPlayer")).body, second=(await login("AltPlayer")).body, third=(await login("Third")).body;
   assert.ok(first.accessToken && second.accessToken && third.accessToken);
-  assert.equal((await oldLogin({...olderDevice, deviceId: playerDevices.get("MainPlayer").deviceId})).status,409);
   assert.notEqual(first.user.id,second.user.id);
   const unapprovedPlayerDevice={deviceId:crypto.randomUUID(),identity:enrollmentIdentity()};
   const unapprovedPlayer=await loginWith("MainPlayer",unapprovedPlayerDevice);
   assert.equal(unapprovedPlayer.status,403);
   assert.equal(unapprovedPlayer.body.error,"device_approval_required");
+  const panel = (action, serverId) => call(api,{method:"POST",path:"/v1/social/native/account-panel",body:{action,serverId,profileName:"MainPlayer"}});
+  const panelChallenge = async action => (await call(api,{method:"POST",path:"/v1/social/native/account-panel/challenge",body:{action,profileId:first.user.id}})).body.serverId;
+  const accountCounts = () => ["social_devices","social_sessions","social_game_sessions"].map(table => api.database.prepare(`SELECT count(*) n FROM ${table} WHERE user_id=?`).get(first.user.id).n);
+  const countsBefore = accountCounts();
+  const expired = await panelChallenge("status");
+  api.database.prepare("UPDATE social_minecraft_proofs SET expires_at=0 WHERE challenge_hash=?").run(crypto.createHash("sha256").update(expired).digest("hex"));
+  assert.equal((await panel("status",expired)).status,401);
+  const status = (await panel("status",await panelChallenge("status"))).body;
+  assert.equal(status.profile.uuid,first.user.id);
+  assert.equal(status.profile.role,"User");
+  assert.equal(status.linked,false);
+  assert.match((await panel("linkCode",await panelChallenge("linkCode"))).body.code,/^\d{8}$/);
+  assert.deepEqual(accountCounts(),countsBefore,"Limited account checks never enroll a device or issue a social session");
   const act=(p,path,body,method=body?"POST":"GET")=>call(api,{token:p.accessToken,path:"/v1/social/"+path,body,method});
+  assert.equal((await act(first,'statistics/preferences',{enabled:true},'PUT')).status,200);
+  const tracked=await act(first,'statistics/sessions',{instanceId:'example',name:'Example',gameVersion:'26.3',loader:'Fabric'});
+  assert.equal(tracked.status,201);
+  assert.equal((await act(second,`statistics/sessions/${tracked.body.id}/end`,{})).status,404);
+  assert.equal((await act(first,`statistics/sessions/${tracked.body.id}/end`,{})).status,200);
+  assert.equal((await act(first,'statistics/data',undefined,'DELETE')).status,200);
   for(const p of [first,second]){
     assert.equal((await act(p,"me/link-status")).body.linked,false);
     const {code}=(await act(p,"me/link-code",{})).body;
     assert.match(code,/^[0-9]{8}$/);
-    assert.equal((await act(p,"player-links",{code})).status,200);
+    if (p === first) {
+      assert.equal((await act(p,"player-links")).body.accountId,owner);
+      assert.equal((await act(p,"player-links",{code,expectedAccountId:"other"})).body.error,"account_changed");
+      assert.equal((await act(p,"player-links",{code,playerId:second.user.id})).body.error,"player_mismatch");
+    }
+    assert.equal((await act(p,"player-links",{code, playerId:p.user.id, expectedAccountId:owner})).status,200);
     assert.equal((await act(p,"me/link-status")).body.linked,true);
+    assert.deepEqual((await act(p,"me/link-code?checkLink=1",{})).body,{linked:true});
     assert.equal((await act(p,"player-links",{code})).status,400);
   }
   assert.equal((await act(first,"player-links")).body.players.length,2);
+  assert.equal((await panel("status",await panelChallenge("status"))).body.linked,true);
+  assert.deepEqual((await panel("linkCode",await panelChallenge("linkCode"))).body,{linked:true});
+  assert.equal((await act(first,"player-links",{code:(await act(first,"me/link-code",{})).body.code})).status,200);
   owner="another-owner";
   assert.equal((await act(first,"player-links",{code:(await act(first,"me/link-code",{})).body.code})).status,409);
+  assert.equal((await act(first,"player-links")).body.players.length,0);
   owner="web-account";
   assert.equal((await act(first,"friend-requests",{username:"Third"})).status,201);
   assert.equal((await act(third,"friend-requests/"+first.user.id+"/accept",{})).status,200);
@@ -953,4 +1192,11 @@ test("Java players keep separate social graphs when linked and unlinked from one
   assert.equal((await act(first,"instance-invites")).body.invites.length,1);
   people.MainPlayer.name="Renamed";
   assert.equal((await login("MainPlayer")).body.user.id,first.user.id);
+  // An older website deletion left a dangling link. Only the proven missing owner is repaired.
+  accounts.prepare("DELETE FROM user WHERE id=?").run(owner);
+  assert.equal((await act(second,"me/link-status")).body.linked,false);
+  api.database.prepare("INSERT INTO player_links VALUES (?,?)").run(first.user.id,owner);
+  owner="another-owner";
+  assert.equal((await act(first,"player-links",{code:(await act(first,"me/link-code",{})).body.code})).status,200);
+  assert.equal((await act(first,"player-links")).body.players[0].id,first.user.id);
 });

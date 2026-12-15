@@ -6,6 +6,29 @@ import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { SqliteCosmeticsStore } from './sqlite-store.mjs';
 
+test('wardrobe equip requires an existing entitlement and the displayed revision', async t => {
+  const directory=mkdtempSync(join(tmpdir(),'delight-wardrobe-test-'));
+  const store=new SqliteCosmeticsStore({directory,publicUrl:'https://fixture.invalid'});
+  t.after(()=>{store.close();rmSync(directory,{recursive:true});});
+  const id=randomUUID(),first=randomUUID(),second=randomUUID(),player='a'.repeat(32);
+  async function publish(revision) {
+    await store.commitDraft({id:revision,cape_id:id,owner_uuid:player,name:'Fixture',
+      texture_path:id+'/'+revision+'/cape.png'},Buffer.from('test pixels'),null,null);
+    await store.publish(id,revision,player,false,{shopListed:true});
+  }
+  await publish(first);
+  await assert.rejects(store.equipOwnedRevision(player,id,first),/cape_not_owned/);
+  assert.deepEqual(await store.locker(player),[]);
+  await store.equip(player,id);
+  assert.equal((await store.locker(player)).length,1);
+  await store.equipOwnedRevision(player,null,null);
+  await publish(second);
+  await assert.rejects(store.equipOwnedRevision(player,id,first),/cape_revision_changed/);
+  assert.equal((await store.players([player]))[0].cape_id,null);
+  await store.equipOwnedRevision(player,id,second);
+  assert.equal((await store.players([player]))[0].cape_id,id);
+});
+
 test('VPS storage survives restart, rolls back failed drafts and revokes leases', async t => {
   const directory=mkdtempSync(join(tmpdir(),'bloom-sqlite-test-'));
   let now=Date.now();

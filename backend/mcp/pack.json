@@ -1,0 +1,75 @@
+{
+  "name": "Delightfully Optimized",
+  "version": "2.0.0",
+  "minecraft": "26.3",
+  "fabricLoader": "0.20.1",
+  "java": 25,
+  "renderDistanceChunks": 16,
+  "simulationDistanceChunks": 8,
+  "mods": [
+    {
+      "name": "Delight Optimizations",
+      "version": "0.1.0"
+    },
+    {
+      "name": "Sodium",
+      "version": "mc26.3-0.9.3-fabric"
+    },
+    {
+      "name": "Lithium",
+      "version": "mc26.3-0.26.4-fabric"
+    },
+    {
+      "name": "FerriteCore",
+      "version": "9.0.0-fabric"
+    },
+    {
+      "name": "AppleSkin",
+      "version": "3.0.10+mc26.3"
+    },
+    {
+      "name": "Architectury API",
+      "version": "22.1.7+fabric"
+    },
+    {
+      "name": "Cloth Config API",
+      "version": "26.3.161+fabric"
+    },
+    {
+      "name": "Dynamic FPS",
+      "version": "3.11.10"
+    },
+    {
+      "name": "Entity Culling",
+      "version": "1.12.2"
+    },
+    {
+      "name": "Fabric API",
+      "version": "0.166.2+26.3"
+    },
+    {
+      "name": "ImmediatelyFast",
+      "version": "1.17.1+26.3-fabric"
+    },
+    {
+      "name": "Mod Menu",
+      "version": "21.0.1"
+    },
+    {
+      "name": "Mouse Tweaks",
+      "version": "26.3-2.31-fabric"
+    },
+    {
+      "name": "Text Placeholder API",
+      "version": "3.2.0+26.3"
+    },
+    {
+      "name": "Reese's Sodium Options",
+      "version": "mc26.3-2.2.6+fabric"
+    },
+    {
+      "name": "Sodium Extra",
+      "version": "mc26.3-0.9.6+fabric"
+    }
+  ]
+}

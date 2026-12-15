@@ -110,7 +110,7 @@ pub(super) fn collaboration_link(
 async fn run<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(work)
+    crate::social::workspace_task(work)
         .await
         .map_err(|_| "The access request stopped. Try again.".to_owned())?
 }

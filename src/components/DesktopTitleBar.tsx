@@ -1,7 +1,9 @@
+import { useDropdownPresence } from "./useDropdownPresence";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { CopyIcon as Copy, MinusIcon as Minus, SidebarSimpleIcon as PanelLeftOpen, SquareIcon as Square, XIcon as X } from "../launcher-icons";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "../services/invoke";
+import { ReportButton, type ReportContext } from "./ReportButton";
 import { DesktopNotificationCenter, type DesktopNotifications } from "./DesktopNotificationCenter";
 import type { DesktopCosmeticUnlock } from "./DesktopCosmeticUnlock";
 import type { DesktopLauncherUpdate } from "./DesktopIslandUpdate";
@@ -13,6 +15,12 @@ type MenuItem = { label: string; run: () => void };
 export type DesktopMenu = { label: string; items: MenuItem[] };
 export type { DesktopLauncherUpdate } from "./DesktopIslandUpdate";
 
+function ApplicationDropdown({ open, label, children }: { open: boolean; label: string; children: React.ReactNode }) {
+  const panel = useRef<HTMLDivElement>(null);
+  const visible = useDropdownPresence(open, panel);
+  return visible ? <div ref={panel} inert={!open} role="menu" aria-label={label} className="desktop-menu-popup">{children}</div> : null;
+}
+
 function ApplicationMenus({ menus }: { menus: DesktopMenu[] }) {
   const [open, setOpen] = useState<number | null>(null);
   const [current, setCurrent] = useState(0);
@@ -22,7 +30,7 @@ function ApplicationMenus({ menus }: { menus: DesktopMenu[] }) {
     setCurrent(index);
     setOpen(index);
     requestAnimationFrame(() => {
-      const choices = bar.current?.querySelectorAll<HTMLButtonElement>('[role="menu"] button');
+      const choices = bar.current?.querySelectorAll<HTMLButtonElement>('[role="menu"]:not([inert]) button');
       choices?.[item < 0 ? choices.length - 1 : item]?.focus();
     });
   };
@@ -59,7 +67,7 @@ function ApplicationMenus({ menus }: { menus: DesktopMenu[] }) {
             setCurrent(next); setOpen(null); triggers.current[next]?.focus();
           } else focusMenu(index, event.key === "ArrowUp" ? -1 : 0);
         } else {
-          const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menu"] button'));
+          const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menu"]:not([inert]) button'));
           const active = items.indexOf(document.activeElement as HTMLButtonElement);
           const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
             : (active + items.length + (event.key === "ArrowDown" ? 1 : -1)) % items.length;
@@ -80,19 +88,20 @@ function ApplicationMenus({ menus }: { menus: DesktopMenu[] }) {
         onClick={event => { if (open === index) setOpen(null); else if (event.detail === 0) focusMenu(index); else { setCurrent(index); setOpen(index); } }}>
         {label}
       </button>
-      {open === index && <div role="menu" aria-label={label} className="desktop-menu-popup">
+      <ApplicationDropdown open={open === index} label={label}>
         {items.map(item => <button role="menuitem" tabIndex={-1} key={item.label} onClick={() => { setOpen(null); triggers.current[index]?.focus(); item.run(); }}>{item.label}</button>)}
-      </div>}
+      </ApplicationDropdown>
     </div>)}
   </div>;
 }
 
 export function DesktopTitleBar({
-  onHome, onExpand, menus, notificationCenter, notificationRequest, launcherUpdate, clientNotice,
+  reportContext, onHome, onExpand, menus, notificationCenter, notificationRequest, launcherUpdate, clientNotice,
   cosmeticUnlock, onDismissCosmeticUnlock, onOpenUnlockedCloak,
   launchProgress, onCancelLaunch, nowPlaying, nowPlayingVolume, onNowPlayingControl,
   onNowPlayingDetailsChange, onNowPlayingVolumeChange, motion = true,
 }: {
+  reportContext: ReportContext;
   onHome: () => void;
   onExpand?: () => void;
   menus: DesktopMenu[];
@@ -157,6 +166,7 @@ export function DesktopTitleBar({
       onNowPlayingDetailsChange={onNowPlayingDetailsChange} onNowPlayingVolumeChange={onNowPlayingVolumeChange} motion={motion} />}
     <div className="desktop-title-end" ref={end}>
       {onExpand && <button className="desktop-frame-control" onClick={onExpand} aria-label="Expand sidebar" title="Expand sidebar"><PanelLeftOpen size={16} /></button>}
+      <ReportButton key={reportContext.player ?? "signed-out"} context={reportContext}/>
       <div className="desktop-frame-controls" role="group" aria-label="Window controls">
         <button className="desktop-frame-control" aria-label="Minimize Delight Launcher" title="Minimize" onClick={() => void getCurrentWindow().minimize()}><Minus /></button>
         <button className="desktop-frame-control" aria-label="Maximize or restore Delight Launcher" title={maximized ? "Restore" : "Maximize"} onClick={() => void getCurrentWindow().toggleMaximize()}>{maximized ? <Copy /> : <Square />}</button>
