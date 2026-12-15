@@ -4,7 +4,7 @@ Delight Tweaks runs inside Minecraft through the launcher's managed Fabric mod. 
 
 ## Run the development build
 
-Use the main Delight Client project, `BloomClient-Main-V2`. Run `npm.cmd run tauri dev`, then launch a Fabric instance for Minecraft 1.21.11, 26.1, 26.2 or 26.3 with the managed Delight Cosmetics & Tweaks mod enabled. The normal launcher build uses Stonecutter to compile all four JARs. A game that was already running needs a restart to load a rebuilt JAR.
+Use the main Delight Client project, `C:\DelightClient`. Run `npm.cmd run tauri dev`, then launch a Fabric instance for Minecraft 1.21.11, 26.1, 26.2 or 26.3 with the managed Delight Cosmetics & Tweaks mod enabled. The normal launcher build uses Stonecutter to compile all four JARs. A game that was already running needs a restart to load a rebuilt JAR.
 
 Open **Options → Delight Tweaks** or press **Right Shift** while playing. Choose **Edit HUD** in a world or open **Moduals** to browse the tweaks. Switch on an element and use its gear for appearance and behavior. Press **C** to try Zoom. Rebind either shortcut in Minecraft Controls. Settings are stored in the instance’s `config/delight-tweaks.properties`.
 
@@ -60,6 +60,22 @@ These ten tweaks are available in the existing Moduals categories and start off.
 | Particles | Add local sparks, embers, electric sparks, mist or glow when walking or breaking a block. Set the trigger, particles per burst, spread, speed and trail interval. Minecraft's reduced-particle mode reduces emissions, and minimal mode suppresses the extra particles. |
 | Block Outline | Customize the vanilla targeted block outline using solid, pulse or rainbow mode. Set hue, saturation, brightness, opacity, thickness and animation speed. The native target shape and high-contrast backing remain available. |
 
+## 1.3.18 private preview
+
+Open Right Shift → Moduals. All eleven additions start off. Search all modules filters across every category. For Smart Tools, Auto Refill and Elytra Assistant, Search cycles through Hotbar, Inventory (including hotbar) and All (also checks the offhand). Bind the four new keys in Minecraft Controls → Key Binds → Delight Tweaks. Automation requires an additional multiplayer opt-in for each module. Use only where the server allows it. No server plugin is needed.
+
+- **Smart Tools** checks the targeted block while attacking. Choose hotbar, inventory or all, shears on leaves, preferred enchantment, speed or durability, spare threshold, excluded slot, switching delay and slot restoration. Slot 0 in the exclusion slider means no exclusion.
+- **Auto Refill** swaps a larger matching stack into the selected slot after use. Set a threshold, search scope, excluded slot and item group. Components must match. The leftover stack moves into the source slot.
+- **Shulker Preview** draws the native container top and bottom, with 27 original slots, scaled item icons, counts and dye tint. Hover at 100% size by default. Smaller screens can constrain the preview to fit. Shift flips between preview and the ordinary tooltip. The preview only has the contents supplied to this client.
+- **Auto Clicker** has separate repeat and cycle-mode bindings. Set hold or toggle, left/right/alternating, delays in 50 ms steps, continuous block mining, durability reserve and full-inventory stop. Continuous mining follows vanilla block progress. Protection applies to automated clicks. Manual use and server changes can still damage items.
+- **Elytra Assistant** equips usable wings on the second jump press in midair, including over a chestplate. The original equipment returns on landing if its slot still matches. Double jump can be disabled. It has separate swap and rocket keys, low durability notices and optional landing restoration after equipping with the module. Rocket use searches for rockets without explosions.
+- **Tool Saver** blocks manual attacks and mining at the chosen durability reserve, with optional use protection and notices. The minimum reserve is two uses. Multi-damage actions and server-side changes can still break tools.
+- **Inventory Space** counts empty or occupied main storage and hotbar slots. Choose a low-space warning threshold.
+- **Light Level** displays raw block light, sky light or both at your feet. Set the highlight threshold independently of game brightness.
+- **Target Info** shows the targeted block name, its native item when available, optional coordinates and distance.
+- **Death Waypoint** uses the last death position supplied by Minecraft. It only displays in that dimension. Set distance visibility and a radius for hiding it near the destination.
+- **Pickup Feed** starts at bottom right. Edit HUD moves or scales it. The row count, time, slide or fade, item grouping, minimum quantity, icons and excluded items are local. To hide an item, hold it before opening settings. Sound defaults to vanilla. Optional extra sounds include a soft pop and local 16-bit signed PCM WAV files (mono/stereo, 8–48 kHz, up to three seconds and 600,000 bytes). Click Open sounds folder, drop a file into `config/delight-pickup-sounds` and cycle the adjacent button to select it. Files stay on this computer.
+
 ## Additional candidates
 
 | Tweak | Proposed controls |
@@ -70,7 +86,6 @@ These ten tweaks are available in the existing Moduals categories and start off.
 | Held-item Position | Per-hand offsets, scale, linked hands and vanilla reset |
 | Perspective Shortcut | Key, hold/toggle, preferred view and restore behavior |
 | Waypoints | Per-world/server name, color, range, distance and compass marker |
-| Pickup Feed | Icons, duration, grouping, minimum quantity and maximum visible entries |
 
 ## Verification
 

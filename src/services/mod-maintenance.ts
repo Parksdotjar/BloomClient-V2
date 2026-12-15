@@ -16,6 +16,7 @@ export const isModDuplicateIssue = (issue: ModMaintenanceIssue) =>
   issue.kind === "duplicate" || (issue.kind === undefined && issue.message.startsWith("Multiple enabled files provide"));
 
 export type ModMaintenanceReport = {
+  installedReleases?: Record<string, { projectId: string; versionId: string; size: number }>;
   updates: { fileName: string; title: string; fromVersion: string; toVersion: string }[];
   repairsAvailable: boolean;
   dependencyIssues: string[];

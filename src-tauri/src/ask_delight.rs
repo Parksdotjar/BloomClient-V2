@@ -223,8 +223,9 @@ pub async fn ask_delight_history(
 }
 
 #[tauri::command]
-pub async fn ask_delight_remote(account: String, body: Option<Value>) -> Result<Value, String> {
-    super::social::ask_delight_request(account, body).await
+pub async fn ask_delight_remote(account: String, body: Option<Value>, webview: tauri::Webview, stream: Option<tauri::ipc::JavaScriptChannelId>) -> Result<Value, String> {
+    let stream = stream.map(|id| id.channel_on(webview));
+    super::social::ask_delight_request(account, body, stream).await
 }
 
 #[cfg(test)]

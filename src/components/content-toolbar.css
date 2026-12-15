@@ -80,7 +80,20 @@
   flex: 0 0 auto;
   scale: 1;
   transform-origin: right center;
-  transition: border-color var(--content-action-motion), scale var(--content-action-motion);
+  transition: scale var(--content-action-motion);
+}
+/* A single inset stroke avoids the cold raster cost of a rounded dashed CSS border. */
+.content-toolbar-action > .content-action-outline {
+  position: absolute;
+  inset: -1px;
+  width: calc(100% + 2px);
+  height: calc(100% + 2px);
+  pointer-events: none;
+  transition: stroke var(--content-action-motion);
+}
+.content-action-outline rect {
+  width: calc(100% - 1px);
+  height: calc(100% - 1px);
 }
 .content-toolbar[data-mode="catalog"] .content-toolbar-action { scale: 1.015; }
 .content-toolbar-action-copy {

@@ -5,7 +5,7 @@ import "./mod-detail-drawer.css";
 export type ModProjectDetails = {
   description: string;
   dependencies: Array<{ projectId: string; title: string; dependencyType: string }>;
-  versions: Array<{ id: string; versionNumber: string; versionType: string; datePublished: string; gameVersions: string[] }>;
+  versions: Array<{ id: string; versionNumber: string; versionType: string; datePublished: string; gameVersions: string[]; loaders: string[]; fileName: string; fileSize: number; fileSha512?: string | null }>;
   files: Array<{ fileName: string; fileSize: number; primary: boolean }>;
 };
 
@@ -33,6 +33,7 @@ type Props = {
   actionPending: boolean;
   onClose: () => void;
   onAction: () => void;
+  versionAction?: (version: ModProjectDetails["versions"][number]) => { installed: boolean; install: () => void } | null;
   onOpenSource?: () => void;
 };
 
@@ -45,7 +46,7 @@ const formatBytes = (bytes: number) => {
 
 const dependencyLabel = (value: string) => value === "required" ? "Required" : value === "optional" ? "Optional" : value === "incompatible" ? "Incompatible" : value;
 
-export function ModDetailDrawer({ selection, details, loading, error, actionPending, onClose, onAction, onOpenSource }: Props) {
+export function ModDetailDrawer({ selection, details, loading, error, actionPending, onClose, onAction, versionAction, onOpenSource }: Props) {
   useEffect(() => {
     const close = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
     window.addEventListener("keydown", close);
@@ -81,7 +82,16 @@ export function ModDetailDrawer({ selection, details, loading, error, actionPend
 
       <section className="mod-detail-section">
         <h3>Versions</h3>
-        {details ? details.versions.length ? <div className="mod-version-list">{details.versions.map(item => <div key={item.id}><b>{item.versionNumber}</b><span>{item.versionType}</span><small>{item.gameVersions.slice(0, 2).join(" · ")}</small></div>)}</div> : <p className="mod-detail-muted">No compatible versions were returned.</p> : <div className="mod-version-list"><div><b>{selection.installedVersion}</b><span>{catalogProject ? loading ? "Loading…" : "Compatible" : "Installed"}</span></div></div>}
+        {details ? details.versions.length ? <div className="mod-version-list">{details.versions.map(item => {
+          const action = versionAction?.(item);
+          return <div key={item.id}>
+            <b>{item.versionNumber}</b><span>{item.versionType}</span>
+            <small>{item.gameVersions.slice(0, 2).join(" · ")}</small>
+            {action && <button type="button" className="settings-action" disabled={action.installed || actionPending}
+              aria-label={(action.installed ? "Installed " : "Install ") + item.versionNumber}
+              onClick={action.install}>{action.installed ? "Installed" : "Install"}</button>}
+          </div>;
+        })}</div> : <p className="mod-detail-muted">No compatible versions were returned.</p> : <div className="mod-version-list"><div><b>{selection.installedVersion}</b><span>{catalogProject ? loading ? "Loading…" : "Compatible" : "Installed"}</span></div></div>}
       </section>
 
       <section className="mod-detail-section">

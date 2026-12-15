@@ -1,3 +1,4 @@
+import { readProviderJson } from "../provider-response.mjs";
 export const wikiTool = {
   type: "function", name: "read_minecraft_wiki", strict: true,
   description: "Check the Minecraft Wiki for precise vanilla gameplay facts such as numeric ranges, edition differences, or a requested source. Answer familiar questions directly.",
@@ -18,7 +19,7 @@ export async function readWiki({topic,terms}, read = fetch) {
       redirect:"error",signal,headers:{"User-Agent":"DelightClient/Alula (support@bloomclient.org)"}
     });
     if (!response.ok) throw Error("wiki unavailable");
-    return response.json();
+    return readProviderJson(response, 8 * 1024 * 1024);
   }
   const search = await api({action:"query",list:"search",srnamespace:"0",srlimit:"1",srsearch:topic,srprop:""});
   const hit = search.query?.search?.[0];

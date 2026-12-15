@@ -1,5 +1,9 @@
 # Delight Client Approved Design Patterns
 
+## December 12, 2026 - Mod replacement confirmation
+
+Parks approved the inline replacement row for Mods. Show a swap icon, the current and incoming filenames, and adjacent Keep current and Replace buttons above the list. Use the same prompt for drag and drop and Add Mods.
+
 ## Bunny Ears shape and palette — November 26, 2026
 
 Parks approved the Bunny Ears shape after seeing it in Locker and chose white exterior felt and rose pink inner felt for both ears. The stepped silhouettes and slight bend remain visible with the default palette. Each of the four regions remains independently customizable. The approval covers this cosmetic's shape and stock colors.

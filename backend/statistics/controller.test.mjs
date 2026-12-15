@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {createStatisticsStore} from './store.mjs';
+import {createStatisticsController} from './controller.mjs';
+const player='00000000-0000-4000-8000-000000000001',other='00000000-0000-4000-8000-000000000002';
+test('controller requires a verified Minecraft identity, checks ownership and refuses extra fields',async()=>{
+ let t=1000000,headroom=true; const db=new DatabaseSync(':memory:'),store=createStatisticsStore(db,()=>t);
+ const controller=createStatisticsController({store,db,readBody:async req=>req.body,allowRate:()=>true,clientIp:()=>'',sendJson:(r,status,body)=>Object.assign(r,{status,body}),hasHeadroom:()=>headroom});
+ const request=async(method,path,body,session={user_id:player,minecraft_uuid:player.replaceAll('-','')})=>{
+   const response={},url=new URL('https://fixture.invalid/v1/social/statistics'+path);
+   await controller({method,body},response,url.pathname,url,session); return response;
+ };
+ assert.equal((await request('PUT','/preferences',{enabled:true},{user_id:player})).status,403);
+ assert.equal((await request('PUT','/preferences',{enabled:true},{user_id:player,minecraft_uuid:other.replaceAll('-','')})).status,403);
+ assert.equal((await request('GET','/preferences')).body.enabled,false);
+ assert.equal((await request('PUT','/preferences',{enabled:true})).status,200);
+ assert.equal((await request('GET','/preferences')).body.enabled,true);
+ assert.equal((await request('POST','/sessions',{instanceId:'i',name:'World',gameVersion:'1',loader:'Fabric',duration:1})).status,400);
+ const created=await request('POST','/sessions',{instanceId:'i',name:'World',gameVersion:'1',loader:'Fabric'}); assert.equal(created.status,201);
+ assert.equal((await request('GET','/active')).body.id,created.body.id);
+ assert.equal((await request('GET','/active',undefined,{user_id:other,minecraft_uuid:other.replaceAll('-','')})).body.id,null);
+ t+=60000;
+ headroom=false;assert.equal((await request('POST',`/sessions/${created.body.id}/heartbeat`,{sequence:1})).status,503);headroom=true;
+ assert.equal((await request('POST',`/sessions/${created.body.id}/heartbeat`,{sequence:1},{user_id:other,minecraft_uuid:other.replaceAll('-','')})).status,404);
+ assert.equal((await request('POST',`/sessions/${created.body.id}/heartbeat`,{sequence:1,increment:9})).status,400);
+ assert.equal((await request('POST',`/sessions/${created.body.id}/heartbeat`,{sequence:1})).status,200);
+ assert.equal((await request('DELETE','/data')).status,200);
+ assert.equal((await request('POST','/sessions',{instanceId:'i',name:'World',gameVersion:'1',loader:'Fabric'})).status,403);
+ db.close();
+});

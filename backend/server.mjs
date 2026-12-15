@@ -1,3 +1,4 @@
+import { createCatalog, catalogFailure } from "./catalog.mjs";
 import http from "node:http";
 import https from "node:https";
 import fs from "node:fs";
@@ -12,18 +13,26 @@ import { attachEmoteRelay } from "./emotes/relay.mjs";
 const port = Number(process.env.PORT || 8110);
 const service = "bloom-minecraft-api";
 const apiVersion = "v1";
-const modrinthBase = "https://api.modrinth.com/v2";
-const userAgent = "BloomClient/0.1.0 (support@bloomclient.org)";
-const catalogVersionBatchSize = 8;
 const cosmetics = await initializeCosmetics();
 const accountRuntime = await authFromEnvironment();
 const accounts = createAccountApi(accountRuntime);
 let sharing;
 const social = createSocialApi({
   ...accountRuntime,
+  checkPurgeReady() {
+    if ((process.env.BLOOM_COSMETICS_ENABLED === 'true' || process.env.BLOOM_CAPE_DATA_DIR || process.env.BLOOM_SUPABASE_URL) &&
+        (!cosmetics.enabled || process.env.BLOOM_CAPE_STORAGE !== 'sqlite')) throw new Error('cosmetics_purge_storage_unavailable');
+  },
+  purgeRelated(subject) {
+    cosmetics.purgeAccounts(subject);
+    sharing.purgeAccounts(subject);
+    workspacePacks.purgeAccounts(subject);
+    emotes.purgePlayers(subject.players);
+  },
   onInstanceInviteClosed: code => sharing?.invalidateInvite(code),
   onInstanceInviteResolved: (code, claimHash, accepted) => sharing?.resolveClaim(code, claimHash, accepted),
 });
+accountRuntime.setStatisticsDeletionHooks(social.statisticsDeletion);
 sharing = sharingFromEnvironment(process.env, {
   onInviteInvalidated: code => social.invalidateInstanceInviteByShareCode(code),
   authorizeClaim: social.authorizePackClaim,
@@ -32,9 +41,8 @@ sharing = sharingFromEnvironment(process.env, {
 });
 sharing.checkReadiness();
 const workspacePacks = workspacePacksFromEnvironment(social.workspacePublisher, process.env, social.workspaceAuthorProfile);
-const capabilities = Object.freeze({ catalog: true, modrinth: true, curseforge: false, modpacks: true, cosmetics: cosmetics.enabled, emotes: cosmetics.enabled, emoteProtocol: 1, packSharing: true, packChannels: true, accounts: true, social: true });
-const cache = new Map();
-const pending = new Map();
+const capabilities = Object.freeze({ get reports() { return social.reportsAvailable; }, catalog: true, modrinth: true, curseforge: false, modpacks: true, cosmetics: cosmetics.enabled, emotes: cosmetics.enabled, emoteProtocol: 1, packSharing: true, packChannels: true, accounts: true, social: true });
+const {cached, validGameVersion, validProjectId, searchCatalog, resolveInstallPlan} = createCatalog();
 const catalogClient = fixedWindowLimit({ max: 90, duration: 60_000 });
 const catalogGlobal = fixedWindowLimit({ max: 600, duration: 60_000 });
 
@@ -48,153 +56,6 @@ const sendJson = (response, status, body, cacheControl = "no-store") => {
     "referrer-policy": "no-referrer",
   });
   response.end(payload);
-};
-
-const cached = async (key, lifetimeMs, load) => {
-  const timestamp = Date.now();
-  for (const [saved, entry] of cache) if (entry.expiresAt <= timestamp) cache.delete(saved);
-  const existing = cache.get(key);
-  if (existing) {
-    cache.delete(key);
-    cache.set(key, existing);
-    return existing.value;
-  }
-  if (pending.has(key)) return pending.get(key);
-  if (pending.size >= 32) throw Object.assign(new Error("Catalog busy"), { status: 503 });
-  const request = Promise.resolve().then(load).then(value => {
-    if (Buffer.byteLength(JSON.stringify(value)) <= 256 * 1024) {
-      if (cache.size >= 256) cache.delete(cache.keys().next().value);
-      cache.set(key, { value, expiresAt: Date.now() + lifetimeMs });
-    }
-    return value;
-  }).finally(() => pending.delete(key));
-  pending.set(key, request);
-  return request;
-};
-
-const modrinth = async (path, parameters = {}) => {
-  const url = new URL(`${modrinthBase}${path}`);
-  for (const [name, value] of Object.entries(parameters)) {
-    if (value !== undefined && value !== "") url.searchParams.set(name, String(value));
-  }
-  const response = await fetch(url, { headers: { "user-agent": userAgent }, signal: AbortSignal.timeout(15_000) });
-  if (!response.ok) throw new Error(`Modrinth returned HTTP ${response.status}`);
-  const limit = 4 * 1024 * 1024;
-  if (!response.body || Number(response.headers.get("content-length")) > limit) {
-    await response.body?.cancel();
-    throw new Error("Catalog response exceeds the supported size");
-  }
-  const chunks = [];
-  let bytes = 0;
-  for await (const chunk of response.body) {
-    bytes += chunk.byteLength;
-    if (bytes > limit) throw new Error("Catalog response exceeds the supported size");
-    chunks.push(chunk);
-  }
-  return JSON.parse(Buffer.concat(chunks, bytes).toString("utf8"));
-};
-
-const validGameVersion = (value) => typeof value === "string" && /^[0-9A-Za-z._+-]{1,32}$/.test(value);
-const validProjectId = (value) => typeof value === "string" && /^[0-9A-Za-z_-]{3,64}$/.test(value);
-const primaryFile = (version) => version?.files?.find((file) => file.primary) || version?.files?.[0];
-
-const compatibleVersions = (projectId, gameVersion) => cached(
-  `versions:${projectId}:fabric:${gameVersion}`,
-  5 * 60_000,
-  () => modrinth(`/project/${encodeURIComponent(projectId)}/version`, {
-    loaders: JSON.stringify(["fabric"]),
-    game_versions: JSON.stringify([gameVersion]),
-    include_changelog: false,
-  }),
-);
-
-const chooseVersion = async (projectId, gameVersion) => {
-  const versions = await compatibleVersions(projectId, gameVersion);
-  return versions.find((version) => version.version_type === "release") || versions[0] || null;
-};
-
-const searchCatalog = async ({ query, gameVersion, offset }) => {
-  const facets = JSON.stringify([["project_type:mod"], ["categories:fabric"], [`versions:${gameVersion}`]]);
-  const result = await modrinth("/search", {
-    query,
-    facets,
-    index: query ? "relevance" : "downloads",
-    limit: 50,
-    offset,
-  });
-  const items = [];
-  if (!Array.isArray(result.hits) || result.hits.length > 50) throw new Error("Invalid catalog page");
-  for (let start = 0; start < result.hits.length; start += catalogVersionBatchSize) {
-    const batch = await Promise.all(result.hits.slice(start, start + catalogVersionBatchSize).map(async (hit) => {
-      const version = await chooseVersion(hit.project_id, gameVersion);
-      const file = primaryFile(version);
-      if (!version || !file) return null;
-      return {
-        provider: "modrinth",
-        projectId: hit.project_id,
-        slug: hit.slug,
-        title: hit.title,
-        summary: hit.description,
-        iconUrl: hit.icon_url,
-        author: hit.author,
-        downloads: hit.downloads,
-        loader: "Fabric",
-        gameVersion,
-        versionId: version.id,
-        versionNumber: version.version_number,
-        fileName: file.filename,
-        fileSize: file.size,
-        fileSha512: file.hashes?.sha512,
-      };
-    }));
-    items.push(...batch.filter(Boolean));
-  }
-  return { items, offset, limit: 50, total: result.total_hits };
-};
-
-const resolveInstallPlan = async (projectId, gameVersion) => {
-  const files = [];
-  const visited = new Set();
-  let rootTitle = projectId;
-  const resolve = async (nextProjectId, requestedVersionId, root = false) => {
-    if (visited.has(nextProjectId) || visited.size >= 40) return;
-    visited.add(nextProjectId);
-    const version = requestedVersionId
-      ? await modrinth(`/version/${encodeURIComponent(requestedVersionId)}`)
-      : await chooseVersion(nextProjectId, gameVersion);
-    if (!version || !version.loaders?.includes("fabric") || !version.game_versions?.includes(gameVersion)) {
-      throw new Error(`No compatible Fabric ${gameVersion} version exists for ${nextProjectId}`);
-    }
-    if (root) {
-      const project = await modrinth(`/project/${encodeURIComponent(nextProjectId)}`);
-      rootTitle = project.title || nextProjectId;
-    }
-    for (const dependency of version.dependencies || []) {
-      if (dependency.dependency_type !== "required") continue;
-      if (dependency.project_id) {
-        await resolve(dependency.project_id, dependency.version_id, false);
-      } else if (dependency.version_id) {
-        const dependencyVersion = await modrinth(`/version/${encodeURIComponent(dependency.version_id)}`);
-        await resolve(dependencyVersion.project_id, dependency.version_id, false);
-      } else if (dependency.file_name) {
-        throw new Error(`Required external dependency ${dependency.file_name} cannot be installed automatically`);
-      }
-    }
-    const file = primaryFile(version);
-    if (!file) throw new Error(`Modrinth version ${version.id} has no downloadable file`);
-    files.push({
-      projectId: nextProjectId,
-      versionId: version.id,
-      dependencyVersionPinned: !root && Boolean(requestedVersionId),
-      versionNumber: version.version_number,
-      fileName: file.filename,
-      fileSize: file.size,
-      downloadUrl: file.url,
-      sha1: file.hashes?.sha1 || null,
-    });
-  };
-  await resolve(projectId, null, true);
-  return { provider: "modrinth", title: rootTitle, gameVersion, loader: "Fabric", files };
 };
 
 const requestHandler = async (request, response) => {
@@ -237,9 +98,10 @@ const requestHandler = async (request, response) => {
     }
     return sendJson(response, 404, { error: "not_found" });
   } catch (error) {
-    if (error.status === 503) return sendJson(response, 503, { error: "catalog_busy" });
-    console.error(error);
-    return sendJson(response, 502, { error: "provider_unavailable", message: String(error?.message || error) });
+    const {status, body} = catalogFailure(error);
+    if (status !== 503) console.error("API request failed", body.error);
+    if (response.headersSent || response.destroyed) return response.destroy();
+    return sendJson(response, status, body);
   }
 };
 

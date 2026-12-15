@@ -1,3 +1,4 @@
+import { readProviderJson } from "../provider-response.mjs";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, statfsSync } from "node:fs";
 import { isIP } from "node:net";
@@ -146,7 +147,7 @@ async function providerJson(fetchImpl, url, options = {}) {
     const response = await fetchImpl(url, { ...options, headers: { ...providerHeaders, ...options.headers },
       signal: AbortSignal.timeout(15000), redirect: "error" });
     if (!response.ok) throw new Error();
-    return await response.json();
+    return await readProviderJson(response, 16 * 1024 * 1024);
   } catch { reject(503, "source_check_unavailable"); }
 }
 
@@ -235,8 +236,7 @@ export function createWorkspacePacks({
     ) WITHOUT ROWID`);
   // Rebuild the compact ledger at startup so older databases and interrupted
   // deployments are charged for every immutable manifest already retained.
-  database.exec("BEGIN IMMEDIATE");
-  try {
+  function rebuildStorageUsage() {
     database.exec(`DELETE FROM workspace_publication_storage_usage;
       INSERT INTO workspace_publication_storage_usage(scope, quota_key, pack_count, release_count, manifest_bytes)
       SELECT 'global', '*',
@@ -256,6 +256,10 @@ export function createWorkspacePacks({
       INSERT INTO workspace_publication_storage_usage(scope, quota_key, pack_count, release_count, manifest_bytes)
       SELECT 'pack', code, 0, COUNT(*), COALESCE(SUM(length(CAST(manifest_json AS BLOB))), 0)
       FROM workspace_pack_versions GROUP BY code`);
+  }
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    rebuildStorageUsage();
     database.exec("COMMIT");
   } catch (error) {
     database.exec("ROLLBACK");
@@ -379,6 +383,28 @@ export function createWorkspacePacks({
     now, reject, send, read: readPublication, normalizeManifest, resolveManifest: manifest => resolveManifest(manifest, fetchImpl),
     plainText, uuidPattern, receipt });
   return {
+    purgeAccounts({ids}) {
+      database.exec('PRAGMA main.secure_delete=ON; BEGIN IMMEDIATE');
+      try {
+        for (const id of ids) {
+          for (const {code} of database.prepare('SELECT code FROM workspace_packs WHERE owner_id=?').all(id)) {
+            for (const table of ['workspace_pack_drafts','workspace_collaborators','workspace_removed_collaborators',
+              'workspace_public_sharing','workspace_invites','workspace_pack_updates','workspace_packs']) {
+              database.prepare('DELETE FROM '+table+' WHERE code=?').run(code);
+            }
+          }
+          database.prepare('DELETE FROM workspace_pack_updates WHERE owner_id=?').run(id);
+          database.prepare('DELETE FROM workspace_pack_drafts WHERE author_id=?').run(id);
+          database.prepare('DELETE FROM workspace_collaborators WHERE account=?').run(id);
+          database.prepare('DELETE FROM workspace_removed_collaborators WHERE account=?').run(id);
+          database.prepare('DELETE FROM workspace_publication_daily_usage WHERE owner_id=?').run(id);
+          attempts.delete(id);
+        }
+        rebuildStorageUsage();
+        database.exec('COMMIT');
+      } catch(error) { database.exec('ROLLBACK'); throw error; }
+      database.exec('PRAGMA main.wal_checkpoint(TRUNCATE)');
+    },
     async handle(request, response, pathname) {
       const collection = pathname === "/v1/workspace-packs";
       const owner = pathname.startsWith("/v1/workspace-publications/");

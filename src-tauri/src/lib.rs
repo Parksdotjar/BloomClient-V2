@@ -1,4 +1,5 @@
 mod account_credentials;
+mod launcher_connection;
 mod account_purge;
 mod microsoft_auth;
 #[cfg(all(test, windows))]
@@ -255,6 +256,10 @@ struct CatalogProjectVersion {
     version_type: String,
     date_published: String,
     game_versions: Vec<String>,
+    file_name: String,
+    file_size: u64,
+    file_sha512: Option<String>,
+    loaders: Vec<String>,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -533,7 +538,7 @@ async fn get_modrinth_project_details(
         return Err("That Modrinth project selection is invalid.".into());
     }
     let loader = loader.unwrap_or_else(|| "fabric".into());
-    let cache_key = format!("v2\n{category}\n{game_version}\n{loader}\n{version_id:?}\n{}", project_id.trim());
+    let cache_key = format!("v3\n{category}\n{game_version}\n{loader}\n{version_id:?}\n{}", project_id.trim());
     if let Some(cached) = cache::read_json::<CatalogProjectDetails>(
         "catalog-details",
         &cache_key,
@@ -644,7 +649,12 @@ async fn get_modrinth_project_details(
         versions: versions
             .iter()
             .take(12)
-            .map(|version| CatalogProjectVersion {
+            .filter_map(|version| primary_modrinth_file(version).map(|file| (version, file)))
+            .map(|(version, file)| CatalogProjectVersion {
+                loaders: version.loaders.clone(),
+                file_name: file.filename.clone(),
+                file_size: file.size,
+                file_sha512: file.hashes.get("sha512").cloned(),
                 id: version.id.clone(),
                 version_number: version.version_number.clone(),
                 version_type: version.version_type.clone(),
@@ -1904,6 +1914,17 @@ fn resolve_instance_target(
 }
 
 fn save_instance_with_id(config: InstanceConfig, pack_id: Option<String>) -> Result<InstanceConfig, String> {
+    save_instance_in(&bloom_data_dir()?, config, pack_id)
+}
+
+fn save_instance_in(data_root: &std::path::Path, config: InstanceConfig, pack_id: Option<String>) -> Result<InstanceConfig, String> {
+    prepare_instance_in(data_root, config, pack_id, |_| Ok(()))
+}
+
+fn prepare_instance_in(
+    data_root: &std::path::Path, config: InstanceConfig, pack_id: Option<String>,
+    prepare: impl FnOnce(&InstanceConfig) -> Result<(), String>,
+) -> Result<InstanceConfig, String> {
     if config.featured_pack.is_some() {
         return Err("Install a curated release from the catalog or its original .mrpack file.".into());
     }
@@ -1928,13 +1949,12 @@ fn save_instance_with_id(config: InstanceConfig, pack_id: Option<String>) -> Res
     if pack_id.is_none() && config.id.is_empty() {
         return Err("Choose an instance name containing letters or numbers.".into());
     }
-    let data_root = bloom_data_dir()?;
     let (instance_root, target) = if let Some(id) = pack_id {
         config.id = id;
         let root = data_root.join("alula-packs");
         let (root, target) = instance_ownership::native_target(&root, &config.id)?;
         if data_root.join("instances").join(format!("{}.json", config.id)).exists() {
-            return load_instance(&config.id).and_then(|saved| {
+            return load_instance_from(data_root, &config.id).and_then(|saved| {
                 if saved.directory == target.to_string_lossy() && saved.version == config.version && saved.loader == config.loader {
                     Ok(saved)
                 } else { Err("This draft already belongs to another instance.".into()) }
@@ -1942,7 +1962,7 @@ fn save_instance_with_id(config: InstanceConfig, pack_id: Option<String>) -> Res
         }
         (root, target)
     } else {
-        instance_ownership::approved_target(&data_root, &config.directory, &config.id)?
+        instance_ownership::approved_target(data_root, &config.directory, &config.id)?
     };
     std::fs::create_dir(&target).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
@@ -1966,7 +1986,8 @@ fn save_instance_with_id(config: InstanceConfig, pack_id: Option<String>) -> Res
             }
         }
         config.directory = target.to_string_lossy().to_string();
-        instance_ownership::publish(&data_root, &instance_root, &config)?;
+        prepare(&config)?;
+        instance_ownership::publish(data_root, &instance_root, &config)?;
         Ok(config)
     })();
     if result.is_err() {
@@ -2073,22 +2094,36 @@ fn copy_instance_directory(
 
 fn duplicate_instance_blocking(instance_id: String) -> Result<InstanceConfig, String> {
     let _edit = workspace_install::updates::edit_lease(&instance_id)?;
+    duplicate_instance_in(&bloom_data_dir()?, &instance_id, None)
+}
+
+fn duplicate_instance_in(
+    data_root: &std::path::Path,
+    instance_id: &str,
+    assistant_source: Option<&InstanceConfig>,
+) -> Result<InstanceConfig, String> {
     if instance_id.is_empty()
         || !instance_id.chars().all(|character| character.is_ascii_alphanumeric() || character == '-')
     {
         return Err("Delight refused to duplicate an invalid instance identifier.".into());
     }
-    let source_config = load_instance(&instance_id)?;
+    let source_config = load_instance_from(data_root, instance_id)?;
     let source = std::path::PathBuf::from(&source_config.directory);
     let source_name = source.file_name().and_then(|name| name.to_str()).ok_or("Delight could not verify this instance folder.")?;
-    if !source_name.eq_ignore_ascii_case(&instance_id) || !source.is_dir() {
+    if !source_name.eq_ignore_ascii_case(instance_id) || !source.is_dir() {
         return Err("Delight refused to duplicate an unsafe or missing instance folder.".into());
+    }
+    if let Some(expected) = assistant_source {
+        if !source_config.visible || source_config.featured_pack.is_some() || source_config.id != instance_id
+            || serde_json::to_value(&source_config).ok() != serde_json::to_value(expected).ok() {
+            return Err("The shared instance changed. Review it before duplicating.".into());
+        }
+        instance_ownership::verify(data_root, instance_id, &source)?;
     }
     if source_config.loader.eq_ignore_ascii_case("fabric") {
         mod_duplicates::verify_staged_mods(&source.join("mods"))?;
     }
     let parent = source.parent().ok_or("Delight could not find the instance parent folder.")?;
-    let data_root = bloom_data_dir()?;
     let records = data_root.join("instances");
     let mut suffix = 1u32;
     let (name, id, target) = loop {
@@ -2098,10 +2133,14 @@ fn duplicate_instance_blocking(instance_id: String) -> Result<InstanceConfig, St
         if !target.exists() && !records.join(format!("{id}.json")).exists() { break (name, id, target); }
         suffix = suffix.checked_add(1).ok_or("Delight could not choose a unique duplicate name.")?;
     };
-    if let Err(error) = std::fs::create_dir(&target)
-        .map_err(|error| error.to_string())
-        .and_then(|_| copy_instance_directory(&source, &target, true))
-    {
+    // Cleanup is safe only after this operation acquired its own destination.
+    std::fs::create_dir(&target).map_err(|error| error.to_string())?;
+    let copy = if assistant_source.is_some() {
+        launcher_connection::copy_managed(&source, &target)
+    } else {
+        copy_instance_directory(&source, &target, true)
+    };
+    if let Err(error) = copy {
         let _ = std::fs::remove_dir_all(&target);
         return Err(format!("Delight could not duplicate the instance files: {error}"));
     }
@@ -2109,7 +2148,7 @@ fn duplicate_instance_blocking(instance_id: String) -> Result<InstanceConfig, St
     duplicate.id = id.clone();
     duplicate.name = name;
     duplicate.directory = target.to_string_lossy().to_string();
-    if let Err(error) = instance_ownership::publish(&data_root, parent, &duplicate) {
+    if let Err(error) = instance_ownership::publish(data_root, parent, &duplicate) {
         let _ = std::fs::remove_dir_all(&target);
         return Err(format!("The files were copied, but Delight could not save the duplicate: {error}"));
     }
@@ -3026,13 +3065,51 @@ fn open_pack_zip<R: std::io::Read + std::io::Seek>(mut file: R) -> Result<zip::Z
     Ok(archive)
 }
 
-fn extract_pack_overrides(
+fn import_output_limit(directory: &std::path::Path) -> Result<u64, String> {
+    #[cfg(windows)]
+    let available = {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::{core::PCWSTR, Win32::Storage::FileSystem::GetDiskFreeSpaceExW};
+        let path: Vec<u16> = directory.as_os_str().encode_wide().chain(Some(0)).collect();
+        let mut bytes = 0;
+        // SAFETY: the terminated path and writable counter live through this call.
+        unsafe { GetDiskFreeSpaceExW(PCWSTR(path.as_ptr()), Some(&mut bytes), None, None) }
+            .map_err(|_| "Could not check available modpack storage.")?;
+        bytes
+    };
+    #[cfg(unix)]
+    let available = {
+        let stat = rustix::fs::statvfs(directory).map_err(|_| "Could not check available modpack storage.")?;
+        (stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64)
+    };
+    const HEADROOM: u64 = 256 * 1024 * 1024;
+    available.checked_sub(HEADROOM).map(|bytes| bytes.min(PACK_OUTPUT_LIMIT))
+        .ok_or_else(|| "Free more disk space before importing the modpack.".into())
+}
+
+fn validate_override_path(path: &std::path::Path) -> Result<(), String> {
+    let root = path.iter().next().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+    let leaf = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    let suffix = leaf.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    if matches!(root.as_str(), "mods" | "libraries" | "versions" | "natives" | "plugins" | "runtime")
+        || matches!(suffix.as_str(), "jar" | "class" | "exe" | "dll" | "so" | "dylib" | "bat" | "cmd" | "ps1" | "com" | "sh" | "vbs" | "lnk" | "msi")
+    {
+        return Err("Executable modpack files must be verified manifest downloads.".into());
+    }
+    Ok(())
+}
+
+// Only the exact embedded bytes can carry bundled mods. Recheck during extraction
+// because the user-selected file can change after preflight.
+fn process_pack_overrides(
     pack: &featured_packs::Archive,
-    destination: &std::path::Path,
-) -> Result<(), String> {
+    destination: Option<&std::path::Path>,
+    mut remaining: u64,
+) -> Result<u64, String> {
     use std::io::{copy, Read};
     let mut archive = pack.open()?;
-    let mut remaining = PACK_OUTPUT_LIMIT;
+    let bundled = matches!(pack, featured_packs::Archive::Bundled(_));
+    let mut extracted = std::collections::HashSet::new();
     for root in ["overrides/", "client-overrides/"] {
         for index in 0..archive.len() {
             let mut entry = archive.by_index(index).map_err(|error| error.to_string())?;
@@ -3044,6 +3121,13 @@ fn extract_pack_overrides(
                 continue;
             }
             let relative = safe_pack_path(if entry.is_dir() { relative.strip_suffix('/').unwrap_or(relative) } else { relative })?;
+            if !bundled { validate_override_path(&relative)?; }
+            let expected = if entry.is_dir() { 0 } else { entry.size() };
+            if expected > PACK_FILE_LIMIT || expected > remaining {
+                return Err("The modpack exceeds the combined import limit.".into());
+            }
+            remaining -= expected;
+            let Some(destination) = destination else { continue };
             let target = destination.join(relative);
             if entry.is_dir() {
                 std::fs::create_dir_all(&target).map_err(|error| error.to_string())?;
@@ -3052,17 +3136,59 @@ fn extract_pack_overrides(
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
             }
-            let expected = entry.size();
-            if expected > PACK_FILE_LIMIT || expected > remaining {
-                return Err("The modpack exceeds the override extraction limit.".into());
+            // A client override can replace another config override, never a download.
+            let mut output = if extracted.insert(target.clone()) {
+                std::fs::File::create_new(&target)
+            } else {
+                std::fs::File::create(&target)
+            }.map_err(|error| format!("Could not create modpack override: {error}"))?;
+            let written = copy(&mut entry.by_ref().take(expected), &mut output).map_err(|error| error.to_string())?;
+            if written != expected || entry.read(&mut [0]).map_err(|e| e.to_string())? != 0 {
+                return Err("A modpack override differs from its declared size.".into());
             }
-            let mut output = std::fs::File::create(target).map_err(|error| error.to_string())?;
-            let written = copy(&mut entry.by_ref().take(expected + 1), &mut output).map_err(|error| error.to_string())?;
-            if written != expected { return Err("A modpack override exceeded its declared size.".into()); }
-            remaining -= written;
         }
     }
-    Ok(())
+    Ok(remaining)
+}
+
+#[cfg(test)]
+fn extract_pack_overrides(pack: &featured_packs::Archive, destination: &std::path::Path) -> Result<(), String> {
+    process_pack_overrides(pack, Some(destination), PACK_OUTPUT_LIMIT).map(|_| ())
+}
+
+#[cfg(test)]
+mod override_tests {
+    use super::*;
+    #[test]
+    fn generic_overrides_respect_downloads_and_shared_budget() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&dir).unwrap();
+        assert!(import_output_limit(&dir).unwrap() <= PACK_OUTPUT_LIMIT);
+        let path = dir.join("test.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        for root in ["overrides", "client-overrides"] {
+            zip.start_file(format!("{root}/config/test.txt"), zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"cfg").unwrap();
+        }
+        drop(zip.finish().unwrap());
+        let pack = featured_packs::Archive::File(path);
+        assert!(process_pack_overrides(&pack, None, 5).is_err());
+        assert_eq!(process_pack_overrides(&pack, Some(&dir), 6).unwrap(), 0);
+        let file = dir.join("config/test.txt");
+        std::fs::write(&file, b"verified").unwrap();
+        assert!(process_pack_overrides(&pack, Some(&dir), 6).is_err());
+        assert_eq!(std::fs::read(file).unwrap(), b"verified");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn generic_overrides_only_allow_data() {
+        for path in ["MoDs/a", "libraries/file", "versions/v/a", "config/nested/Foo.JAR", "run.cmd"] {
+            assert!(validate_override_path(path.as_ref()).is_err());
+        }
+        assert!(validate_override_path("config/options.json".as_ref()).is_ok());
+    }
 }
 
 fn import_fabric_modpack_path(
@@ -3246,6 +3372,9 @@ fn import_fabric_pack(
         if declared > PACK_OUTPUT_LIMIT { return Err("The modpack exceeds the download limit.".into()); }
         files.push((url.to_string(), relative, digest.to_string(), size));
     }
+    let override_bytes = PACK_OUTPUT_LIMIT - process_pack_overrides(&pack, None, PACK_OUTPUT_LIMIT)?;
+    let download_budget = PACK_OUTPUT_LIMIT - override_bytes;
+    if declared > download_budget { return Err("The modpack exceeds the combined import limit.".into()); }
     {
         let mut active = state
             .launch_active
@@ -3284,7 +3413,11 @@ fn import_fabric_pack(
             std::fs::create_dir(&staging).map_err(|error| error.to_string())?;
             let staged = (|| {
                 let client = pack_http_client()?;
-                let mut remaining = PACK_OUTPUT_LIMIT;
+                let output_limit = import_output_limit(&staging)?;
+                if declared + override_bytes > output_limit {
+                    return Err("Free more disk space before importing the modpack.".into());
+                }
+                let mut remaining = output_limit - override_bytes;
                 for (index, (url, path, hash, size)) in files.iter().enumerate() {
                     if cancel.load(Ordering::SeqCst) { return Err("__cancelled__".into()); }
                     let written = download_verified_pack_file(&client, url, &staging.join(path), hash, *size, remaining.min(PACK_FILE_LIMIT))?;
@@ -3293,7 +3426,7 @@ fn import_fabric_pack(
                         2 + (56 * (index + 1) / files.len()) as u8, "Downloading modpack files");
                 }
                 emit_launch(&app_for_task, &id_for_task, "installing", 60, "Applying modpack overrides");
-                extract_pack_overrides(&pack, &staging)?;
+                process_pack_overrides(&pack, Some(&staging), remaining + override_bytes)?;
                 for entry in std::fs::read_dir(&staging).map_err(|error| error.to_string())? {
                     let entry = entry.map_err(|error| error.to_string())?;
                     std::fs::rename(entry.path(), game_directory.join(entry.file_name())).map_err(|error| error.to_string())?;
@@ -5128,6 +5261,7 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_deep_link::init());
     let builder = builder
         .manage(player_links::PendingLinks::default())
+        .manage(launcher_connection::Pairing::default())
         .manage(LauncherState::default())
         .manage(now_playing::NowPlayingState::default())
         .plugin(tauri_plugin_opener::init())
@@ -5148,6 +5282,8 @@ pub fn run() {
         context
     };
     builder
+        .manage(social::reports::ReportDrop::default())
+        .on_window_event(social::reports::remember_drop)
         .setup(|app| {
             #[cfg(windows)]
             character_preview_window::listen(app.handle());
@@ -5180,6 +5316,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(social::partner::restrict_commands(tauri::generate_handler![
+            launcher_connection::launcher_connection,
             social::partner::partner_session,
             social::partner::character_preview_minimized,
             social::partner::studio_window_action,
@@ -5347,6 +5484,11 @@ pub fn run() {
             social::social_session_state,
             social::social_recovery_status,
             social::social_player_settings,
+            social::reports::launcher_report,
+            social::orefall::orefall,
+            social::reports::my_reports,
+            social::reports::report_system_preview,
+            social::reports::take_report_drop,
             social::social_party,
             ask_delight::ask_delight_scope,
             ask_delight::ask_delight_history,

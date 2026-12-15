@@ -9,6 +9,7 @@ pub(crate) struct ReviewedFile {
     pub name: String,
     pub size: u64,
     pub sha512: Option<String>,
+    pub replace_file: Option<String>,
 }
 
 impl ReviewedFile {
@@ -31,7 +32,7 @@ mod reviewed_file_tests {
         let digest = "a1".repeat(64);
         let file = ReviewedFile {
             version_id: "reviewed".into(), name: "mod.jar".into(), size: 32,
-            sha512: Some(digest.to_uppercase()),
+            sha512: Some(digest.to_uppercase()), replace_file: None,
         };
         assert!(file.verify("reviewed", "mod.jar", 32, &digest).is_ok());
         assert!(file.verify("newer", "mod.jar", 32, &digest).is_err());

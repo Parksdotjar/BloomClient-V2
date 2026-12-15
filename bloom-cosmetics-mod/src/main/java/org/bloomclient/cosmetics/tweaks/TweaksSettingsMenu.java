@@ -49,6 +49,17 @@ final class TweaksSettingsMenu extends GameOptionsScreen {
             return;
         }
         var settings = switch (feature) {
+            case SMART_TOOLS -> List.of(BEST_TOOL, SPARE, SEARCH, FAVOR, LEAVES, RESERVE, TOOL_DELAY, RETURN_TOOL, SKIP_SLOT, SERVERS);
+            case REFILL -> List.of(REFILL_KIND, REFILL_AT, SEARCH, SKIP_SLOT, NOTIFY, SERVERS);
+            case SHULKER -> List.of(PREVIEW_MODE, BOX_SCALE, TINT, TITLE);
+            case CLICKER -> List.of(ACTIVATION, CLICK_MODE, LEFT_MS, RIGHT_MS, MINE, FULL_STOP, PROTECT, RESERVE, NOTIFY, SERVERS);
+            case SAVER -> List.of(RESERVE, SAVE_USE, NOTIFY);
+            case LIGHT -> List.of(LIGHT_MODE, DARK_AT);
+            case TARGET -> List.of(TARGET_POS, DISTANCE);
+            case DEATH -> List.of(HIDE_NEAR, DISTANCE);
+            case SPACE -> List.of(SPACE_MODE, SPACE_WARN);
+            case FLIGHT -> List.of(DOUBLE_JUMP, SEARCH, LAND, ROCKETS, WING_WARN, NOTIFY, SERVERS);
+            case PICKUPS -> List.of(FEED_ROWS, FEED_TIME, FEED_GROUP, FEED_MIN, FEED_MOTION, FEED_SPEED, ICON, FEED_VOLUME);
             case ZOOM -> List.of(MODE, STRENGTH, SCROLL, SMOOTH, SENSITIVITY);
             case ARMOR -> List.of(HORIZONTAL, SLOT, EMPTY, WEAR);
             case CPS -> List.of(BUTTONS, COMBINE, LABEL);
@@ -78,6 +89,24 @@ final class TweaksSettingsMenu extends GameOptionsScreen {
             optionList().addAll(List.of(control(OUTLINE_HUE),control(OUTLINE_SATURATION),control(OUTLINE_BRIGHTNESS)));
         }
         if (feature == Feature.COUNTER) addTrackedItems();
+        if (feature == Feature.PICKUPS) {
+            optionList().addHeader(Text.literal("Pickup sound · Drop a short PCM .wav in the folder"));
+            optionList().addAll(List.of(action(PickupSound.label(), () -> { PickupSound.cycle(); refreshOptions(); }),
+                action("Open sounds folder", PickupSound::openFolder)));
+            var buttons = new ArrayList<ClickableWidget>();
+            if (MinecraftClient.getInstance().player != null && !MinecraftClient.getInstance().player.getMainHandStack().isEmpty())
+                buttons.add(action("Hide held item", () -> { Preferences.hide(Hud.heldId(),true); refreshOptions(); }));
+            for (var id : Preferences.hidden())
+                buttons.add(action("Show " + Hud.itemName(id), () -> { Preferences.hide(id,false); refreshOptions(); }));
+            if (!buttons.isEmpty()) {
+                optionList().addHeader(Text.literal("Hidden items"));
+                optionList().addAll(buttons);
+            }
+        }
+        if (feature == Feature.FLIGHT || feature == Feature.SMART_TOOLS || feature == Feature.REFILL)
+            optionList().addHeader(Text.literal("All includes the offhand"));
+        if (feature == Feature.CLICKER || feature == Feature.FLIGHT)
+            optionList().addHeader(Text.literal("Bind keys in Controls → Key Binds → Delight Tweaks"));
         if (!feature.hud) return;
         optionList().addHeader(Text.literal("Appearance"));
         var appearance = new ArrayList<ClickableWidget>();

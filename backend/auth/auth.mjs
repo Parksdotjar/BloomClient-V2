@@ -43,6 +43,7 @@ const providerConfiguration = (env) => {
 };
 
 export async function createBloomAuth({ env = process.env } = {}) {
+  let deletionHooks = null;
   const siteOrigin = cleanOrigin(env.BLOOM_SITE_URL || DEFAULT_SITE_URL);
   const production = siteOrigin.startsWith("https://");
   const secret = env.BLOOM_AUTH_SECRET || (production ? "" : "bloom-local-development-secret-change-before-production");
@@ -51,7 +52,7 @@ export async function createBloomAuth({ env = process.env } = {}) {
   const dataDirectory = path.resolve(env.BLOOM_AUTH_DATA_DIR || path.join(process.cwd(), ".bloom-auth"));
   fs.mkdirSync(dataDirectory, { recursive: true, mode: 0o700 });
   const database = new DatabaseSync(path.join(dataDirectory, "accounts.sqlite"));
-  database.exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;");
+  database.exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA secure_delete=ON;");
   const socialProviders = providerConfiguration(env);
 
   const auth = betterAuth({
@@ -78,7 +79,22 @@ export async function createBloomAuth({ env = process.env } = {}) {
       },
     },
     user: {
-      deleteUser: { enabled: true },
+      deleteUser: { enabled: true,
+        beforeDelete: async (user,request) => {
+          if (!deletionHooks || database.prepare(`SELECT 1 FROM sqlite_master WHERE type='table'
+              AND name IN ('support_tickets','partner_applications','content_entries','replay_video')`).get()) {
+            throw new Error('account_cleanup_unavailable');
+          }
+          await deletionHooks.prepare(user.id);
+          if (['https://delightproductions.org','https://bloomclient.org'].includes(siteOrigin)) await deletionHooks.unlinkEditors(user.id,request);
+          database.prepare(`DELETE FROM verification WHERE value=? OR
+            CASE WHEN json_valid(value) THEN json_extract(value,'$.link.userId')=? ELSE 0 END`).run(user.id,user.id);
+        },
+        afterDelete: async user => {
+          database.exec('PRAGMA main.wal_checkpoint(TRUNCATE)');
+          await deletionHooks.finish(user.id);
+        },
+      },
     },
     session: {
       expiresIn: 60 * 60 * 24 * 30,
@@ -116,6 +132,8 @@ export async function createBloomAuth({ env = process.env } = {}) {
     database,
     siteOrigin,
     configuredProviders: Object.keys(socialProviders),
+    setStatisticsDeletionHooks(hooks) { deletionHooks=hooks; },
+    deletionPending: id => deletionHooks?.pending?.(id) === true,
   };
 }
 
@@ -148,12 +166,15 @@ const writeFetchResponse = async (response, result) => {
   for (const [name, value] of result.headers) {
     if (name.toLowerCase() !== "set-cookie") response.setHeader(name, value);
   }
+  response.setHeader("cache-control", "no-store");
+  response.setHeader("x-content-type-options", "nosniff");
+  response.setHeader("referrer-policy", "no-referrer");
   const cookies = result.headers.getSetCookie?.() || [];
   if (cookies.length) response.setHeader("set-cookie", cookies);
   response.end(Buffer.from(await result.arrayBuffer()));
 };
 
-export function createAccountApi({ auth, configuredProviders, siteOrigin }) {
+export function createAccountApi({ auth, configuredProviders, siteOrigin, deletionPending }) {
   const sessionFor = (request) => auth.api.getSession({ headers: fromNodeHeaders(request.headers) });
 
   return {
@@ -176,6 +197,7 @@ export function createAccountApi({ auth, configuredProviders, siteOrigin }) {
         }
         const accounts = await auth.api.listUserAccounts({ headers: fromNodeHeaders(request.headers) });
         sendJson(response, 200, {
+          deletionPending: deletionPending?.(session.user.id) === true,
           user: {
             id: session.user.id,
             name: session.user.name,

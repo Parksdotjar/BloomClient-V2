@@ -105,5 +105,14 @@ export function attachEmoteRelay(server, { authenticate, now = Date.now, maxConn
       }
     }
   },sweepMs);sweep.unref();
-  return {close(){clearInterval(sweep);server.off('upgrade',upgrade);for(const c of clients)c.socket.terminate();clients.clear();wss.close();},size:()=>clients.size};
+  return {
+    purgePlayers(players) {
+      const ids=new Set(players.map(normalize));
+      for (const c of clients) {
+        if (ids.has(c.uuid)) { stop(c); c.socket.terminate(); clients.delete(c); }
+      }
+      for (const c of clients) for (const id of ids) c.subscriptions.delete(id);
+    },
+    close(){clearInterval(sweep);server.off('upgrade',upgrade);for(const c of clients)c.socket.terminate();clients.clear();wss.close();},size:()=>clients.size
+  };
 }

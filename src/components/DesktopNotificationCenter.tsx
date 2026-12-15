@@ -10,6 +10,7 @@ import { CosmeticConfetti, CosmeticUnlockArtwork, type DesktopCosmeticUnlock } f
 import "./desktop-notifications.css";
 
 const notificationContent = {
+  reportFix: { title: "Report fix verified", action: "Open My reports", icon: CheckCheck },
   modUpdateCompleted: { title: "Mods updated", action: "View Downloads", icon: PackageCheck },
   modUpdateFailed: { title: "Mod update failed", action: "Open Mods", icon: CircleAlert },
   launcherUpdate: { title: "Delight Launcher update available", action: "View update", icon: Download },

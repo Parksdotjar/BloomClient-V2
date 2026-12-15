@@ -15,6 +15,7 @@ await page.addInitScript(() => {
   const instances = ["Fabric", "Vanilla"].map((loader, i) => ({ id: String(i), name: loader, loader, version: "1.21.1", directory: "test", java: "Automatic", memory: 4096, jvmArguments: "", mods: true, resourcePacks: true, shaderPacks: true, config: true, visible: true }));
   const names = ["AmbientEnvironment", "AmbientSounds", "Animatica", "BaguetteLib", "Balm", "BBE"];
   const items = Array.from({ length: 80 }, (_, i) => ({ id: String(i), name: names[i] || `Mod ${String(i).padStart(2, "0")}`, fileName: `mod-${i}.jar`, version: "1.0", size: (i + 1) * 1024, enabled: i < 72 }));
+  Object.assign(items[7], { name: "Renamed mod", fileName: "second-0.9.jar", version: "0.9" });
   window.toolbarTest = { calls: [], failChoices: true, failSearch: false, delaySearch: false, releaseSearch: null };
   let next = 1;
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
@@ -24,6 +25,10 @@ await page.addInitScript(() => {
     async invoke(command, args) {
       window.toolbarTest.calls.push({ command, args });
       if (command === "list_instances") return instances;
+      if (command === "check_mod_maintenance") return {
+        installedReleases: { "second-0.9.jar": {projectId: "catalog-2", versionId: "second-0.9", size: 8192} },
+        updates: [], repairsAvailable: false, dependencyIssues: [], issues: [], complete: true,
+      };
       if (command === "list_instance_content") return items.map(item => ({ ...item }));
       if (command === "toggle_instance_content") { items.find(i => i.fileName === args.fileName).enabled = args.enabled; return null; }
       if (command === "get_catalog_filter_choices") {
@@ -42,7 +47,10 @@ await page.addInitScript(() => {
       if (command === "install_modrinth_content") return { sessionId: "fixture", revision: 1, tasks: [] };
       if (command === "get_modrinth_project_details") {
         if (window.toolbarTest.holdDetails) await new Promise(resolve => {window.toolbarTest.releaseDetails = resolve;});
-        return {description: window.toolbarTest.revised ? "Revised mod description" : "First mod description", dependencies: [], files: [], versions: []};
+        return {description: window.toolbarTest.revised ? "Revised mod description" : "First mod description", dependencies: [], files: [], versions: args.projectId === "catalog-2" ? ["0.9", "0.8"].map(versionNumber => ({
+          id: "second-" + versionNumber, versionNumber, versionType: "release", loaders: ["fabric"], gameVersions: ["1.21.1"],
+          fileName: "second-" + versionNumber + ".jar", fileSize: 2048, fileSha512: "ab".repeat(64),
+        })) : []};
       }
       if (command === "list_minecraft_accounts") return { activeId: null, accounts: [] };
       if (command === "get_saved_minecraft_profile") return null;
@@ -89,7 +97,8 @@ const measureTransition = async button => button.evaluate(async trigger => {
   const slideDuration = slide.effect.getTiming().duration;
   const { duration: fadeDuration, delay: fadeDelay } = fade.effect.getTiming();
   const drawerTiming = drawerSlide.effect.getTiming();
-  const actionTransitions = [trigger, copy, ...labels, ...searchHints, ...readouts].flatMap(part => part.getAnimations());
+  const outline = trigger.querySelector(".content-action-outline");
+  const actionTransitions = [trigger, outline, copy, ...labels, ...searchHints, ...readouts].flatMap(part => part.getAnimations());
   const transitions = [...listTransitions, ...railTransitions, drawerSlide, ...actionTransitions];
   const read = layer => {
     const [row, nextRow] = layer.querySelectorAll(".instance-list-row");
@@ -105,7 +114,11 @@ const measureTransition = async button => button.evaluate(async trigger => {
     const { x, right } = drawer.getBoundingClientRect();
     const buttonBounds = trigger.getBoundingClientRect();
     const actionStyle = getComputedStyle(trigger);
-    const action = { width: buttonBounds.width, right: buttonBounds.right, border: actionStyle.borderTopColor,
+    const stroke = outline.querySelector("rect");
+    const bounds = stroke.getBoundingClientRect();
+    if (Math.abs(bounds.width + Number(actionStyle.scale) - buttonBounds.width) > 1 || getComputedStyle(stroke).strokeDasharray === "none")
+      throw new Error("Dashed outline must track the moving button");
+    const action = { width: buttonBounds.width, right: buttonBounds.right, border: getComputedStyle(stroke).stroke,
       scale: Number(actionStyle.scale), labels: labels.map(label => Number(getComputedStyle(label).opacity)) };
     const hints = searchHints.map(hint => Number(getComputedStyle(hint).opacity));
     const context = readouts.map(readout => Number(getComputedStyle(readout).opacity));
@@ -265,7 +278,7 @@ try {
   await page.waitForFunction(()=>typeof window.toolbarTest.releaseDetails==="function");
   assert.ok(await page.getByText("First mod description",{exact:true}).isVisible());
   assert.equal(await page.getByText("Loading project details",{exact:true}).count(),0);
-  await page.evaluate(()=>window.toolbarTest.releaseDetails());
+  await page.evaluate(()=>{ window.toolbarTest.holdDetails = false; window.toolbarTest.releaseDetails(); });
   await page.getByText("Revised mod description",{exact:true}).waitFor();
   await page.keyboard.press("Escape");
   await sidebar.getByRole("button", { name: "Reset filters", exact: true }).click(); await results("Catalog Sample");
@@ -274,12 +287,32 @@ try {
   assert.ok(await sidebar.getByRole("button", { name: "Reset filters", exact: true }).isDisabled());
 
   await sidebar.getByRole("button", { name: "Category", exact: true }).press("ArrowDown");
-  await page.keyboard.press("Escape");
-  assert.equal(await page.getByRole("dialog", { name: "Category" }).count(), 0);
+  const categoryDialog = page.getByRole("dialog", { name: "Category" }); await categoryDialog.waitFor(); await page.keyboard.press("Escape");
+  await categoryDialog.waitFor({state:"hidden", timeout:2000});
   await page.keyboard.press("Escape");
   assert.ok(await sidebar.isVisible(), "Escape closes the dropdown and leaves the sidebar visible");
   await page.getByRole("button", { name: "Install Catalog Sample", exact: true }).click();
   await page.waitForFunction(() => window.toolbarTest.calls.some(c => c.command === "install_modrinth_content" && c.args.instanceId === "0" && c.args.projectId === "catalog-1"));
+
+  const replacements = () => page.evaluate(() => window.toolbarTest.calls.filter(c => c.command === "install_modrinth_content" && c.args.projectId === "catalog-2"));
+  await page.getByRole("button", { name: "Install Second Mod" }).click();
+  const prompt = page.getByRole("group", { name: "Replace installed mod" });
+  await prompt.waitFor();
+  assert.deepEqual(await prompt.locator(".mod-replace-files span").allTextContents(), ["second-0.9.jar", "second.jar"]);
+  await prompt.getByText("Keep current").click();
+  assert.equal((await replacements()).length, 0);
+  await page.getByRole("button", { name: "Open details for Second Mod" }).click();
+  assert.ok(await page.getByRole("button", { name: "Installed 0.9" }).isDisabled());
+  await page.getByRole("button", { name: "Install 0.8" }).click();
+  await prompt.waitFor();
+  assert.deepEqual(await prompt.locator(".mod-replace-files span").allTextContents(), ["second-0.9.jar", "second-0.8.jar"]);
+  assert.equal((await replacements()).length, 0);
+  await page.screenshot({path: "logs/catalog-filter-sidebar/replacement.png"});
+  await prompt.getByRole("button", { name: "Replace", exact: true }).click();
+  await prompt.waitFor({state: "hidden"});
+  const requests = await replacements();
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0].args.reviewed, { versionId: "second-0.8", name: "second-0.8.jar", size: 2048, sha512: "ab".repeat(64), replaceFile: "second-0.9.jar" });
 
   // Delayed old filters must not replace the current results.
   await page.evaluate(() => { window.toolbarTest.delaySearch = true; });

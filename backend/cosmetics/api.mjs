@@ -1,12 +1,15 @@
 import { clientIp } from "../client-ip.mjs";
-import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
 import { ApiError, requireValue, uuid, validateCape } from './assets.mjs';
 import { SupabaseCosmeticsStore } from './store.mjs';
 import { SqliteCosmeticsStore } from './sqlite-store.mjs';
 import { wingRequest } from './wings.mjs';
 import { createPartnerCapes } from './partner-capes.mjs';
+import { purgeCosmetics } from './account-purge.mjs';
 import { createMinecraftProofs, MinecraftProofError, verifyMinecraftJoin } from '../minecraft-proof.mjs';
 
+const deriveKey = promisify(scrypt);
 const hash = value => createHash('sha256').update(value).digest('hex');
 const assetId = value => { requireValue(typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value), 'invalid_id'); return value; };
 const bearer = request => {
@@ -24,16 +27,7 @@ async function readBody(request, limit = 16384) {
   requireValue(body && typeof body==='object' && !Array.isArray(body),'json_object_required');
   return body;
 }
-export async function verifyMinecraft(token) {
-  const response = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-    headers:{authorization:`Bearer ${token}`}, signal:AbortSignal.timeout(8000), redirect:'error'
-  });
-  if (response.status === 401 || response.status === 403 || response.status === 404) throw new ApiError(401,'minecraft_sign_in_required');
-  if (!response.ok) throw new ApiError(503,'identity_service_unavailable');
-  return uuid((await response.json()).id);
-}
-
-export function createCosmeticsApi({ store, owners = [], verify = verifyMinecraft, verifyJoin = verifyMinecraftJoin, now = Date.now, studioPasswordHash = '' } = {}) {
+export function createCosmeticsApi({ store, owners = [], verifyJoin = verifyMinecraftJoin, now = Date.now, studioPasswordHash = '' } = {}) {
   const enabled = !!store;
   const partners = store?.db && createPartnerCapes(store);
   store?.partnerPages?.migrateLegacyApprovals();
@@ -42,9 +36,18 @@ export function createCosmeticsApi({ store, owners = [], verify = verifyMinecraf
   const json = (res,status,data) => { res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','x-content-type-options':'nosniff'}); res.end(JSON.stringify(data)); };
   const limit = (key, maximum) => {
     const time = now(), item = rates.get(key);
-    if (!item || item.until <= time) rates.set(key,{count:1,until:time+60000});
-    else if (++item.count > maximum) throw new ApiError(429,'too_many_requests');
-    if (rates.size > 10000) { for (const [k,v] of rates) if (v.until <= time) rates.delete(k); if (rates.size > 10000) throw new ApiError(503,'busy'); }
+    if (item && item.until > time) {
+      if (++item.count > maximum) throw new ApiError(429,'too_many_requests');
+      return;
+    }
+    // All buckets have the same lifetime. Append renewals to keep expiry order.
+    if (item) rates.delete(key);
+    while (rates.size >= 10000) {
+      const [oldest,bucket] = rates.entries().next().value;
+      if (bucket.until > time) throw new ApiError(503,'busy');
+      rates.delete(oldest);
+    }
+    rates.set(key,{count:1,until:time+60000});
   };
   const minecraftProofs = enabled ? createMinecraftProofs({
     audience:'https://api.north.bloomclient.org/minecraft/v1/cosmetics/auth/session',
@@ -52,21 +55,22 @@ export function createCosmeticsApi({ store, owners = [], verify = verifyMinecraf
   }) : null;
   const identity = async request => {
     const token = bearer(request);
-    if (!token.startsWith('bca_')) {
-      // Reserved service tokens never leave this service. Older clients use Minecraft profile verification.
-      if (/^b(?:cs|st)_/.test(token)) throw new ApiError(401,'cosmetics_session_required');
-      return uuid(await verify(token));
-    }
     if (!/^bca_[\w-]{43}$/.test(token)) throw new ApiError(401,'cosmetics_session_required');
     const session = await store.session(hash(token)), expiresAt = Date.parse(session?.expires_at);
     if (!session || !Number.isFinite(expiresAt) || expiresAt <= now()) throw new ApiError(401,'cosmetics_session_expired');
     return uuid(session.uuid);
   };
   const studioOwner = ownerSet.size === 1 ? ownerSet.values().next().value : null;
-  const studioPassword = value => {
+  let passwordChecks = 0;
+  const studioPassword = async value => {
     if (!studioPasswordHash || !/^[a-f0-9]{32}:[a-f0-9]{64}$/.test(studioPasswordHash)) return false;
-    const [salt, expected] = studioPasswordHash.split(':'), actual = scryptSync(value,salt,32);
-    return timingSafeEqual(actual,Buffer.from(expected,'hex'));
+    if (passwordChecks >= 4) throw new ApiError(503,'busy');
+    passwordChecks++;
+    try {
+      const [salt, expected] = studioPasswordHash.split(':');
+      const actual = await deriveKey(value,salt,32);
+      return timingSafeEqual(actual,Buffer.from(expected,'hex'));
+    } finally { passwordChecks--; }
   };
   const owner = async request => {
     const token = bearer(request);
@@ -81,11 +85,15 @@ export function createCosmeticsApi({ store, owners = [], verify = verifyMinecraf
     if (!studioOwner || !/^bst_[\w-]{43}$/.test(bearer(request))) throw new ApiError(403,'studio_owner_required');
     if (await owner(request) !== studioOwner) throw new ApiError(403,'studio_owner_required');
   };
+  const credit = cape => cape.public_creator
+    ? {partner:{id:cape.public_creator,name:cape.creator_name,verifiedPartner:true,
+        ...(cape.creator_brand?{brand:JSON.parse(cape.creator_brand)}:{})}}
+    : cape.partner_id ? {partner:{id:cape.partner_id,name:cape.partner_name}} : {};
   const describe = async cape => {
     const r = await store.revision(cape.current_revision);
     if (!r) throw new ApiError(503,'revision_unavailable');
     return { id:cape.id, capeId:cape.id, name:cape.name, textureRevision:r.id, textureUrl:await store.lease(r.texture_path),
-      ...(cape.partner_id ? {partner:{id:cape.partner_id,name:cape.partner_name}} : {}),
+      ...credit(cape),
       textureSha256:r.texture_sha256, width:r.width,height:r.height,
       elytraUrl:r.elytra_path ? await store.lease(r.elytra_path) : null, elytraSha256:r.elytra_sha256 || null,
       elytraWidth:r.elytra_width || null, elytraHeight:r.elytra_height || null,
@@ -93,9 +101,19 @@ export function createCosmeticsApi({ store, owners = [], verify = verifyMinecraf
   };
   const describePublic=async cape=>{
     if (!store.partnerPages || !store.db.prepare('SELECT 1 FROM listed_partner_capes WHERE cape_id=?').get(cape.id))return describe(cape);
-    return {...store.partnerPages.description(cape),...(cape.partner_id?{partner:{id:cape.partner_id,name:cape.partner_name}}:{})};
+    return {...store.partnerPages.description(cape),...credit(cape)};
   };
   return { enabled,
+    purgeAccounts(subject) {
+      if (!enabled) return;
+      if (!store.db) throw new Error('cosmetics_purge_storage_unavailable');
+      purgeCosmetics(store,subject);
+      for (const player of subject.players) {
+        const compact = player.replaceAll('-','');
+        for (const [key,session] of studioSessions) if (session.uuid === compact) studioSessions.delete(key);
+        for (const key of rates.keys()) if (key.split(':').includes(compact)) rates.delete(key);
+      }
+    },
     async authenticateGameSession(request) {
       if (!enabled) throw new ApiError(503,'cosmetics_not_configured');
       const token = bearer(request);
@@ -124,15 +142,16 @@ export function createCosmeticsApi({ store, owners = [], verify = verifyMinecraf
           response.writeHead(200,{'content-type':'image/png','content-length':bytes.length,'cache-control':'no-store','x-content-type-options':'nosniff','access-control-allow-origin':'*'});response.end(bytes);
         } else {
           const result=store.transaction(()=>{
-            const describe=entry=>pages.description(entry);
+            if (!parts.length && url.searchParams.get('drops')==='1') return pages.drops();
             if (!parts.length) {
               const rows=pages.list(url.searchParams.get('q')?.trim()??'',url.searchParams.get('cursor')??'');
-              const items=rows.slice(0,24).map(row=>pages.publicProfile(row,describe,true));
-              return {items,nextCursor:rows.length>items.length?items.at(-1).handle:null};
+              const items=pages.publicProfiles(rows.slice(0,24),true);
+              const spotlight=!url.searchParams.get('q')?.trim() && !url.searchParams.get('cursor') ? pages.spotlight() : null;
+              return {items,spotlight,nextCursor:rows.length>items.length?items.at(-1).handle:null};
             }
             const byId=parts[0]==='by-id' && parts.length===2;
             if (!byId && parts.length!==1) throw new ApiError(404,'partner_not_found');
-            return pages.publicProfile(pages.resolve(parts.at(-1),byId),describe);
+            return pages.publicProfiles([pages.resolve(parts.at(-1),byId)])[0];
           },true);
           json(response,200,result);
         }
@@ -167,9 +186,15 @@ export function createCosmeticsApi({ store, owners = [], verify = verifyMinecraf
           const method=request.method;
           let result;
           if(pathname==='/v1/partner/profile' && method==='GET') result=pages.draft(player);
-          else if(pathname==='/v1/partner/profile' && method==='PUT') result=pages.save(player,await input(24000),checkAccess);
+          else if(pathname==='/v1/partner/skin' && method==='GET') result=await social.playerDirectory.skin(player.uuid);
+          else if(pathname==='/v1/partner/profile' && method==='PUT') result=pages.save(player,await input(64000),checkAccess);
           else if(['/v1/partner/profile/publish','/v1/partner/profile/unpublish'].includes(pathname) && method==='POST') {
-            result=pages.publish(player,await input(1024),pathname.endsWith('/publish'),checkAccess);
+            const body=await input(1024), publishing=pathname.endsWith('/publish');
+            let skinUrl=null;
+            if (publishing && !pages.draft(player).profile.avatarId) {
+              try { skinUrl=(await social.playerDirectory.skin(player.uuid)).skinUrl; } catch { /* A temporary skin outage must not prevent publishing. */ }
+            }
+            result=pages.publish(player,body,publishing,checkAccess,skinUrl);
           } else if(pathname==='/v1/partner/media' && method==='POST') result=pages.upload(player,await input(6*1024*1024),checkAccess);
           else if(/^\/v1\/partner\/media\/[a-f0-9]{64}$/.test(pathname) && method==='GET') result=pages.privateMedia(player,pathname.split('/').at(-1));
           else if(pathname==='/v1/partner/library' && method==='GET') {
@@ -212,7 +237,7 @@ export function createCosmeticsApi({ store, owners = [], verify = verifyMinecraf
         limit(`studio-login:${clientIp(request)}`,5);
         const body = await readBody(request,1024);
         requireValue(studioOwner && typeof body.password === 'string' && body.password.length >= 16 && body.password.length <= 256,'studio_password_required');
-        if (!studioPassword(body.password)) throw new ApiError(401,'studio_password_invalid');
+        if (!(await studioPassword(body.password))) throw new ApiError(401,'studio_password_invalid');
         const token = `bst_${randomBytes(32).toString('base64url')}`, until = now()+30*24*60*60*1000;
         if (studioSessions.size >= 16) studioSessions.delete(studioSessions.keys().next().value);
         studioSessions.set(hash(token),{uuid:studioOwner,until});
@@ -232,6 +257,35 @@ export function createCosmeticsApi({ store, owners = [], verify = verifyMinecraf
       } else if (pathname === '/v1/capes' && method === 'GET') {
         const capes = await store.catalog();
         json(response,200,{items:await Promise.all(capes.map(describePublic))});
+      } else if (pathname === '/v1/capes/drops' && method === 'GET') {
+        const player=await identity(request);
+        if (!store.partnerPages) throw new ApiError(503,'partner_service_unavailable');
+        json(response,200,store.transaction(()=>store.partnerPages.drops(player),true));
+      } else if (pathname === '/v1/capes/saved' && (method === 'GET' || method === 'PUT')) {
+        const body=method==='PUT' ? await readBody(request,1024) : null;
+        const player=await identity(request);
+        if (!store.partnerPages) throw new ApiError(503,'partner_service_unavailable');
+        const result=store.transaction(()=>{
+          const db=store.db;
+          if (method==='PUT') {
+            const partnerId=assetId(body?.partnerId);
+            const itemId=body.itemId===undefined ? '' : assetId(body.itemId);
+            requireValue(typeof body.saved==='boolean','invalid_saved_state');
+            if (!body.saved) {
+              db.prepare('DELETE FROM partner_saves WHERE player_uuid=? AND public_id=? AND item_id=?').run(player,partnerId,itemId);
+            } else {
+              const visible=itemId
+                ? db.prepare('SELECT 1 FROM listed_partner_capes WHERE public_id=? AND cape_id=?').get(partnerId,itemId)
+                : db.prepare('SELECT 1 FROM live_partner_profiles WHERE public_id=?').get(partnerId);
+              if (!visible) throw new ApiError(404,'unavailable');
+              db.prepare('INSERT OR IGNORE INTO partner_saves VALUES(?,?,?)').run(player,partnerId,itemId);
+              if (db.prepare('SELECT COUNT(*) n FROM partner_saves WHERE player_uuid=?').get(player).n>200)
+                throw new ApiError(409,'saved_limit');
+            }
+          }
+          return store.partnerPages.saved(player);
+        });
+        json(response,200,result);
       } else if (pathname === '/v1/capes/locker' && method === 'GET') {
         const player = await playerFor();
         if(!store.locker)throw new ApiError(503,'locker_unavailable');
@@ -268,6 +322,13 @@ export function createCosmeticsApi({ store, owners = [], verify = verifyMinecraf
           items.push({uuid:id,...(allowed?descriptions.get(cape.id):{capeId:null}),badgeVisible:active.has(id) && p?.badge_visible!==false});
         }
         json(response,200,{items});
+      } else if (pathname === '/v1/capes/locker/equipped' && method === 'PUT') {
+        const body = await readBody(request, 1024), player = await identity(request);
+        if (!store.equipOwnedRevision) throw new ApiError(503,'locker_unavailable');
+        const id = body.capeId === null ? null : assetId(body.capeId);
+        const revision = id === null ? null : assetId(body.revision);
+        await store.equipOwnedRevision(player,id,revision);
+        json(response,200,{uuid:player,capeId:id,revision});
       } else if (pathname === '/v1/capes/equipped' && method === 'PUT') {
         const body = await readBody(request), player = await playerFor(body.expectedAccountId);
         const id = body.capeId === null ? null : assetId(body.capeId);
@@ -277,7 +338,7 @@ export function createCosmeticsApi({ store, owners = [], verify = verifyMinecraf
         const player = await playerFor(), p = (await store.players([player]))[0];
         json(response,200,{uuid:player,capeId:p?.cape_id && (!store.canUseCape || await store.canUseCape(player,p.cape_id)) ? p.cape_id : null,badgeVisible:p?.badge_visible !== false,canPublish:ownerSet.has(player)});
       } else if (pathname === '/v1/cosmetics/badge' && method === 'PUT') {
-        const player = await identity(request), body = await readBody(request);
+        const body = await readBody(request), player = await identity(request);
         requireValue(typeof body.visible === 'boolean'); await store.badge(player,body.visible);
         json(response,200,{visible:body.visible});
       } else if (pathname === '/v1/cosmetics/sessions' && method === 'POST') {

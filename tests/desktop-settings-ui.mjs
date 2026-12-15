@@ -111,10 +111,27 @@ async function checkInstanceCreation() {
     await button(field).click(); await button(value,page.getByRole("dialog",{name:field,exact:true})).click();
   };
   const currentStep = () => page.locator(".creation-steps [aria-current=step]").innerText();
-  assert.equal(await currentStep(), "Source");
-  await fits(button("Import from file"));
+  const sidebar = page.getByRole("region", {name:"Instance library"});
+  const sources = sidebar.getByRole("navigation", {name:"New instance options"});
+  await sources.waitFor();
+  assert.equal(await sources.getByRole("button").count(),5);
+  const back = button("Back",sidebar);
+  const bounds = el => [el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight, getComputedStyle(el).scale];
+  const box = await back.evaluate(bounds);
+  assert.equal(box[2], await sidebar.evaluate(el => el.clientWidth));
+  assert.equal(box[4], "none");
+  const main = await page.locator("main.content > :first-child").elementHandle();
+  await back.click();
+  assert.deepEqual(await button("New instance",sidebar).evaluate(bounds),box);
+  await button("New instance",sidebar).click();
+  assert.ok(await main.evaluate(el=>el.isConnected));
+  await button("Start from scratch",sources).focus();
+  await page.keyboard.press("Escape");
+  await button("New instance",sidebar).waitFor();
+  await button("New instance",sidebar).click();
+  await sources.evaluate(el => Promise.all(el.parentElement.getAnimations().map(a => a.finished)));
+  await fits(button("Import from file",sources));
   await photo("creation-source");
-  await button("Cancel").click(); await start();
   await button("Start from scratch").click();
   assert.equal(await currentStep(), "Setup");
   assert.ok(await button("Review").isDisabled());
@@ -238,6 +255,63 @@ async function checkWorkspaceTools() {
   await button("Back").click();
   await button("Start from scratch").waitFor();
 }
+async function checkDropdownMotion() {
+  const trigger = button("Interface font");
+  const menu = page.locator(".select-menu-portal");
+  await page.evaluate(() => {
+    window.dropdownTransitions = [];
+    document.addEventListener("transitionrun", event => {
+      if (event.target.matches(".select-menu-portal")) {
+        window.dropdownTransitions.push([event.target.inert, event.propertyName]);
+      }
+    });
+  });
+  await trigger.click();
+  await menu.locator(".chosen").waitFor();
+  await menu.evaluate(el => Promise.allSettled(el.getAnimations().map(a => a.finished)));
+  await page.keyboard.press("Escape");
+  await menu.waitFor({state:"detached"});
+  assert.equal(await trigger.evaluate(el => el === document.activeElement),true);
+  const transitions = await page.evaluate(() => window.dropdownTransitions);
+  for (const closing of [false,true]) for (const prop of ["opacity","translate"])
+    assert.ok(transitions.some(([exit,key]) => exit === closing && key === prop), JSON.stringify(transitions));
+  await trigger.press("ArrowDown");
+  await menu.locator(".chosen:focus").waitFor();
+  await trigger.evaluate(el=>el.click());
+  await trigger.evaluate(el=>el.click());
+  await menu.evaluate(el => Promise.allSettled(el.getAnimations().map(a => a.finished)));
+  assert.equal(await menu.evaluate(el=>el.inert),false);
+  await menu.locator(".chosen").click();
+  await menu.waitFor({state:"detached"});
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await trigger.click();
+  assert.equal(await menu.evaluate(el=>el.getAnimations().length),0);
+  await page.keyboard.press("Escape");
+  assert.equal(await menu.count(),0);
+  await page.emulateMedia({reducedMotion:"no-preference"});
+}
+
+async function checkMotionReset() {
+  const sections = page.getByRole("navigation", { name: "Settings sections" });
+  const readSettings = () => page.evaluate(() => JSON.parse(localStorage.getItem("bloom-settings")));
+  const before = await readSettings();
+  await button("Performance", sections).click();
+  await button("Ultra Performance Mode").click();
+  await page.locator('html[data-performance="ultra"][data-animations="off"]').waitFor();
+  await button("Appearance", sections).click();
+  await button("Reset appearance").click();
+  await page.locator('html[data-performance="normal"][data-animations="on"]').waitFor();
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem("bloom-settings")).ultraPerformance === false);
+  await page.reload();
+  await page.locator('html[data-performance="normal"][data-animations="on"]').waitFor();
+  const after = await readSettings();
+  assert.equal(after.ultraPerformance, false);
+  assert.equal(after.animations, true);
+  assert.equal(after.characterMotion, "normal");
+  for (const key of ["memory", "gameDirectory", "downloadWorkers"]) assert.equal(after[key], before[key]);
+  await open("Settings");
+  await button("Appearance", sections).click();
+}
 async function checkDefaultAppearance() {
   const dimensions = el => [el.offsetWidth, el.offsetHeight];
   const accentBox = await button("Choose custom accent color").evaluate(dimensions);
@@ -285,9 +359,18 @@ try {
   await button("Appearance preset").click(); await button("Apply Legacy").click();
   assert.equal(await button("Choose custom accent color").innerText(), "#DA733E");
   assert.equal(await page.evaluate(() => "accentMode" in JSON.parse(localStorage.getItem("bloom-settings"))),false);
-  await button("Reset appearance").click();
+  await checkMotionReset();
+  await checkDropdownMotion();
   const sections = page.getByRole("navigation", { name: "Settings sections" });
   const selectSection = name => button(name, sections).click();
+  await selectSection("AI Assistants");
+  const guide = page.getByRole("region", { name: "Connect Codex" });
+  const urlMcp = "https://delightproductions.org/mcp";
+  assert.equal(await guide.getByLabel("Codex command", {exact:true}).inputValue(), "codex mcp add delight --url " + urlMcp);
+  await button("Desktop",guide).click();
+  assert.equal(await guide.getByLabel("server address", {exact:true}).inputValue(),urlMcp);
+  await button("Terminal",guide).click();
+  assert.equal(await guide.getByText(/Claude/).count(),0);
   await selectSection("Background");
   assert.match(await button("Background source").innerText(), /Solid color/);
   assert.equal(await page.evaluate(() => "customBackground" in JSON.parse(localStorage.getItem("bloom-settings"))), false);
@@ -351,7 +434,7 @@ try {
     }
     for (const control of await page.locator(".settings-section:visible .select-trigger:enabled:visible").all()) {
       await control.click();
-      await fits(page.locator(".select-menu-portal:visible").last());
+      await fits(page.locator(".select-menu-portal:not([inert]):visible").last());
       await page.keyboard.press("Escape");
       assert.equal(await control.getAttribute("aria-expanded"), "false");
     }
@@ -499,7 +582,7 @@ try {
   await page.waitForFunction(() => window.calls.filter(c => c.cmd.includes("set_webview_zoom")).at(-1)?.args.value === 1.25);
   await button("Reset appearance").click();
   await size.focus(); await page.keyboard.press("ArrowDown"); await page.waitForFunction(() => document.activeElement?.textContent === "95%");
-  await photo("settings-dropdown"); await fits(page.locator(".select-menu-portal"));
+  await photo("settings-dropdown"); await fits(page.locator(".select-menu-portal:not([inert])"));
   await button("110%").click();
   await page.waitForFunction(() => window.calls.some(c => c.cmd.includes("set_webview_zoom") && c.args.value === 1.1));
   await button("Compact").click(); await button("Reduce motion").click();
@@ -523,7 +606,7 @@ try {
   await search.fill("can run at once"); await page.locator(".settings-search-results button").first().click();
   assert.equal(await page.locator(".settings-section:visible").getAttribute("data-settings-section"), "Downloads");
   await page.setViewportSize({ width: 900, height: 680 });
-  await selectSection("Appearance"); await size.click(); await fits(page.locator(".select-menu-portal")); await page.keyboard.press("Escape");
+  await selectSection("Appearance"); await size.click(); await fits(page.locator(".select-menu-portal:not([inert])")); await page.keyboard.press("Escape");
   await photo("settings-minimum");
   const sizeHelp = button("About Interface size");
   await sizeHelp.focus(); await page.getByRole("tooltip").filter({hasText:"Adjust the size of text and controls."}).waitFor();
@@ -548,7 +631,19 @@ try {
   await fits(picker);
   for (const image of await picker.locator("img").all()) await checkSquareIcon(image);
   const pickerBounds = await picker.boundingBox(), barBounds = await choose().boundingBox();
-  assert.ok(pickerBounds.y + pickerBounds.height <= barBounds.y || pickerBounds.y >= barBounds.y + barBounds.height);
+  assert.ok(Math.abs(pickerBounds.y - barBounds.y) < 1 && Math.abs(pickerBounds.x - barBounds.x) < 1,
+    "Switch instance expands from its own top edge");
+  assert.ok(Math.abs(pickerBounds.width - barBounds.width) < 1);
+  await picker.evaluate(el => Promise.allSettled(el.getAnimations({subtree:true}).map(animation => animation.finished)));
+  const selectedRow = picker.locator('button[aria-pressed="true"]');
+  assert.equal(await selectedRow.evaluate(el => el === document.activeElement), true);
+  const selectedBounds = await selectedRow.boundingBox(), mark = await picker.locator(".switch-mark").boundingBox();
+  assert.ok(Math.abs(selectedBounds.y + selectedBounds.height/2 - mark.y - mark.height/2) < 1);
+  await page.keyboard.press("Escape");
+  await picker.waitFor({state:"hidden"});
+  await choose().press("ArrowDown");
+  await picker.waitFor();
+  assert.equal(await selectedRow.evaluate(el => el === document.activeElement), true);
   await photo("instance-picker");
   assert.equal(await picker.getByRole("textbox").count(),0);
   assert.equal(await picker.getByRole("button",{name:"New instance"}).count(),0);
@@ -583,7 +678,7 @@ try {
   await button("Page 2").click(); assert.notEqual(await previous.innerText(), old); await button("Previous page").click(); assert.equal(await previous.innerText(), old);
   for (const trigger of [button("Actions for Meadow"), page.locator(".installed-content-item .content-dots").first()]) {
     await trigger.click();
-    assert.equal(await page.locator(".select-menu-portal:visible").evaluate(el=>getComputedStyle(el,"::before").content),"none");
+    assert.equal(await page.locator(".select-menu-portal:not([inert]):visible").evaluate(el=>getComputedStyle(el,"::before").content),"none");
     await page.keyboard.press("Escape");
   }
   await button("Open instance folder").click(); assert.ok(await page.evaluate(() => window.calls.some(c => c.cmd === "open_instance_folder" && c.args.instanceId === "0")));

@@ -241,6 +241,7 @@ fn apply_additions(
     config: &InstanceConfig,
     report: &CompatibilityReport,
     selection: &Selection,
+    replacements: &BTreeMap<String, String>,
     local_sources: &BTreeMap<String, PathBuf>,
     cancel: &AtomicBool,
     on_file: impl FnMut(usize, u64),
@@ -252,7 +253,7 @@ fn apply_additions(
         config,
         report,
         selection,
-        &BTreeMap::new(),
+        replacements,
         local_sources,
         cancel,
         on_file,
@@ -261,7 +262,39 @@ fn apply_additions(
         return Err("__cancelled__".into());
     }
     let current = crate::load_instance(&config.id)?;
-    commit_mod_additions(&current, report, selection, &stage)
+    if replacements.is_empty() {
+        commit_mod_additions(&current, report, selection, &stage)
+    } else {
+        super::maintenance::commit_updates(&current, report, selection, replacements, &stage).map(|_| ())
+    }
+}
+
+// The renderer can suggest a filename, but cannot authorize removing a
+// different project. Staging also checks the downloaded Fabric ID against it.
+fn replacement_target(
+    files: &[CheckedFile],
+    project: &str,
+    reviewed: &content_downloads::ReviewedFile,
+    pins: &[PlayerFile],
+) -> Result<Option<String>, String> {
+    let Some(name) = reviewed.replace_file.as_deref() else { return Ok(None) };
+    let old = files.iter().find(|f| f.file_name == name && f.enabled).ok_or(STALE)?;
+    if old.mod_id.is_none() || old.fingerprint.is_none() || old.duplicate_group.is_some()
+        || old.project_id.as_deref().is_some_and(|id| id != project)
+        || files.iter().any(|f| f.enabled && f.file_name != name &&
+            (f.project_id.as_deref() == Some(project) || f.mod_id == old.mod_id))
+    {
+        return Err("Review the installed versions in Mods before replacing this file.".into());
+    }
+    if protected_mod(pins, name, Some(project)) || crate::cosmetics::is_managed_file(name) {
+        return Err("This version is managed. Use its normal update or repair action.".into());
+    }
+    if old.version_id.as_deref() == Some(&reviewed.version_id)
+        || reviewed.sha512.as_ref().is_some_and(|hash| old.fingerprint.as_ref().is_some_and(|h| h.eq_ignore_ascii_case(hash)))
+    {
+        return Err("Already installed.".into());
+    }
+    Ok(Some(name.to_owned()))
 }
 
 pub(crate) fn install_catalog(
@@ -281,7 +314,7 @@ pub(crate) fn install_catalog(
         0,
         0,
     );
-    let (physical, selection, title) = tauri::async_runtime::block_on(async {
+    let (physical, selection, title, replacements) = tauri::async_runtime::block_on(async {
         let mut working = scan(config).await?;
         let mut versions = super::super::lookup_versions(&working.files).await?;
         let physical = working.clone();
@@ -293,11 +326,21 @@ pub(crate) fn install_catalog(
         }
         let mut selection = Selection::new();
         let title = catalog.title(project).await;
+        let mut replacements = BTreeMap::new();
+        if let Some(reviewed) = &task.reviewed {
+            if let Some(old) = replacement_target(&working.files, project, reviewed, &pins)? {
+                working.files.retain(|f| f.file_name != old);
+                replacements.insert(old, reviewed.name.clone());
+            }
+        }
         let root_name = if let Some(current) = working
             .files
             .iter()
             .find(|file| file.enabled && file.project_id.as_deref() == Some(project))
         {
+            if task.reviewed.as_ref().is_some_and(|r| current.version_id.as_ref() != Some(&r.version_id)) {
+                return Err("A different version is installed. Refresh Mods and confirm the replacement.".into());
+            }
             current.file_name.clone()
         } else {
             let version = if let Some(reviewed) = &task.reviewed {
@@ -336,7 +379,7 @@ pub(crate) fn install_catalog(
             &pins,
         )
         .await?;
-        Ok::<_, String>((physical, selection, title))
+        Ok::<_, String>((physical, selection, title, replacements))
     })?;
     let only_reviewed = selection.len() == 1 && selection.get(&task.project_id).is_some_and(|item|
         task.reviewed.as_ref().and_then(|file| file.sha512.as_deref()).is_some_and(|hash| hash.eq_ignore_ascii_case(&item.file.sha512)));
@@ -349,6 +392,7 @@ pub(crate) fn install_catalog(
         config,
         &physical,
         &selection,
+        &replacements,
         &BTreeMap::new(),
         cancel,
         |done, bytes| {
@@ -534,18 +578,10 @@ fn install_local_mods(
         .await?;
         Ok::<_, String>((physical, selection, sources, names, replacements))
     })?;
-    if !replacements.is_empty() {
-        let cancel = AtomicBool::new(false);
-        let stage = stage_mods(config, &physical, &selection, &replacements, &sources, &cancel, |_, _| {})?;
-        super::maintenance::commit_updates(config, &physical, &selection, &replacements, &stage)?;
-    } else { apply_additions(
-        config,
-        &physical,
-        &selection,
-        &sources,
-        &AtomicBool::new(false),
-        |_, _| {},
-    )?; }
+    apply_additions(
+        config, &physical, &selection, &replacements, &sources,
+        &AtomicBool::new(false), |_, _| {},
+    )?;
     Ok(names)
 }
 
@@ -582,6 +618,7 @@ pub(crate) fn complete_pack_import(
         config,
         &physical,
         &selection,
+        &BTreeMap::new(),
         &BTreeMap::new(),
         cancel,
         |_, _| {},
@@ -905,4 +942,31 @@ pub(super) fn check_staged_fabric_requirements(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod catalog_replace_tests {
+    use super::*;
+
+    #[test]
+    fn replacement_requires_one_matching_enabled_source() {
+        let old = CheckedFile {
+            category: "mods", file_name: "old.jar".into(), enabled: true, size: 10,
+            state: super::super::super::FileState::Verified, message: String::new(),
+            can_keep_local: false, duplicate_group: None, mod_name: None,
+            mod_id: Some("example".into()), project_id: Some("project".into()),
+            version_id: Some("v1".into()), fingerprint: Some("ab".repeat(64)),
+        };
+        let review = content_downloads::ReviewedFile {
+            version_id: "v2".into(), name: "new.jar".into(), size: 20,
+            sha512: Some("cd".repeat(64)), replace_file: Some("old.jar".into()),
+        };
+        let check = |files: &[CheckedFile]| replacement_target(files, "project", &review, &[]);
+        assert_eq!(check(&[old.clone()]).unwrap().as_deref(), Some("old.jar"));
+        assert!(check(&[]).is_err());
+        assert!(check(&[CheckedFile { enabled: false, ..old.clone() }]).is_err());
+        assert!(check(&[CheckedFile { project_id: Some("other".into()), ..old.clone() }]).is_err());
+        assert!(check(&[CheckedFile { version_id: Some("v2".into()), ..old.clone() }]).is_err());
+        assert!(check(&[old.clone(), CheckedFile { file_name: "copy.jar".into(), ..old }]).is_err());
+    }
 }

@@ -141,11 +141,11 @@ export function PortalPage({ filter, instances, busy, onPlay, onOpenInstance, on
         <label className="portal-search"><Search size={16} /><input aria-label="Search Portal" placeholder={filter === "All" ? "Search destinations…" : `Search ${filter.toLowerCase()}…`} value={query} onChange={event => setQuery(event.target.value)} />{query && <button aria-label="Clear Portal search" onClick={() => setQuery("")}><X size={14} /></button>}</label>
         <button ref={filterTrigger} className="portal-filter-trigger" aria-label="Filter" title="Filter and sort" aria-haspopup="menu" aria-expanded={filtersOpen} aria-controls={filtersOpen ? "portal-filters" : undefined} data-filtered={Boolean(scope || sort !== "Recently played")} onClick={() => setFiltersOpen(value => !value)}><SlidersHorizontal size={17} />Filter</button>
         <button className="portal-icon-button portal-favorites" aria-label="Favorites" title="Favorites" aria-pressed={favorites} onClick={() => setFavorites(value => !value)}><Star size={17} /></button>
-        {filtersOpen && <FilterMenu anchor={filterTrigger} id="portal-filters" title="Portal filters" onClose={() => setFiltersOpen(false)}>
+        <FilterMenu open={filtersOpen} anchor={filterTrigger} id="portal-filters" title="Portal filters" onClose={() => setFiltersOpen(false)}>
           <FilterSection label="Instance" value={scope ? labels[instances.findIndex(instance => instance.id === scope)] : "All instances"} options={["All instances", ...labels]} onChange={value => setInstanceFilter(instances[labels.indexOf(value)]?.id ?? "")} />
           <FilterSection label="Sort by" value={sort} options={["Recently played", "Name", "Instance"]} onChange={setSort} />
           <FilterReset label="Reset" disabled={!filtered && sort === "Recently played"} onReset={reset} />
-        </FilterMenu>}
+        </FilterMenu>
       </div>
       {error && !adding && <div className="portal-notice" role="alert"><TriangleAlert size={16} /><span>{error}</span><button disabled={loading || changing} onClick={() => void refresh()}>Retry</button></div>}
       {message && <div className="portal-feedback" role="status"><Check size={15} /><span>{message}</span><button className="portal-icon-button" aria-label="Dismiss Portal notification" onClick={() => setMessage("")}><X size={14} /></button></div>}
@@ -194,12 +194,12 @@ function PortalRow({ entry, changing, removing, onFavorite, onOpen, onCopy, onRe
           <button ref={trigger} aria-haspopup="menu" className="portal-icon-button" aria-label={`Options for ${entry.name}`} title={entry.unavailableReason || "Options"} aria-expanded={open} aria-controls={`portal-menu-${entry.id}`} onClick={() => setOpen(value => !value)}>
             <ToolbarIconSwap active={copied} resting={entry.unavailableReason ? <TriangleAlert size={17} /> : <MoreHorizontal size={18} />} engaged={<Check size={17} />} />
           </button>
-          {open && <FilterMenu anchor={trigger} id={`portal-menu-${entry.id}`} title={`${entry.name} actions`} onClose={() => setOpen(false)}>
+          <FilterMenu open={open} anchor={trigger} id={`portal-menu-${entry.id}`} title={`${entry.name} actions`} onClose={() => setOpen(false)}>
             <div className="portal-menu-details"><strong>{entry.instanceName}</strong><span>Minecraft {entry.version}</span>{entry.unavailableReason && <p>{entry.unavailableReason}</p>}</div>
             <button role="menuitem" onClick={() => { setOpen(false); onOpen(); }}><ArrowUpRight size={14} />Open instance</button>
             {entry.kind === "server" && <button role="menuitem" disabled={copying} onClick={async () => { setCopying(true); if (await onCopy()) { setCopied(true); setOpen(false); trigger.current?.focus(); } setCopying(false); }}><Copy size={14} />{copying ? "Copying…" : "Copy address"}</button>}
             {entry.removable && <button role="menuitem" disabled={changing} onClick={() => { setOpen(false); trigger.current?.focus(); onRemove(); }} aria-label={`Remove ${entry.name} shortcut`}><Trash2 size={14} />Remove shortcut</button>}
-          </FilterMenu>}
+          </FilterMenu>
         </div>
         {launch}
       </div>

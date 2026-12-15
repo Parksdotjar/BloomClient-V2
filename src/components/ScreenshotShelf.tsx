@@ -38,10 +38,10 @@ function PhotoActions({ shot, busy, run }: { shot: Shot; busy: boolean; run: Sho
   }
   return <div className="shot-actions">
     <button ref={anchor} aria-label={`Actions for ${shot.name}`} aria-haspopup="menu" aria-expanded={open} disabled={busy} onClick={() => setOpen(!open)}><MoreHorizontal size={18}/></button>
-    {open && <FilterMenu anchor={anchor} id={id} title="Screenshot actions" onClose={() => setOpen(false)}>
+    <FilterMenu open={open} anchor={anchor} id={id} title="Screenshot actions" onClose={() => setOpen(false)}>
       <button role="menuitem" onClick={() => choose("copy")}><Copy size={16}/>Copy image</button>
       <button role="menuitem" onClick={() => choose("folder")}><FolderOpen size={16}/>Open folder</button>
-    </FilterMenu>}
+    </FilterMenu>
   </div>;
 }
 function Preview({ shot, close, run, busy }: { shot: Shot; close: () => void; run: ShotAction; busy: boolean }) {

@@ -1,5 +1,13 @@
 # Delight Client Design Rules
 
+## December 12, 2026 - In-game Tweaks
+
+For Delight Tweaks, render shulker previews from the vanilla container texture. Default to 100% size within the viewport. Use its continuous slot grid, native stack overlays and matching dye tint. Never tile outlined hotbar frames for this preview. Use vanilla controls and let Edit HUD position the pickup feed. Center the visible name and quantity on the item slot midpoint throughout motion and in the editor. Exclude the shadow and font line spacing. Keep filtered module controls near their labels under the native search field.
+
+## December 12, 2026 - Mod replacement confirmation
+
+For a mod version change, keep both filenames visible in the compact replacement row above the list. Keep current dismisses without installing. Replace acts on the version shown. Preserve the catalog and filters while confirming an Add Mods selection.
+
 For desktop UI, use the [current launcher gallery](design-references/current-client/index.html) and the components that render those screens. The current account popup has a fine border, inset rows, a divider and a neutral Log out row. The desktop overrides in `launcher-controls.css` govern these controls. Earlier visual iterations below are historical wherever they differ from the current desktop.
 
 The title strip and narrow left rail belong to a continuous workspace frame. Extend the frame 6 px along the right and bottom edges. Match the 12 px inner radius on all four outer corners, including when the optional right panel is open. Wallpaper uses one frost layer across the entire frame. The wing opens Home. Hover leaves the frame color steady, and keyboard focus shows an outline.

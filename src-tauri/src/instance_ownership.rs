@@ -103,7 +103,7 @@ fn same_directory(left: &Path, right: &Path) -> bool {
     same_file::is_same_file(left, right).unwrap_or(false)
 }
 
-fn approve_selected_root_at(data_root: &Path, selected: &Path) -> Result<PathBuf, String> {
+pub(super) fn approve_selected_root_at(data_root: &Path, selected: &Path) -> Result<PathBuf, String> {
     let selected = canonical_directory(selected, "Choose an ordinary folder for instances.")?;
     let _guard = APPROVED_ROOTS_LOCK
         .lock()

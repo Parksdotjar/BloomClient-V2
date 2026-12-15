@@ -44,21 +44,27 @@ final class ModualsList extends ElementListWidget<ModualsList.Entry> {
     private record PositionedCell(Cell cell, int left, int width) {}
 
     final int firstCategory, lastCategoryStart;
+    private boolean searching;
+    private final List<Column> visibleColumns;
+    private final Consumer<Feature> settings;
+    private final Runnable appearance;
 
     ModualsList(int width, int height, int y, int requestedCategory, Consumer<Feature> settings, Runnable appearance) {
         super(MinecraftClient.getInstance(), width, height, y, ROW_HEIGHT);
+        this.settings=settings;
+        this.appearance=appearance;
         var appearanceButton = ButtonWidget.builder(Text.literal("Open"), b -> appearance.run())
             .dimensions(0, 0, 52, BUTTON_HEIGHT).narrationSupplier(ignored -> Text.literal("HUD appearance")).build();
         var hud = category("HUD", settings, Feature.FPS, Feature.COORDINATES, Feature.EFFECTS, Feature.PING,
-            Feature.COMPASS, Feature.SPEED, Feature.CLOCK, Feature.BIOME);
+            Feature.COMPASS, Feature.SPEED, Feature.CLOCK, Feature.BIOME, Feature.PICKUPS, Feature.LIGHT, Feature.SPACE, Feature.DEATH);
         hud.cells().add(new Cell("HUD appearance", List.of(appearanceButton), null));
         var categories = List.of(
             category("Visual", settings, Feature.ZOOM, Feature.CROSSHAIR, Feature.SCREENSHOT,
-                Feature.PARTICLES, Feature.BLOCK_OUTLINE),
-            category("Input", settings, Feature.CPS, Feature.KEYS, Feature.CHAT_TIMESTAMPS, Feature.HOTBAR_SCROLL),
+                Feature.PARTICLES, Feature.BLOCK_OUTLINE, Feature.SHULKER, Feature.TARGET),
+            category("Input", settings, Feature.CPS, Feature.KEYS, Feature.CHAT_TIMESTAMPS, Feature.HOTBAR_SCROLL, Feature.CLICKER),
             hud,
             category("Equipment", settings, Feature.ARMOR, Feature.DURABILITY, Feature.COUNTER,
-                Feature.INVENTORY_PREVIEW, Feature.EQUIPMENT_ALERTS));
+                Feature.INVENTORY_PREVIEW, Feature.EQUIPMENT_ALERTS, Feature.SMART_TOOLS, Feature.REFILL, Feature.FLIGHT, Feature.SAVER));
 
         int available = getRowWidth() - 4;
         int last = categories.size() - 1;
@@ -71,10 +77,30 @@ final class ModualsList extends ElementListWidget<ModualsList.Entry> {
         while (end < categories.size() && minBandWidth(categories.subList(firstCategory, end + 1)) <= available) {
             end++;
         }
-        addBand(categories.subList(firstCategory, end), available);
+        visibleColumns=categories.subList(firstCategory, end);
+        addBand(visibleColumns, available);
     }
 
-    @Override public int getRowWidth() { return Math.min(880, getWidth() - 28); }
+    void filter(String query) {
+        searching=!query.isBlank();
+        clearEntries();
+        int available=getRowWidth()-4;
+        if (query.isBlank()) addBand(visibleColumns,available);
+        else {
+            Feature[] results=Feature.matches(query);
+            var column=category("Search results",settings,results);
+            if (Feature.matchesLabel("HUD appearance",query)) {
+                var open=ButtonWidget.builder(Text.literal("Open"), b -> appearance.run())
+                    .dimensions(0,0,52,BUTTON_HEIGHT).build();
+                column.cells().add(new Cell("HUD appearance",List.of(open),null));
+            }
+            if (column.cells().size()==1) column.cells().add(new Cell("No matches",List.of(),null));
+            addBand(List.of(column),available);
+        }
+        setScrollY(0);
+    }
+
+    @Override public int getRowWidth() { return Math.min(searching ? 244 : 880, getWidth() - 28); }
     @Override protected int getScrollbarX() { return getRowRight() + 8; }
 
     private static int minBandWidth(List<Column> columns) {

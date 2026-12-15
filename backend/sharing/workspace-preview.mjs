@@ -80,8 +80,8 @@ function renderPage(title, content) {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
-<title>${escapeHtml(title)} · Delight Client</title><link rel="icon" href="${icon}"><style>${styles}</style></head>
-<body><header class="frame"><div class="bar"><a class="brand" href="https://delightproductions.org/"><img src="${icon}" alt="">Delight Client</a></div></header>
+<title>${escapeHtml(title)} · Delight Launcher</title><link rel="icon" href="${icon}"><style>${styles}</style></head>
+<body><header class="frame"><div class="bar"><a class="brand" href="https://delightproductions.org/"><img src="${icon}" alt="">Delight Launcher</a></div></header>
 <main>${content}</main></body></html>`;
 }
 

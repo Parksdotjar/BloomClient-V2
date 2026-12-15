@@ -1,0 +1,155 @@
+@font-face{font-family:Orefall;src:url("/orefall/pixel.ttf") format("truetype");font-display:swap}
+.games-nav button svg{flex-shrink:0}
+.games-library h1{font-size:16px;margin:0 0 22px}
+.games-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:18px}
+.games-grid button{display:block;text-align:left;background:var(--launcher-menu-bg,var(--surface,transparent));color:var(--text);padding:0;border:1px solid var(--desktop-line);border-radius:12px;overflow:hidden;cursor:pointer}
+.games-grid button:hover{border-color:var(--muted)}
+.games-grid button>div+div{display:flex;align-items:center;justify-content:space-between;padding:14px 16px}
+.games-grid strong,.games-grid small{display:block}
+.games-grid strong{font-size:16px}
+.games-grid small{margin-top:4px;font-size:13px;color:var(--muted)}
+.games-cover{position:relative;aspect-ratio:16/9;display:grid;place-items:center;overflow:hidden}
+.games-cover .of-logo{width:78%;position:relative;transition:transform .2s ease-out}
+.games-grid button:hover .of-logo{transform:translateY(-3px)}
+.app-shell.desktop-redesign>main.content[data-desktop-page="games"]:has(.orefall){
+  padding:0;overflow:hidden;isolation:isolate;
+}
+.orefall{position:relative;isolation:isolate;overflow:hidden;width:100%;height:100%;min-height:340px;background:#11212b;color:#fff;
+  font:normal 17px/1.3 Orefall,monospace;text-align:center;container-type:size;text-shadow:2px 2px #17151e;user-select:none}
+.orefall *{box-sizing:border-box}
+.orefall :is(button,input,h2,b,small,strong,em){font-family:inherit;line-height:1.3;font-weight:400}
+.of-ore,.orefall canvas,.of-lift img,.games-cover canvas{image-rendering:pixelated;display:block}
+.of-mine,.of-shade,.of-motes{position:absolute;inset:0;pointer-events:none}
+.of-mine{overflow:hidden}
+.of-mine canvas{width:100%;height:100%}
+.of-motes i{position:absolute;width:4px;height:4px;background:#fff5b8;animation:of-float 6s infinite linear}
+.of-mine[data-world="Nether"] .of-motes i{background:#ffad54;animation-duration:3.5s}
+.of-mine[data-world="The End"] .of-motes i{background:#dc8dfd}
+@keyframes of-float{0%{opacity:0;translate:0 0}40%{opacity:.88}100%{opacity:0;translate:16px -65px}}
+.of-shade{background:transparent}
+.of-active .of-shade{background:#08060b69}
+.of-top{position:absolute;inset:18px 20px auto;display:flex;align-items:flex-start;justify-content:space-between;z-index:2;pointer-events:none}
+.of-top>small,.of-stats{background:#100f16bd;padding:6px 11px;font-size:15px}
+.of-stats{display:grid;text-align:left;gap:3px}
+.of-stats span{color:#f7dfb5;font-size:13px}
+.of-slots{display:flex;position:absolute;left:50%;transform:translateX(-50%);gap:3px;padding:3px;background:#110f16;border:2px solid #12121a}
+.of-slots span{width:clamp(26px,4.3cqw,39px);aspect-ratio:1;display:grid;place-items:center;background:#39363b;color:#aba6a0;font-size:14px;box-shadow:inset 2px 2px #211c20,inset -2px -2px #756d6b}
+.of-slots span.current{outline:3px solid #fff3be;outline-offset:-1px;color:#ffdd69;background:#5c4c35;z-index:1}
+.orefall .of-btn{
+  position:relative;pointer-events:auto;display:inline-flex;align-items:center;justify-content:center;
+  border:3px solid #100e14;border-radius:0;min-height:47px;min-width:0;
+  background:transparent;color:#fff;image-rendering:pixelated;
+  border:5px solid transparent;border-image:url("/orefall/button.png") 2 fill / 5px stretch;
+  font-size:18px;text-shadow:2px 2px #28212c!important;padding:6px 18px 9px;cursor:pointer;
+}
+.orefall .of-btn:hover:not(:disabled){border-image-source:url("/orefall/button_highlighted.png");outline:none}
+.orefall .of-btn:focus-visible,.of-log button:focus-visible{outline:2px solid white;outline-offset:2px}
+.orefall .of-btn:active:not(:disabled){box-shadow:inset 3px 4px #49434a,inset -2px -2px #bbb3a9!important;padding-block:9px 6px}
+.orefall .of-btn:disabled{cursor:default;border-image-source:url("/orefall/button_disabled.png")}
+.orefall .of-audio{width:42px;height:42px;min-height:0;padding:0 0 3px}
+.of-menu,.of-stage{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column}
+.of-menu{justify-content:flex-start;padding-top:clamp(69px,20cqh,190px)}
+.of-brand{position:relative;width:min(72%,660px,110cqh)}
+.of-brand canvas{width:100%}
+.of-brand em{position:absolute;right:-2%;bottom:-5%;font-size:clamp(16px,3.1cqw,27px);color:#fff54f;transform:rotate(-9deg);font-style:normal;text-shadow:3px 3px #392328}
+.of-menu-buttons{display:grid;gap:9px;width:min(65%,345px);margin:clamp(25px,12cqh,110px) auto 16px}
+.of-menu>span{font-size:15px;background:#130f18ab;padding:5px 12px;color:#feeec8}
+.of-stage{padding:68px 7% 20px;overflow:auto}
+.orefall h2{color:#fff;font-size:clamp(19px,min(3.6cqw,4.8cqh),32px);margin:0;text-shadow:3px 3px #191823;letter-spacing:0}
+.of-guide,.of-question-box{width:min(100%,565px);padding:24px;background:#121118e8;border:3px solid #100f13;box-shadow:inset 3px 3px #77706a,inset -3px -3px #3f3839;max-height:100%;overflow:auto}
+.of-guide p{margin:16px auto;font-size:16px;line-height:1.45;color:#fff2db}
+.of-prices{display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap}
+.of-prices span{display:grid;justify-items:center;gap:4px;font-size:15px}
+.of-prices b{color:#fff085}
+.of-question-box{width:min(75cqw,600px);padding:clamp(14px,3.5cqw,32px);background:#131218e6}
+.of-round{display:flex;justify-content:space-between;text-align:left;font-size:16px;color:#fff3c0}
+.of-clock{margin:9px 0 20px;height:10px;box-shadow:0 0 0 2px #08090c;background:url("/orefall/experience_bar_background.png") center/100% 100%;image-rendering:pixelated}
+.of-clock div{height:100%;background:url("/orefall/experience_bar_progress.png") center/100% 100%;transform-origin:left;transition:transform .1s linear}
+.of-clock div[data-low=true]{filter:hue-rotate(-65deg)}
+.orefall .of-question-box h2{font-size:clamp(18px,min(3.1cqw,4.2cqh),26px);text-align:left;min-height:2.6em;margin:0 0 18px}
+.orefall .of-field input{font-size:18px;width:100%;height:49px;border-radius:0;background:#100f12;color:white;border:3px solid transparent;border-image:url("/orefall/text_field.png") 2 fill / 4px stretch;image-rendering:pixelated;padding:0 12px;outline:0}
+.orefall .of-field input:focus{border-image-source:url("/orefall/text_field_highlighted.png")}
+.of-field input::placeholder{color:#a39e9d}
+.of-hint{min-height:32px;padding-top:6px;font-size:14px;color:#ffe076;text-align:left}
+.of-hint strong{color:white}
+.of-actions{display:grid;grid-template-columns:1fr 1.75fr;gap:10px}
+.of-reveal{gap:22px;background:#09060b22}
+.of-reveal .of-primary,.of-review .of-primary{width:min(82%,310px)}
+.of-find{display:grid;justify-items:center;gap:8px;max-width:78%;text-shadow:2px 3px #050409}
+.of-find h2{font-size:clamp(25px,min(4.6cqw,6.3cqh),46px);text-shadow:3px 4px #0d0a10}
+.of-find strong{font-size:clamp(20px,3.3cqw,29px)}
+.of-find span{font-size:16px;color:#fff3dd}
+.of-gem{position:relative;display:grid;place-items:center;margin-bottom:10px}
+.of-gem img{filter:drop-shadow(0 6px #08061577);animation:of-pop .54s ease-out}
+.of-gem i{position:absolute;height:5px;width:5px}
+.of-gem i::after{content:"";position:absolute;inset:0;background:currentColor;animation:of-spark .86s ease-out both}
+@keyframes of-pop{0%{transform:scale(.3) rotate(-15deg)}60%{transform:scale(1.22) rotate(6deg)}100%{transform:scale(1)}}
+@keyframes of-spark{0%{translate:0 -24px}100%{translate:0 var(--spread,-94px);opacity:0}}
+.of-hoist{position:absolute;top:0;left:6.4%;width:3px;z-index:1;pointer-events:none}
+.of-chain{position:absolute;inset:0;background:#d4b58b;box-shadow:2px 0 #36232a,-2px 0 #36232a}
+.of-lift{position:absolute;bottom:-5px;left:-22px;width:48px;height:48px}
+.of-lift img{width:100%;height:100%}
+.of-stats small{color:#fff;font-size:12px}
+.of-fall>div{display:grid;justify-items:center;gap:5px;font-size:24px;text-shadow:3px 3px #100e13}
+.of-fall strong{font-size:32px;color:white;min-width:148px}
+.of-fall img{animation:of-spin .56s ease-in-out infinite}
+@keyframes of-spin{0%,100%{transform:rotate(-8deg)}50%{transform:rotate(8deg) translateY(6px)}}
+.of-find{padding:14px 24px;background:#0a070dcc;border:3px solid #100e15}
+.of-find,.of-log{overflow-wrap:anywhere}
+.of-find h2{max-width:100%;min-width:0}
+.of-find h2[data-long]{font-size:clamp(19px,min(3.1cqw,5cqh),34px)}
+.of-find[data-tier="3"]{--spread:-120px}
+.of-find[data-tier="4"]{--spread:-144px}
+.of-find:is([data-tier="3"],[data-tier="4"]) .of-gem i{height:8px;width:8px}
+.of-find .of-gem img{max-height:18cqh;width:auto}
+.of-hoist span{position:absolute;font-size:13px;white-space:nowrap;left:50%;transform:translateX(-50%);top:calc(100% + 7px);background:#141119ce;padding:3px 6px}
+.of-review{background:#09090ebd;gap:12px;padding-top:84px}
+.of-summary{display:flex;gap:14px;align-items:baseline;flex-wrap:wrap;justify-content:center}
+.of-summary h2{font-size:24px;color:#ffdf78}
+.of-summary span{font-size:15px}
+.of-log{width:min(100%,780px);overflow:auto;min-height:80px;text-align:left;border:3px solid #0a090a;scrollbar-color:#99918a #242125}
+.of-log section+section{border-top:2px solid #171419}
+.of-log button{width:100%;cursor:pointer;display:flex;align-items:center;gap:10px;border:0;border-radius:0;background:#4e494a;color:white;text-align:left;font:inherit;font-size:14px;padding:10px 14px;text-shadow:2px 2px #251e22;box-shadow:inset 2px 2px #696260}
+.of-log button:hover,.of-log button[aria-expanded=true]{background:#68605a}
+.of-log button[aria-expanded=true]>svg{transform:rotate(180deg)}
+.of-log button>span{flex:1}
+.of-log b{display:flex;align-items:center;gap:6px;max-width:42%}
+.of-log svg{flex-shrink:0}
+.of-answers{background:#1d1a20;padding:10px 14px}
+.of-answers>div{display:grid;grid-template-columns:168px 1fr;align-items:center;gap:8px;font-size:14px;padding:4px 0;color:#d8d2ce}
+.of-answers b{max-width:none}
+.of-answers strong{color:#fff36b}
+@container (max-width:570px) or (max-height:480px){
+  .of-top{inset:9px 10px auto}.of-stats span,.of-stats small,.of-hoist{display:none}
+  .of-question-box{width:100%;padding:14px}.of-guide{padding:13px}
+  .of-stage{padding:58px 4% 10px}.of-question-box h2{margin-bottom:10px;min-height:auto}
+  .of-clock{margin-bottom:10px}.of-menu{padding-top:16cqh}.of-menu-buttons{margin:8cqh auto 10px}
+  .orefall .of-find h2{font-size:23px}.of-find{gap:3px;padding:6px 12px}.of-reveal{gap:8px}.of-gem img{width:52px;height:52px}
+  .of-log button{font-size:13px;padding:8px}.of-review{gap:7px}
+}
+@container (max-width:450px){.of-slots{display:none}.of-answers>div{grid-template-columns:1fr}}
+:is([data-animations="off"],[data-performance="ultra"]) :is(.orefall,.games-cover) *{transition:none!important;animation:none!important}
+@media(prefers-reduced-motion:reduce){:is(.orefall,.games-cover) *{transition:none!important;animation:none!important}}
+
+.orefall .of-field input::selection{background:#e6c986;color:#161017}
+.of-log button:hover,.of-log button:focus-visible{outline-offset:-2px}
+.of-audio svg{flex-shrink:0}
+.of-find small,.of-answers p{background:#15111be6;padding:9px 13px;font-size:14px;line-height:1.4;color:#ffe798;margin:4px auto}
+.of-answers p{text-shadow:none}
+.of-log b,.of-answers b{flex-shrink:0}
+.of-log button{line-height:1.45}
+.of-answers>div{line-height:1.65}
+.of-reveal .of-find span{line-height:1.4}
+.of-log button:focus-visible{outline:2px solid white!important}
+.of-top .of-stats strong{font-size:17px}
+.orefall .of-menu-buttons .of-btn:focus-visible{outline-offset:1px}
+.games-library h1{font-size:22px}
+.games-grid small{font-size:13px}
+.of-mine canvas{pointer-events:none}
+.of-prices b{font-size:16px}
+.of-question-box{box-shadow:inset 3px 3px #77706a,inset -3px -3px #3f3839}
+.of-answers b{white-space:nowrap}
+.orefall .of-btn{white-space:nowrap}
+.orefall .of-audio{padding:0}
+.of-log button b{flex-shrink:1}
+.of-review .of-answers b{max-width:100%}

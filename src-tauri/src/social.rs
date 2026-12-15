@@ -1,6 +1,8 @@
 #[cfg(windows)]
 pub(super) mod purge;
 pub(crate) mod partner;
+pub(crate) mod orefall;
+pub(crate) mod reports;
 use std::{
     collections::HashMap,
     sync::{Mutex, OnceLock},
@@ -794,8 +796,58 @@ pub(crate) fn ask_delight_profile() -> Option<String> {
     Some(id)
 }
 
+// Workspace commands may also run signed out for public reads. Never fall
+// back to legacy Social credentials when no Minecraft account was selected.
+pub(super) fn workspace_player_id() -> Option<String> { selected_player() }
+
+pub(super) fn workspace_task<F,T>(work: F) -> tauri::async_runtime::JoinHandle<Result<T,String>>
+where F: FnOnce() -> Result<T,String> + Send + 'static, T: Send + 'static {
+    workspace_task_for(selected_player(), work)
+}
+
+pub(super) fn workspace_task_for<F,T>(player: Option<String>, work: F) -> tauri::async_runtime::JoinHandle<Result<T,String>>
+where F: FnOnce() -> Result<T,String> + Send + 'static, T: Send + 'static {
+    tauri::async_runtime::spawn_blocking(move || {
+        struct Reset(Option<String>);
+        impl Drop for Reset {
+            fn drop(&mut self) { PLAYER_SCOPE.with(|p| p.replace(self.0.take())); }
+        }
+        let _reset = Reset(PLAYER_SCOPE.with(|p| p.replace(player.clone())));
+        if selected_player() != player { return Err("Minecraft account changed.".into()); }
+        let result = work();
+        if selected_player() != player { return Err("Minecraft account changed.".into()); }
+        result
+    })
+}
+
+fn workspace_matches(scope: Option<&str>, selected: Option<&str>, publisher: &str) -> bool {
+    !publisher.is_empty() && scope == Some(publisher) && selected == Some(publisher)
+}
+
+fn check_workspace_player(publisher: &str) -> Result<(), String> {
+    let selected = selected_player();
+    if PLAYER_SCOPE.with(|p| workspace_matches(p.borrow().as_deref(), selected.as_deref(), publisher)) {
+        Ok(())
+    } else {
+        Err("Minecraft account changed.".into())
+    }
+}
+
+#[test]
+fn workspace_rejects_stale_and_unscoped_sessions() {
+    assert!(workspace_matches(Some("a"), Some("a"), "a"));
+    assert!(!workspace_matches(None, Some("a"), "a"));
+    assert!(!workspace_matches(Some("a"), None, "a"));
+    assert!(!workspace_matches(Some("a"), Some("b"), "a"));
+    assert!(!workspace_matches(Some("a"), Some("a"), "b"));
+}
+
 pub(super) fn workspace_publisher() -> Result<Option<(String, String)>, String> {
+    let Some(player) = selected_player() else { return Ok(None) };
+    check_workspace_player(&player)?;
     let session = restore_session()?;
+    check_workspace_player(&player)?;
+    if session.user.as_ref().is_some_and(|user| user.id != player) { return Err("signed_out".into()); }
     Ok(session.user.filter(|_| session.signed_in).map(|user| {
         let name = user.username.or(user.display_name).unwrap_or_else(|| "Delight creator".into());
         (user.id, name)
@@ -809,7 +861,7 @@ pub(super) fn workspace_request(
 ) -> Result<reqwest::blocking::Response, String> {
     let (name, tokens) = {
         let _guard = social_credential_io().lock().map_err(|_| "The account is busy. Try again.")?;
-        if active_profile().as_deref() != Some(publisher) { return Err("signed_out".into()); }
+        check_workspace_player(publisher)?;
         let tokens = load_tokens().ok_or("signed_out")?;
         if tokens.refresh_expires_at <= timestamp() { return Err("signed_out".into()); }
         let tokens = if tokens.access_expires_at <= timestamp() + 30_000 { refresh_tokens(&tokens)? } else { tokens };
@@ -821,13 +873,17 @@ pub(super) fn workspace_request(
         .timeout(Duration::from_secs(50)).redirect(reqwest::redirect::Policy::none())
         .build().map_err(|_| "Could not open the sharing service.")?;
     authenticated_response(tokens, |tokens| {
+        check_workspace_player(publisher)?;
         let url = format!("{base}{route}");
         let req = match body { Some(data) => client.post(url).json(data), None => client.get(url) };
         req.bearer_auth(&tokens.access_token).send().map_err(|_| crate::workspace_publication::UNCONFIRMED_REQUEST.into())
-    }, |old| refresh_rejected_tokens(&name, old))
+    }, |old| {
+        check_workspace_player(publisher)?;
+        refresh_rejected_tokens(&name, old)
+    })
 }
 
-pub(crate) async fn ask_delight_request(account: String, body: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+pub(crate) async fn ask_delight_request(account: String, body: Option<serde_json::Value>, stream: Option<tauri::ipc::Channel<String>>) -> Result<serde_json::Value, String> {
     let player = selected_player().ok_or("signed_out")?;
     if !account.starts_with(&format!("{}-", player.replace('-', ""))) {
         return Err("account_changed".into());
@@ -843,10 +899,42 @@ pub(crate) async fn ask_delight_request(account: String, body: Option<serde_json
         } else {
             (reqwest::Method::GET, "/ask-delight/usage")
         };
-        let response = authenticated_request(method, route, body)?;
+        let response = authenticated_response_for(method, route, body, stream.is_some())?;
         if response.status() == reqwest::StatusCode::UNAUTHORIZED { return Err("signed_out".into()); }
-        response.json().map_err(|_| "offline".into())
+        if let Some(channel) = stream {
+            if response.headers().get("content-type").and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("application/x-ndjson")) {
+                return read_alula_stream(response, |delta| { let _ = channel.send(delta); });
+            }
+        }
+        super::bounded_blocking_json(response, 256 * 1024).map_err(|_| "offline".into())
     }).await.map_err(|_| "offline")?
+}
+
+fn read_alula_stream(reader: impl std::io::Read, mut emit: impl FnMut(String)) -> Result<serde_json::Value, String> {
+    use std::io::{BufRead, BufReader};
+    let mut length = 0;
+    for line in BufReader::new(reader.take(256 * 1024)).lines() {
+        let event: serde_json::Value = serde_json::from_str(&line.map_err(|_| "offline")?).map_err(|_| "offline")?;
+        if let Some(reply) = event.get("final") {
+            return Ok(reply.clone());
+        }
+        let delta = event["delta"].as_str().ok_or("offline")?;
+        length += delta.len();
+        if length > 8800 { return Err("offline".into()); }
+        emit(delta.to_owned());
+    }
+    Err("offline".into())
+}
+
+#[test]
+fn alula_stream_requires_final_and_preserves_unicode() {
+    let partial = "{\"delta\":\"hello \\u263a\"}\n";
+    let mut seen = String::new();
+    assert!(read_alula_stream(partial.as_bytes(), |_| {}).is_err());
+    let frames = format!("{partial}{{\"final\":{{\"error\":\"paused\"}}}}\n");
+    let reply = read_alula_stream(frames.as_bytes(), |text| seen.push_str(&text)).unwrap();
+    assert_eq!(seen, "hello \u{263a}");
+    assert_eq!(reply["error"], "paused");
 }
 
 fn authenticated_request(
@@ -854,11 +942,22 @@ fn authenticated_request(
     route: &str,
     body: Option<serde_json::Value>,
 ) -> Result<reqwest::blocking::Response, String> {
+    authenticated_response_for(method, route, body, false)
+}
+
+fn authenticated_response_for(
+    method: reqwest::Method,
+    route: &str,
+    body: Option<serde_json::Value>,
+    stream: bool,
+) -> Result<reqwest::blocking::Response, String> {
     let name = profile_secret("tokens");
     let tokens = current_tokens()?;
     let client = http_client()?;
     authenticated_response(tokens, |tokens| {
         let mut request = client.request(method.clone(), format!("{}{route}", social_endpoint())).bearer_auth(&tokens.access_token);
+        if stream { request = request.header("Accept", "application/x-ndjson"); }
+        if route == "/ask-delight/answer" { request = request.timeout(Duration::from_secs(40)); }
         if let Some(body) = &body { request = request.json(body); }
         request.send().map_err(|error| format!("Delight Social is unavailable: {error}"))
     }, |tokens| refresh_rejected_tokens(&name, tokens))

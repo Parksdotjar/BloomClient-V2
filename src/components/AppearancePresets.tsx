@@ -1,3 +1,4 @@
+import { useDropdownPresence } from "./useDropdownPresence";
 import { SettingsRow } from "./SettingsRow";
 import { createPortal } from 'react-dom';
 import { useEffect, useLayoutEffect, useRef, useState, useId } from 'react';
@@ -6,11 +7,12 @@ import type { SettingsState } from '../main';
 import { captureAppearance, sameAppearance, deletePreset, readPresets, writePreset, type Appearance, type AppearancePreset } from '../services/appearance-presets';
 import './appearance-presets.css';
 
-export function AppearancePresets({ settings, onApply, positionMenu, revealMenu }: { settings: SettingsState; onApply: (appearance: Appearance) => void; positionMenu: (bounds: DOMRect, width: number, height: number, left: number) => { top: number; left: number; width: number; maxHeight: number }; revealMenu: (menu: HTMLDivElement) => void }) {
+export function AppearancePresets({ settings, onApply, positionMenu }: { settings: SettingsState; onApply: (appearance: Appearance) => void; positionMenu: (bounds: DOMRect, width: number, height: number, left: number) => { top: number; left: number; width: number; maxHeight: number } }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const menuId = useId();
+  const showDropdown = useDropdownPresence(open, menu);
   const focusFirst = useRef(false);
   const [position, setPosition] = useState({ top: 0, left: 0, width: 200, maxHeight: 330 });
   const [presets, setPresets] = useState<AppearancePreset[]>([]);
@@ -31,12 +33,11 @@ export function AppearancePresets({ settings, onApply, positionMenu, revealMenu 
     const outside = (event: PointerEvent) => { if (!trigger.current?.contains(event.target as Node) && !menu.current?.contains(event.target as Node)) close(); };
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); close(true); } };
     place();
-    if (menu.current) revealMenu(menu.current);
     if (focusFirst.current) { menu.current?.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true }); focusFirst.current = false; }
     window.addEventListener('resize', place); window.addEventListener('scroll', place, true);
     document.addEventListener('pointerdown', outside); document.addEventListener('keydown', escape);
     return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
-  }, [open, presets.length, positionMenu, revealMenu]);
+  }, [open, presets.length, positionMenu]);
   const load = async () => { setLoading(true); setError(''); try { setPresets((await readPresets()).sort((a, b) => a.created - b.created)); } catch (e) { setError(String(e)); } finally { setLoading(false); } };
   useEffect(() => { void load(); }, []);
   const run = async (action: () => Promise<void>) => { if (busy) return; setBusy(true); setError(''); setNotice(''); try { await action(); } catch (e) { setError(String(e)); } finally { setBusy(false); } };
@@ -63,7 +64,7 @@ export function AppearancePresets({ settings, onApply, positionMenu, revealMenu 
         </button>
       </div>
     </SettingsRow>
-    {open && createPortal(<div id={menuId} ref={menu} role="dialog" aria-label="Saved appearances" className="select-menu select-menu-portal appearance-preset-menu" style={{ opacity: 0, clipPath: 'inset(0 0 100% 0)', position: 'fixed', top: position.top, left: position.left, width: position.width, maxHeight: position.maxHeight, right: 'auto' }} onKeyDown={event => {
+    {showDropdown && createPortal(<div inert={!open} id={menuId} ref={menu} role="dialog" aria-label="Saved appearances" className="select-menu select-menu-portal appearance-preset-menu" style={{ position: 'fixed', top: position.top, left: position.left, width: position.width, maxHeight: position.maxHeight, right: 'auto' }} onKeyDown={event => {
       if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
       if ((event.target as HTMLElement).tagName === 'INPUT') return;
       event.preventDefault(); const buttons = Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []);

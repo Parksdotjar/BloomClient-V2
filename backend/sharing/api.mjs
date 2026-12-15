@@ -1,3 +1,4 @@
+import { readProviderJson } from "../provider-response.mjs";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
@@ -129,7 +130,9 @@ async function verifyShareFiles(manifest, fetchProvider) {
       redirect: "error",
     });
     if (!response.ok) throw new ShareError(503, "modrinth_verification_unavailable");
-    const releases = await response.json();
+    const releases = await readProviderJson(response, 16 * 1024 * 1024).catch(() => {
+      throw new ShareError(503, "modrinth_verification_unavailable");
+    });
     if (!releases || typeof releases !== "object" || Array.isArray(releases)) throw new ShareError(503, "modrinth_verification_unavailable");
     for (const [hash, version] of Object.entries(releases)) versions.set(hash, version);
   }
@@ -158,6 +161,12 @@ class MemoryShareStore {
     return item;
   }
   has(code) { return Boolean(this.get(code)); }
+  purgeRecipients(ids) {
+    for (const [key,invite] of this.invites) if (ids.includes(invite.recipientId)) this.invites.delete(key);
+    for (const channel of this.channels.values()) for (const [key,grant] of channel.access) {
+      if (ids.includes(grant.recipientId)) channel.access.delete(key);
+    }
+  }
   createChannel(code, manifest, tokenHash) {
     if (this.channels.size >= MAX_CHANNELS) throw new ShareError(503, "share_storage_limit");
     this.channels.set(code, { code, manifest, revision: 1, ownerHash: tokenHash, accessEnabled: true, access: new Map(), updatedAt: this.now() });
@@ -252,6 +261,14 @@ class SqliteShareStore {
   updateInviteRole(channelCode, id, role) { this.db.prepare("UPDATE pack_channel_access_invites SET role=? WHERE channel_code=? AND id=?").run(role, channelCode, id); return this.listInvites(channelCode).find(item => item.id === id) || null; }
   deleteInvite(channelCode, id) { return this.db.prepare("DELETE FROM pack_channel_access_invites WHERE channel_code=? AND id=?").run(channelCode, id).changes > 0; }
   deleteInviteByCode(id) { return this.db.prepare("DELETE FROM pack_channel_access_invites WHERE id=?").run(id).changes > 0; }
+  purgeRecipients(ids) {
+    for (const id of ids) {
+      this.db.exec('PRAGMA main.secure_delete=ON');
+      this.db.prepare('DELETE FROM pack_channel_access WHERE recipient_id=?').run(id);
+      this.db.prepare('DELETE FROM pack_channel_access_invites WHERE recipient_id=?').run(id);
+    }
+    this.db.exec('PRAGMA main.wal_checkpoint(TRUNCATE)');
+  }
   redeemInvite(code, id, tokenHash, claim) {
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -288,7 +305,29 @@ const bearer = (request) => /^Bearer ([A-Za-z0-9_-]{40,80})$/.exec(String(reques
 
 export function createSharingApi({ store = new MemoryShareStore(), now = Date.now, ttlMs = DEFAULT_TTL_MS, publicUrl = "https://api.north.bloomclient.org/minecraft", codeFactory = makeCode, onInviteInvalidated = () => {}, authorizeClaim = () => null, claimAccepted = () => false, claimCurrent = claimAccepted, fetchProvider = null } = {}) {
   const createPerClient = fixedWindowLimit({ max: RATE_LIMIT, duration: RATE_WINDOW_MS, now });
-  const globalCreate = fixedWindowLimit({ max: 200, duration: RATE_WINDOW_MS, now });
+  // Only persisted shares consume the hourly quota. Reserve slots while
+  // verifying a valid manifest, independently of per-client attempt limits.
+  let windowId, created = 0, verifying = 0;
+  async function createShare(request, persist) {
+    if (!createPerClient(clientIp(request))) throw new ShareError(429, "share_rate_limited");
+    const manifest = validateShareManifest(await readJson(request));
+    const refreshWindow = () => {
+      const current = Math.floor(now() / RATE_WINDOW_MS);
+      if (current !== windowId) { windowId = current; created = 0; }
+    };
+    refreshWindow();
+    if (verifying >= 8 || created + verifying >= 200) throw new ShareError(429, "share_rate_limited");
+    verifying++;
+    try {
+      const verified = await verifyShareFiles(manifest, fetchProvider);
+      refreshWindow();
+      const result = persist(verified);
+      created++;
+      return result;
+    } finally {
+      verifying--;
+    }
+  }
   const publishLimit = fixedWindowLimit({ max: 12, duration: 60_000, now });
   const redeemLimit = fixedWindowLimit({ max: 15, duration: 60_000, now });
   const globalRedeem = fixedWindowLimit({ max: 200, duration: 60_000, now });
@@ -296,18 +335,18 @@ export function createSharingApi({ store = new MemoryShareStore(), now = Date.no
     const grant = store.accessFor(channel, tokenHash(token));
     return !grant?.inviteCode || claimAccepted(grant.inviteCode, grant.recipientId, grant.claimHash) ? grant : null;
   };
-  const allowCreate = request => createPerClient(clientIp(request)) && globalCreate("sharing");
   return {
     async handle(request, response, pathname) {
       if (!/^\/v1\/(?:packs|pack-channels)(?:\/|$)/.test(pathname)) return false;
       try {
         if (pathname === "/v1/pack-channels" && request.method === "POST") {
-          if (!allowCreate(request)) throw new ShareError(429, "share_rate_limited");
-          const manifest = await verifyShareFiles(validateShareManifest(await readJson(request)), fetchProvider);
-          let code = ""; for (let attempt = 0; attempt < 8; attempt += 1) { code = codeFactory(); if (!store.getChannel(code) && !store.has(code)) break; }
-          if (!code || store.getChannel(code) || store.has(code)) throw new ShareError(503, "share_code_unavailable");
-          const ownerToken = makeToken(); store.createChannel(code, manifest, tokenHash(ownerToken));
-          return json(response, 201, { code, url: `${publicUrl.replace(/\/$/, "")}/v1/pack-channels/${code}`, ownerToken, revision: 1, editorCount: 0 });
+          const receipt = await createShare(request, manifest => {
+            let code = ""; for (let attempt = 0; attempt < 8; attempt += 1) { code = codeFactory(); if (!store.getChannel(code) && !store.has(code)) break; }
+            if (!code || store.getChannel(code) || store.has(code)) throw new ShareError(503, "share_code_unavailable");
+            const ownerToken = makeToken(); store.createChannel(code, manifest, tokenHash(ownerToken));
+            return { code, url: `${publicUrl.replace(/\/$/, "")}/v1/pack-channels/${code}`, ownerToken, revision: 1, editorCount: 0 };
+          });
+          return json(response, 201, receipt);
         }
         if (pathname === "/v1/pack-channels/invites/redeem" && request.method === "POST") {
           if (!redeemLimit(clientIp(request)) || !globalRedeem("redeem")) throw new ShareError(429, "share_rate_limited");
@@ -383,14 +422,15 @@ export function createSharingApi({ store = new MemoryShareStore(), now = Date.no
           const updated = store.updateChannel(channel.code, manifest); return json(response, 200, { code: channel.code, revision: updated.revision, updatedAt: new Date(updated.updatedAt).toISOString() });
         }
         if (pathname === "/v1/packs" && request.method === "POST") {
-          if (!allowCreate(request)) throw new ShareError(429, "share_rate_limited");
-          const manifest = await verifyShareFiles(validateShareManifest(await readJson(request)), fetchProvider);
-          let code = "";
-          for (let attempt = 0; attempt < 8; attempt += 1) { code = codeFactory(); if (!store.has(code)) break; }
-          if (!code || store.has(code)) throw new ShareError(503, "share_code_unavailable");
-          const expiresAt = now() + ttlMs;
-          store.put(code, manifest, expiresAt);
-          return json(response, 201, { code, url: `${publicUrl.replace(/\/$/, "")}/v1/packs/${code}`, expiresAt: new Date(expiresAt).toISOString() });
+          const receipt = await createShare(request, manifest => {
+            let code = "";
+            for (let attempt = 0; attempt < 8; attempt += 1) { code = codeFactory(); if (!store.has(code)) break; }
+            if (!code || store.has(code)) throw new ShareError(503, "share_code_unavailable");
+            const expiresAt = now() + ttlMs;
+            store.put(code, manifest, expiresAt);
+            return { code, url: `${publicUrl.replace(/\/$/, "")}/v1/packs/${code}`, expiresAt: new Date(expiresAt).toISOString() };
+          });
+          return json(response, 201, receipt);
         }
         const match = pathname.match(/^\/v1\/packs\/([23456789A-HJ-NP-Z]{8})$/);
         if (match && request.method === "GET") {
@@ -407,6 +447,7 @@ export function createSharingApi({ store = new MemoryShareStore(), now = Date.no
     checkReadiness() { store.cleanup(); return true; },
     resolveClaim(code, claimHash, accepted) { store.resolveClaim(code, claimHash, accepted); },
     invalidateInvite(code) { return store.deleteInviteByCode(String(code || "").toUpperCase()); },
+    purgeAccounts({ids}) { store.purgeRecipients(ids); },
   };
 }
 

@@ -45,7 +45,16 @@ enum ModIssueKind {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct InstalledRelease {
+    project_id: String,
+    version_id: String,
+    size: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct ModMaintenance {
+    installed_releases: BTreeMap<String, InstalledRelease>,
     updates: Vec<ModUpdate>,
     repairs_available: bool,
     dependency_issues: Vec<String>,
@@ -457,6 +466,7 @@ async fn plan(instance_id: String, fresh: bool) -> Result<MaintenancePlan, Strin
             report,
             protection_token,
             summary: ModMaintenance {
+                installed_releases: BTreeMap::new(),
                 updates: Vec::new(),
                 repairs_available: false,
                 dependency_issues: Vec::new(),
@@ -477,6 +487,14 @@ async fn plan(instance_id: String, fresh: bool) -> Result<MaintenancePlan, Strin
         .collect();
     let versions = lookup(hashes, None, fresh).await?;
     assess(&mut report, &versions, &[]);
+    // Reuse the hash lookup already performed for update checks, including renamed JARs.
+    let installed_releases = report.files.iter().filter_map(|file| {
+        Some((file.file_name.clone(), InstalledRelease {
+            project_id: file.project_id.clone()?,
+            version_id: file.version_id.clone()?,
+            size: file.size,
+        }))
+    }).collect();
     if !report.missing_dependencies.is_empty() {
         report = tauri::async_runtime::spawn_blocking(move || {
             super::super::prefer_installed_fabric_requirements(&mut report, false, !fresh);
@@ -584,6 +602,7 @@ async fn plan(instance_id: String, fresh: bool) -> Result<MaintenancePlan, Strin
         report,
         protection_token,
         summary: ModMaintenance {
+            installed_releases,
             updates,
             repairs_available: !repairs.selection.is_empty(),
             dependency_issues: repairs.review.issues,

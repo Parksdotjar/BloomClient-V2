@@ -1,3 +1,4 @@
+import { readProviderJson } from "../provider-response.mjs";
 export function trustedSkinUrl(url) {
   const match = typeof url === "string" && /^https?:\/\/textures\.minecraft\.net\/texture\/([a-f0-9]{32,64})$/.exec(url);
   return match ? `https://textures.minecraft.net/texture/${match[1]}` : null;
@@ -26,9 +27,10 @@ export function createSkinLookup(request = fetch) {
       const response = await request(`https://sessionserver.mojang.com/session/minecraft/profile/${id}`, {
         headers: {accept:"application/json"}, redirect:"error", signal:AbortSignal.timeout(5000),
       });
+      if (!response.ok) await response.body?.cancel().catch(() => {});
       if (response.status === 204 || response.status === 404) return remember(uuid, null, 600_000);
       if (!response.ok) throw new Error("Profile service unavailable");
-      const profile = await response.json();
+      const profile = await readProviderJson(response, 256 * 1024);
       if (profile?.id?.toLowerCase() !== id) throw new Error("Unexpected profile");
       const skinUrl = profileSkinUrl(profile);
       return remember(uuid, skinUrl, skinUrl ? 3_600_000 : 600_000);

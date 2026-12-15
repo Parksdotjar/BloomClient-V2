@@ -84,7 +84,7 @@ final class Hud {
             m.scale(rect.scale(),rect.scale());
             int opacity = Preferences.get(Preferences.on(f,OWN_OPACITY) ? f : null,OPACITY);
             int padding = p.padding();
-            if (opacity > 0) g.fill(-padding,-padding,p.w + padding,p.h + padding,alpha(opacity));
+            if (f != Feature.PICKUPS && opacity > 0) g.fill(-padding,-padding,p.w + padding,p.h + padding,alpha(opacity));
             for (var part : p.parts) part.draw(g);
             m.popMatrix();
         }
@@ -100,6 +100,8 @@ final class Hud {
         var player = mc().player;
         if (player == null) return p;
         switch (f) {
+            case SPACE, TARGET, DEATH, LIGHT -> UtilityHud.build(p,preview);
+            case PICKUPS -> PickupFeed.build(p,preview);
             case ARMOR -> armor(p,preview);
             case CPS -> {
                 int left = DelightTweaks.clicks(true), right = DelightTweaks.clicks(false);

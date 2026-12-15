@@ -309,22 +309,20 @@
       "source": "src/components/CatalogFilterControls.tsx"
     },
     {
-      "id": "sync-instances",
+      "id": "instance-local-settings",
       "aliases": [
-        "sync",
-        "synchronize",
-        "sync now",
+        "global file sync",
+        "sync across instances",
         "sync settings",
-        "keybinds",
-        "controls",
-        "voice chat",
-        "shared pack folders",
+        "save resource packs",
+        "resource pack settings",
+        "options.txt",
+        "saved servers",
         "servers from one setup",
-        "copy servers",
-        "share saved servers"
+        "voice chat settings"
       ],
-      "steps": "Utilities → Sync Across Instances. Choose a source and what to copy or share. Save setup remembers the choices. Sync now applies them after confirmation and backs up replaced files.",
-      "source": "src/components/UtilitiesPage.tsx"
+      "steps": "Delight keeps Minecraft settings, enabled resource packs, shader packs, saved servers and voice chat settings with each instance. Use the in-game menus to change its choices. Reopening an instance uses the selections you last saved there.",
+      "source": "src-tauri/src/instance_packs.rs"
     },
     {
       "id": "sharing-codes",
@@ -336,8 +334,8 @@
         "group revision",
         "install shared pack"
       ],
-      "steps": "Utilities → Modpack Sharing can create a share code or import a shared pack by code or link. Group packs support joining as a member or using a one-time editor code. Owners and editors can publish revisions; members apply available updates.",
-      "source": "src/components/UtilitiesPage.tsx"
+      "steps": "Open the instance and use its Share flow or Pack Workspace. To open a player link from the launcher, choose File → Open player link. Owners and editors can publish Pack Workspace revisions.",
+      "source": "src/components/PackWorkspace.tsx"
     },
     {
       "id": "wardrobe",

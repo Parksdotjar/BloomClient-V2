@@ -13,7 +13,7 @@ export type ContentDownload = {
 };
 type QueueSnapshot = { sessionId: string; revision: number; tasks: ContentDownload[] };
 export type ContentRequest = Pick<ContentDownload, "instanceId" | "projectId" | "category" | "title" | "version" | "iconUrl"> & {
-  reviewed?: { versionId: string; name: string; size: number; sha512?: string | null };
+  reviewed?: { versionId: string; name: string; size: number; sha512?: string | null; replaceFile?: string };
 };
 export const contentPending = (task: ContentDownload) => ["queued", "installing", "cancelling"].includes(task.state);
 export const contentKind = (task: Pick<ContentDownload, "category">) => task.category === "mods" ? "mod" : task.category === "resourcepacks" ? "resourcepack" : "shaderpack";

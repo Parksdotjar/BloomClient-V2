@@ -1,23 +1,56 @@
-import { randomUUID } from 'node:crypto';
-import { ApiError, validateCape } from './assets.mjs';
 import { fixedWindowLimit } from '../client-ip.mjs';
 import { partnerReviewLedger } from './partner-review-ledger.mjs';
+import { randomUUID } from 'node:crypto';
+import { ApiError } from './assets.mjs';
+import { Worker } from 'node:worker_threads';
+
+// Bound both body collection and decoding across all partner routes.
+const partnerUploads = new Set();
+const uploadLimit = 12 * 1024 * 1024;
+async function decodePartnerCape(bytes) {
+  const worker = new Worker(new URL('./partner-cape-worker.mjs',import.meta.url), {
+    workerData:bytes, transferList:[bytes.buffer],
+    resourceLimits:{maxOldGenerationSizeMb:96},
+  });
+  try {
+    const result = await new Promise((resolve,rejectWork)=>{
+      worker.once('message',resolve);
+      worker.once('error',rejectWork);
+      worker.once('exit',()=>rejectWork(new ApiError(503,'Cape validation interrupted')));
+    });
+    if (result.error) reject(400,result.error);
+    const cape=result.cape;
+    cape.texture=Buffer.from(cape.texture);
+    if(cape.elytra) cape.elytra=Buffer.from(cape.elytra);
+    return {cape,input:result.input};
+  } finally {
+    await worker.terminate();
+  }
+}
 
 const uuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';
 const itemPath = new RegExp(`^/(${uuid})(?:/(submit|codes)(?:/(${uuid})/revoke)?)?$`);
 const reviewPath = new RegExp(`^/(${uuid})(?:/(approve|request-changes|reject))?$`);
 const reject = (status, message) => { throw new ApiError(status,message); };
-async function readInput(req, limit = 4096) {
+async function readBytes(req, limit) {
   if (!req.headers['content-type']?.startsWith('application/json')) reject(415,'JSON required');
   if (Number(req.headers['content-length']) > limit) reject(413,'Request too large');
-  let size=0; const chunks=[];
+  // One transferable allocation per reservation, even for fragmented uploads.
+  const length=Number(req.headers['content-length']);
+  const capacity=Number.isSafeInteger(length) && length>=0 ? length : limit;
+  const bytes=Buffer.alloc(capacity);
+  let size=0;
   for await (const chunk of req) {
-    size += chunk.length;
-    if (size > limit) reject(413,'Request too large');
-    chunks.push(chunk);
+    if (chunk.length > capacity-size) reject(413,'Request too large');
+    bytes.set(chunk,size);
+    size+=chunk.length;
   }
+  return bytes.subarray(0,size);
+}
+async function readInput(req) {
+  const bytes=await readBytes(req,4096);
   let input;
-  try { input=JSON.parse(Buffer.concat(chunks).toString()); } catch { reject(400,'Invalid JSON'); }
+  try { input=JSON.parse(bytes.toString()); } catch { reject(400,'Invalid JSON'); }
   if (!input || typeof input !== 'object' || Array.isArray(input)) reject(400,'Invalid request');
   return input;
 }
@@ -102,12 +135,11 @@ export function createPartnerCapes(store) {
   function owns(row,player) {
     return row.accountId ? row.accountId===player.accountId : row.partnerUuid===player.uuid;
   }
-  function save(id,player,input) {
+  function save(id,player,input,cape) {
     checkVersion(input.expectedVersion);
     if (input.animation || input.atlas) reject(400,'Partner studio supports static capes');
     for (const key of ['requiresCode','shopListed','featured']) if (typeof input[key]!=='boolean') reject(400,'Invalid cape settings');
     if (input.featured && (input.requiresCode || !input.shopListed)) reject(400,'Only a public Shop cape can be featured');
-    const cape=validateCape(input);
     const {texture,elytra,atlas,...metadata}=cape;
     const settings=JSON.stringify({requiresCode:input.requiresCode,shopListed:input.shopListed,featured:input.featured});
     return store.transaction(()=>{
@@ -167,9 +199,18 @@ export function createPartnerCapes(store) {
       if(!action && req.method==='PUT') {
         const prior=lookup.get(id);
         if(prior && !owns(prior,player))reject(404,'Cape not found');
-        const input=await readInput(req,115*1024*1024);
-        guardAccount(input);
-        return save(id,player,input);
+        const account=player.accountId ?? player.uuid;
+        if (partnerUploads.has(account) || partnerUploads.size>=2) reject(429,'Cape upload busy. Try again shortly.');
+        partnerUploads.add(account);
+        try {
+          const bytes=await readBytes(req,uploadLimit);
+          checkAccess();
+          const {input,cape}=await decodePartnerCape(bytes);
+          guardAccount(input);
+          return save(id,player,input,cape);
+        } finally {
+          partnerUploads.delete(account);
+        }
       }
       const row=getMine();
       if(!action && req.method==='GET')return detail(row);
@@ -182,11 +223,18 @@ export function createPartnerCapes(store) {
         const availability=input.availability ?? 'code_only';
         if(!['code_only','public_catalog'].includes(availability))reject(400,'Invalid distribution mode');
         return store.transaction(()=>{
-          const current=getMine();
-          if(availability==='public_catalog' && !current.accountId)reject(409,'Link your Delight account before submitting a public cosmetic');
+          let current=getMine();
+          checkAccess();
+          if(availability==='public_catalog' && !current.accountId && !player.accountId)reject(409,'Link your Delight account before submitting a public cosmetic');
           if(current.status==='pending' && input.expectedVersion===current.version-1 &&
             ledger.latest(id)?.availability===availability)return summary(current);
           if(current.status!=='draft' || current.version!==input.expectedVersion)reject(409,'Save your current draft before submitting');
+          // Bind legacy player-owned drafts only to the currently verified linked account.
+          if(!current.accountId && player.accountId) {
+            db.prepare('UPDATE partner_cape_drafts SET account_id=? WHERE id=? AND account_id IS NULL AND partner_uuid=?')
+              .run(player.accountId,id,player.uuid);
+            current=getMine();
+          }
           const version=current.version+1;
           ledger.snapshot(db.prepare('SELECT * FROM partner_cape_drafts WHERE id=?').get(id),version,availability,store.now(),true);
           return transition(current,'pending','',version);

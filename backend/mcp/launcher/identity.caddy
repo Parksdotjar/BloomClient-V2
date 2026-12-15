@@ -1,0 +1,62 @@
+http://172.30.244.1:8188 {
+  bind 172.30.244.1
+  @identity {
+    remote_ip 172.30.244.5
+    method GET
+    path /session
+  }
+  handle @identity {
+    rewrite * /v1/account/me
+    reverse_proxy 127.0.0.1:8110 {
+      header_up Host delightproductions.org
+      header_up -Authorization
+      header_up X-Delight-Client-Ip {remote_host}
+      header_down -Set-Cookie
+    }
+  }
+  @links {
+    remote_ip 172.30.244.5
+    method GET
+    path /links
+  }
+  handle @links {
+    rewrite * /v1/social/player-links
+    reverse_proxy 127.0.0.1:8110 {
+      header_up Host delightproductions.org
+      header_up -Authorization
+      header_up X-Delight-Client-Ip {remote_host}
+      header_down -Set-Cookie
+    }
+  }
+  @player {
+    remote_ip 172.30.244.5
+    method GET
+    path /player
+  }
+  handle @player {
+    rewrite * /v1/social/me
+    reverse_proxy 127.0.0.1:8110 {
+      header_up Host delightproductions.org
+      header_up -Cookie
+      header_up X-Delight-Client-Ip {remote_host}
+      header_down -Set-Cookie
+    }
+  }
+  @status {
+    remote_ip 172.30.244.5
+    method GET
+    path /status
+  }
+  handle @status {
+    rewrite * /v1/social/me/link-status
+    reverse_proxy 127.0.0.1:8110 {
+      header_up Host delightproductions.org
+      header_up -Cookie
+      header_up X-Delight-Client-Ip {remote_host}
+      header_down -Set-Cookie
+    }
+  }
+  handle {
+    respond 404
+  }
+}
