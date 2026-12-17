@@ -96,6 +96,28 @@ fn server_address(address: &str) -> Result<String, String> {
     if port == 0 { return Err("Use a port between 1 and 65535.".into()); }
     Ok(if port == 25565 { host.to_lowercase() } else { format!("{}:{port}", host.to_lowercase()) })
 }
+// Quick Play shortcuts can reference saved entries only. Recent joins are not consent to reconnect.
+pub(super) fn automation_servers(instance: &super::InstanceConfig) -> Result<Vec<(String,String,String)>,String> {
+    let path = Path::new(&instance.directory).join("servers.dat");
+    let mut saved = std::collections::BTreeMap::new();
+    if path.try_exists().map_err(|_| "Cannot check saved servers.")? {
+        let meta = fs::symlink_metadata(&path).map_err(|_| "Cannot inspect servers.dat.")?;
+        if !meta.is_file() || meta.file_type().is_symlink() { return Err("Unsafe servers.dat.".into()); }
+        #[cfg(windows)]
+        { use std::os::windows::fs::MetadataExt; if meta.file_attributes() & 0x400 != 0 { return Err("Unsafe servers.dat.".into()); } }
+        for server in nbt::<Servers>(&path,false).map_err(|_| "Cannot read servers.dat.")?.servers.into_iter().take(MAX_ENTRIES) {
+            if let Ok(address)=server_address(&server.ip) { saved.insert(address,server.name); }
+        }
+    }
+    let _lock=STORE_LOCK.lock().map_err(|_| "Portal is busy.")?;
+    for entry in read_store(&super::bloom_data_dir()?.join("portal.json"))?.entries {
+        if entry.saved && entry.instance_id==instance.id && entry.kind==Kind::Server {
+            if let Ok(address)=server_address(&entry.target) { saved.insert(address,entry.name); }
+        }
+    }
+    Ok(saved.into_iter().map(|(address,name)| (identity(&instance.id,&Kind::Server,&address),name.chars().filter(|c|!c.is_control()).take(80).collect(),address)).collect())
+}
+
 fn world_folder(folder: &str) -> Result<(), String> {
     if folder.is_empty() || folder == "." || folder == ".." || folder.starts_with('-') || folder.len() > 255 || folder.chars().any(|c| c.is_control() || "/\\:".contains(c)) {
         return Err("That world folder is invalid.".into());
@@ -112,6 +134,17 @@ fn version_reason(version: &str) -> Option<String> {
         Some(v) if v >= vec![1, 20, 0] => None,
         _ => Some("Direct play requires Minecraft 1.20 or newer. Open this instance to play normally.".into()),
     }
+}
+pub(super) fn automation_world_name(path: &Path) -> Option<String> {
+    let level: Level = nbt(&path.join("level.dat"), true).ok()?;
+    let name = level.data.name.trim();
+    (!name.is_empty()).then(|| name.chars().take(120).collect())
+}
+
+pub(super) fn check_backup_world(path: &Path, version: &str) -> Result<(), String> {
+    let level: Level = nbt(&path.join("level.dat"), true).map_err(|_| "Unreadable world metadata.")?;
+    if let Some(reason) = world_version_reason(version, &level.data.version.name) { return Err(reason); }
+    Ok(())
 }
 fn world_version_reason(instance: &str, world: &str) -> Option<String> {
     if world.is_empty() || instance == world { return None; }
@@ -288,6 +321,9 @@ pub fn append_target(args: &mut Vec<String>, target: &Target) {
 /// A fresh log per process prevents a failed launch from becoming a recent join.
 pub struct JoinTracker { path: PathBuf, relative: String, last: Vec<u8> }
 impl JoinTracker {
+    pub fn latest_kind(&self) -> Option<Kind> {
+        parse_joins(&self.last).pop().map(|(target, _)| target.kind)
+    }
     pub fn new(directory: &str) -> Self {
         let relative = format!(".bloom/quick-play/{}.json", uuid::Uuid::new_v4());
         Self { path: Path::new(directory).join(&relative), relative, last: Vec::new() }

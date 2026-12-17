@@ -63,7 +63,12 @@ public final class EmoteWheelScreen extends Screen {
         while(!name.isEmpty()&&textRenderer.getWidth(name+"…")>max)name=name.substring(0,name.offsetByCodePoints(name.length(),-1));
         return name+"…";
     }
+    //? if <26.4 {
     @Override public void render(DrawContext graphics,int mx,int my,float delta){
+    //?} else {
+    /*@Override public void extractRenderState(GuiGraphicsExtractor graphics) {
+        int mx = graphics.mouseX(), my = graphics.mouseY();
+    *///?}
         pointer(mx,my);
         int cx=width/2,cy=height/2;
         graphics.fill(0,0,width,height,0x66000000);

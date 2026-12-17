@@ -209,7 +209,7 @@ fn game_lease(root: &Path, id: &str) -> Result<FollowGame, String> {
 // writes to managed files and changes to the runtime pins in the instance record.
 pub(crate) fn edit_lease(id: &str) -> Result<Option<File>, String> {
     if !follower_id(id) {
-        return Ok(None);
+        return github_edit_lease(id, false);
     }
     operation_lock(
         &bloom_data_dir()?,
@@ -218,6 +218,23 @@ pub(crate) fn edit_lease(id: &str) -> Result<Option<File>, String> {
         "Wait for the active shared pack edit or update to finish.",
     )
     .map(Some)
+}
+
+// Ordinary instances only opt into this lock when a GitHub update first runs.
+pub(crate) fn github_edit_lease(id: &str, create: bool) -> Result<Option<File>, String> {
+    let folder = bloom_data_dir()?.join("GitHub Packs").join("locks");
+    let key = format!("{:x}", Sha256::digest(id.to_ascii_lowercase().as_bytes()));
+    let path = folder.join(key);
+    if !create && !exists(&path)? { return Ok(None); }
+    if create {
+        make_directory(folder.parent().unwrap())?;
+        make_directory(&folder)?;
+    }
+    check_real_directory(&folder)?;
+    let file = OpenOptions::new().read(true).write(true).create(create).truncate(false)
+        .open(path).map_err(|e| e.to_string())?;
+    file.try_lock().map_err(|_| "Wait for the GitHub pack update or instance edit to finish.")?;
+    Ok(Some(file))
 }
 
 fn operation_lock(root: &Path, id: &str, kind: &str, busy: &str) -> Result<File, String> {

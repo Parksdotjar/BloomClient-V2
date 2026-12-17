@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { snowfallLimits, type SnowfallSettings } from "../services/snowfall-settings";
@@ -6,7 +6,6 @@ import "./launcher-snowfall.css";
 
 const frameInterval = 1000 / 30;
 const pixelLimit = 1920 * 1080;
-const reduceMotion = "(prefers-reduced-motion: reduce)";
 
 function flakeSprite(color: string) {
   const sprite = document.createElement("canvas");
@@ -30,19 +29,7 @@ function flakeSprite(color: string) {
 
 type Props = { light: boolean; settings: SnowfallSettings };
 
-export function LauncherSnowfall(props: Props) {
-  const [reduced, setReduced] = useState(() => matchMedia(reduceMotion).matches);
-  useEffect(() => {
-    const media = matchMedia(reduceMotion);
-    const update = () => setReduced(media.matches);
-    media.addEventListener("change", update);
-    update();
-    return () => media.removeEventListener("change", update);
-  }, []);
-  return reduced ? null : <SnowfallCanvas {...props} />;
-}
-
-function SnowfallCanvas({ light, settings }: Props) {
+export function LauncherSnowfall({ light, settings }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const options = useRef(settings);
   useLayoutEffect(() => { options.current = settings; }, [settings]);

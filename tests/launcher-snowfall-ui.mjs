@@ -59,6 +59,7 @@ const countSlider = page.getByRole("slider", { name: "Flake count", exact: true 
 const speedSlider = page.getByRole("slider", { name: "Snowfall speed", exact: true });
 const sizeSlider = page.getByRole("slider", { name: "Snowflake size", exact: true });
 const reduceMotion = page.getByRole("button", { name: "Reduce motion", exact: true });
+const ignoreSystem = page.getByRole("button", { name: "Ignore system reduced motion", exact: true });
 const settings = async () => {
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Settings", exact: true }).click();
   if (!await reduceMotion.isVisible()) await page.getByRole("button", { name: "Appearance", exact: true }).click();
@@ -86,10 +87,10 @@ try {
   assert.equal(await page.getByRole("button", { name: "Snowfall coverage", exact: true }).count(), 0);
   const order = await toggle.evaluate(element => {
     const appearance = element.closest(".appearance-options");
-    return [...appearance.querySelectorAll('[aria-label="Reduce motion"], [aria-label="Snowfall"], .snowfall-settings-panel, .appearance-extra > summary')]
+    return [...appearance.querySelectorAll('[aria-label="Reduce motion"], [aria-label="Ignore system reduced motion"], [aria-label="Snowfall"], .snowfall-settings-panel, .appearance-extra > summary')]
       .map(node => node.getAttribute("aria-label") || node.textContent.trim());
   });
-  assert.deepEqual(order, ["Reduce motion", "Snowfall", "Snowfall customization", "Animation effects"]);
+  assert.deepEqual(order, ["Reduce motion", "Ignore system reduced motion", "Snowfall", "Snowfall customization", "Animation effects"]);
   await canvas.waitFor();
   await waitForFrames(0);
   const samples = await page.evaluate(() => window.snowTest.frames);
@@ -147,7 +148,11 @@ try {
   assert.ok(sizes.pixels <= 1920 * 1080, "Large windows use the bounded backing surface");
   await page.setViewportSize({ width: 1000, height: 780 });
   await page.getByRole("button", { name: "Delight home", exact: true }).click();
-  assert.deepEqual((await geometry()).surface, (await geometry()).workspace);
+  // The fixed snow layer should align with the destination after the entrance animation.
+  await page.evaluate(() => Promise.allSettled(document.getAnimations()
+    .filter(animation => animation.id === "launcher-page-entrance").map(animation => animation.finished)));
+  sizes = await geometry();
+  assert.deepEqual(sizes.surface, sizes.workspace);
   await settings();
   assert.equal(await toggle.getAttribute("aria-pressed"), "true");
   await waitForFrames(await frames());
@@ -181,6 +186,13 @@ try {
   await canvas.waitFor({ state: "detached" });
   await stayedPaused();
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("bloom-settings")).snowfall), true);
+  await settings();
+  await ignoreSystem.click();
+  await canvas.waitFor();
+  await waitForFrames(await frames());
+  await ignoreSystem.click();
+  await canvas.waitFor({ state: "detached" });
+  await stayedPaused();
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await canvas.waitFor();
   await settings();
@@ -224,7 +236,10 @@ try {
   await page.getByLabel("Wallpaper file").setInputFiles(fileURLToPath(new URL("../public/delight-logo.png", import.meta.url)));
   await page.locator('.app-shell[data-wallpaper="true"]').waitFor();
   await waitForFrames(await frames());
-  assert.deepEqual((await geometry()).surface, (await geometry()).workspace);
+  await page.evaluate(() => Promise.allSettled(document.getAnimations()
+    .filter(animation => animation.id === "launcher-page-entrance").map(animation => animation.finished)));
+  sizes = await geometry();
+  assert.deepEqual(sizes.surface, sizes.workspace);
   await settingsNav.getByRole("button", { name: "Appearance", exact: true }).click();
   await toggle.click();
   await canvas.waitFor({ state: "detached" });

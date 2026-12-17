@@ -1,25 +1,17 @@
 import { createContext, useCallback, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { PauseIcon, PlayIcon } from "../launcher-icons";
 import type { CharacterMotionMode } from "../services/character-motion";
+import { allowsMotion, subscribeSystemMotion } from "../services/launcher-motion";
 import "./character-preview-controls.css";
 
 export const motionLabels = { normal: "Normal", reduced: "Reduced", off: "Off" } as const;
 export const readMotionMode = (value: unknown): CharacterMotionMode =>
   value === "off" || value === "reduced" ? value : "normal";
-const systemMotion = () => matchMedia("(prefers-reduced-motion: reduce)");
-function subscribeSystem(update: () => void) {
-  const media = systemMotion();
-  media.addEventListener("change", update);
-  return () => media.removeEventListener("change", update);
-}
-export function useSystemReducedMotion() {
-  return useSyncExternalStore(subscribeSystem, () => systemMotion().matches);
-}
 function subscribePreferences(update: () => void) {
   const storage = (event: StorageEvent) => { if (!event.key || event.key === "bloom-settings") update(); };
   window.addEventListener("storage", storage);
   window.addEventListener("delight-character-motion", update);
-  const unsubscribe = subscribeSystem(update);
+  const unsubscribe = subscribeSystemMotion(update);
   return () => {
     window.removeEventListener("storage", storage);
     window.removeEventListener("delight-character-motion", update);
@@ -27,11 +19,10 @@ function subscribePreferences(update: () => void) {
   };
 }
 function effectiveMode(): CharacterMotionMode {
-  if (systemMotion().matches) return "off";
   try {
     const settings = JSON.parse(localStorage.getItem("bloom-settings") || "{}");
-    return settings.ultraPerformance || settings.animations === false ? "off" : readMotionMode(settings.characterMotion);
-  } catch { return "normal"; }
+    return allowsMotion(settings) ? readMotionMode(settings.characterMotion) : "off";
+  } catch { return allowsMotion({}) ? "normal" : "off"; }
 }
 
 const Inspection = createContext<{ paused: boolean; togglePause: () => void } | null>(null);

@@ -9,6 +9,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+//? if <26.4 {
 @Mixin(HandledScreen.class)
 abstract class TweaksContainerMixin {
     @Shadow protected Slot focusedSlot;
@@ -18,3 +19,16 @@ abstract class TweaksContainerMixin {
         if (focusedSlot != null && BoxPreview.draw(graphics,focusedSlot.getStack(),x,y)) ci.cancel();
     }
 }
+//?} else {
+/*@Mixin(net.minecraft.client.gui.components.inventory.SlotWidget.class)
+abstract class TweaksContainerMixin {
+    @Shadow public abstract Slot slot();
+
+    // Let vanilla check hover, keyboard focus and carried items before replacing its tooltip.
+    @Inject(method = "extractTooltipForNextRenderPass", cancellable = true, at = @At(
+        value = "INVOKE", target = "Lnet/minecraft/client/gui/components/inventory/SlotWidget;updateTooltip()V"))
+    private void delightBox(GuiGraphicsExtractor graphics, CallbackInfo ci) {
+        if (BoxPreview.draw(graphics, slot().getItem(), graphics.mouseX(), graphics.mouseY())) ci.cancel();
+    }
+}
+*///?}

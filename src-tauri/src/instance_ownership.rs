@@ -303,6 +303,32 @@ pub(crate) fn publish(
     Ok(())
 }
 
+// Older libraries have neither marker. Allow only exact, approved instance children
+// for local routines. Never adopt them or give deletion or remote callers this fallback.
+pub(crate) fn verify_automation(
+    data_root: &Path, default: &Path, id: &str, target: &Path,
+) -> Result<(), String> {
+    instance_actions::validate_id(id)?;
+    let missing = |p: &Path| matches!(fs::symlink_metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+    if !missing(&data_root.join(OWNERSHIP_DIRECTORY)) {
+        require_ownership_directory(data_root)?;
+    }
+    if !missing(&ownership_path(data_root, id)) || !missing(&target.join(MARKER_FILE)) {
+        return verify(data_root, id, target).map_err(|_| "Instance verification failed. Check its original folder.".into());
+    }
+    let parent = target.parent().ok_or("Invalid instance directory.")?;
+    if !target.is_absolute() || target.file_name().and_then(|v| v.to_str()) != Some(id) {
+        return Err("The folder must match the instance ID.".into());
+    }
+    if parent == default {
+        validate_target(default, target, id)?;
+    } else {
+        let approved = approved_custom_root(data_root, parent)?;
+        validate_target(&approved, target, id)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn verify(data_root: &Path, instance_id: &str, target: &Path) -> Result<(), String> {
     require_ownership_directory(data_root).map_err(|_| {
         "Delight cannot delete this unverified legacy instance folder. Its files were preserved."

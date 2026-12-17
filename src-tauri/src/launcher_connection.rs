@@ -3,6 +3,14 @@ mod local;
 mod management;
 mod mods;
 mod profile;
+pub(crate) use profile::Plan as SetupPlan;
+pub(crate) fn setup_action(cap: u32) -> SetupPlan { profile::recommendation(false, cap) }
+pub(crate) fn automation_summary(config: &crate::InstanceConfig) -> Result<Value, String> {
+    local::summarize(config, false).map_err(|_| "Could not inspect this instance.".into())
+}
+pub(crate) fn inspect_action(id: &str) -> Result<Value, String> {
+    local::inspect(&crate::bloom_data_dir()?, id).map_err(|_| "Diagnostics require a managed, non-featured instance.".into())
+}
 pub(crate) use local::copy_managed;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -112,7 +120,7 @@ pub(crate) async fn launcher_connection(
                     return Err(());
                 }
                 match local_request {
-                    Request::Inspect { id } => local::inspect(&root, &id),
+                    Request::Inspect { id } => inspect_action(&id).map_err(|_| ()),
                     Request::LocalChanges => local::changes(&root, &player, None),
                     Request::SetVisibility { id, visible } => {
                         crate::instance_actions::validate_id(&id).map_err(|_| ())?;
@@ -180,7 +188,7 @@ pub(crate) async fn launcher_connection(
         (String::new(), 165)
     };
     if action == "sync" {
-        body["shared"]["plan"] = json!(profile::recommendation(false, max_fps));
+        body["shared"]["plan"] = json!(setup_action(max_fps));
     }
     let credential = if matches!(action, "connect" | "verify") {
         if action == "verify" {

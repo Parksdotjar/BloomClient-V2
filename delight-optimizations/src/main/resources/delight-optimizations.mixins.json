@@ -3,7 +3,7 @@
   "minVersion": "0.8",
   "package": "org.delight.optimizations.mixin",
   "plugin": "org.delight.optimizations.OptimizationPlugin",
-  "compatibilityLevel": "JAVA_25",
-  "client": ["PalettedContainerMixin", "CubeVoxelShapeMixin", "DiscreteCubeMergerMixin"],
+  "compatibilityLevel": "JAVA_${javaLevel}",
+  "client": [${palette}"CubeVoxelShapeMixin", "DiscreteCubeMergerMixin"],
   "injectors": { "defaultRequire": 1 }
 }

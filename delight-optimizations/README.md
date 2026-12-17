@@ -1,12 +1,10 @@
 # Delight Optimizations
 
-A standalone client-side Fabric mod for Minecraft Java **26.3** and Java **25**. It targets allocation during chunk saves and voxel-shape calculations. Both experiments are off on first install.
+Delight Optimizations is a client-side Fabric mod. Stonecutter shares the coordinate cache across 1.21.11, 26.3 and 26.4. Only the modern targets include the palette mixin. Both switches default to off outside the curated pack.
 
-## Try it in a test instance
+## Installation
 
-The `build/distributions/delight-optimizations-0.1.0-test-instance.zip` bundle contains the JAR and the opt-in config together. Extract it into a **test instance’s game directory** (the directory containing `mods` and `config`) to try both experiments. To choose the switches manually, use the following steps.
-
-1. Use a Minecraft 26.3 instance with Fabric Loader 0.20.1. Put `build/libs/delight-optimizations-0.1.0.jar` into that instance’s `mods` folder.
+1. Use Fabric Loader 0.20.1 and the matching release JAR from the build instructions below.
 2. Copy [the example settings](examples/delight-optimizations.properties) into the instance’s `config` folder. Keep the filename `delight-optimizations.properties`. The example enables both changes. Set either value to `false` to try the other on its own.
 3. Restart the game. The game log records an `Applied` line when Fabric transforms each eligible target. When Lithium is installed, Delight leaves section packing and the cube-shape coordinate cache to Lithium. The coordinate-sharing hook in shape mergers can still run. This conservative rule also applies to customized Lithium configurations.
 
@@ -25,48 +23,14 @@ The palette hook intercepts one call to `PalettedContainer.reencodeContents` ins
 
 In an earlier 16-chunk vanilla flight, the palette re-encoding call inside `pack` accounted for 1,494 sampled allocations with 2.41 GB of estimated allocation weight (8.04% of the recording). That includes multi-value sections, which remain on the vanilla path. The same flight sampled 44 coordinate allocations in `CubeVoxelShape.getCoords` with about 52.8 MB of weight. A separate optimized-stack recording sampled seven in the merger constructor with about 7.3 MB of weight. JFR weights estimate transient allocations over time. They cannot predict resident RAM savings or an FPS gain.
 
-## Build from a clean checkout on Windows x64
+## Build with Stonecutter
 
-Install JDK 25, Gradle 9.6, and PowerShell 7. Install a Minecraft 26.3 instance with Fabric Loader 0.20.1 in Delight Client. This supplies the official Minecraft client, game libraries, and Fabric libraries. The build uses these as compile-time dependencies. Only Delight's own classes, assets, metadata, and license enter its JAR.
-
-From the repository root, run the following block. When prompted, enter the launcher's shared Minecraft directory containing the `libraries` and `versions` folders. The block reads Mojang's metadata for this exact release and checks the installed JARs against the game metadata and Fabric's Maven checksums. It writes the Gradle input into the module's build directory.
+Use Gradle 9.8.0 with JDK 25 and a Java 21 toolchain for the legacy target. Each task builds one Minecraft version. The legacy release uses Loom remapping to intermediary names. Use the remapped JAR in versions/1.21.11/build/libs for distribution.
 
 ```powershell
-$ErrorActionPreference = 'Stop'
-$cache = (Resolve-Path (Read-Host 'Shared Minecraft directory')).Path
-$metadata = Invoke-RestMethod 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json'
-$release = $metadata.versions | Where-Object { $_.id -eq '26.3' -and $_.type -eq 'release' }
-$build = (New-Item -ItemType Directory -Force 'delight-optimizations/build/platform').FullName
-$versionFile = Join-Path $build '26.3.json'
-Invoke-WebRequest $release.url -OutFile $versionFile
-function VerifiedJar($path, $hash) {
-    if ((Get-FileHash -LiteralPath $path -Algorithm SHA1).Hash -ine $hash) { throw "Checksum mismatch in $path" }
-    (Resolve-Path -LiteralPath $path).Path
-}
-$null = VerifiedJar $versionFile $release.sha1
-$game = Get-Content $versionFile -Raw | ConvertFrom-Json
-$vanilla = @(
-    VerifiedJar (Join-Path $cache 'versions/26.3/26.3.jar') $game.downloads.client.sha1
-    foreach ($library in $game.libraries) {
-        $file = $library.downloads.artifact
-        if (!$file) { continue }
-        $path = Join-Path $cache "libraries/$($file.path)"
-        if (Test-Path -LiteralPath $path -PathType Leaf) { VerifiedJar $path $file.sha1 }
-    }
-)
-$fabric = Invoke-RestMethod 'https://meta.fabricmc.net/v2/versions/loader/26.3/0.20.1/profile/json'
-$loader = foreach ($library in $fabric.libraries) {
-    $group, $name, $version = $library.name.Split(':')
-    $relative = "$($group.Replace('.', '/'))/$name/$version/$name-$version.jar"
-    $checksum = (Invoke-RestMethod "https://maven.fabricmc.net/$relative.sha1").Trim().Split(' ')[0]
-    VerifiedJar (Join-Path $cache "libraries/$relative") $checksum
-}
-$platform = Join-Path $build 'platform.json'
-@{ game = $game; vanillaClasspath = $vanilla; fabricClasspath = @($loader) } |
-    ConvertTo-Json -Depth 60 | Set-Content $platform -Encoding utf8NoBOM
-gradle -p delight-optimizations "-PlabPlatform=$platform" build --offline
+gradle -p delight-optimizations :1.21.11:remapJar
+gradle -p delight-optimizations :26.3:jar :26.4:jar
+python -B modpacks/delight-optimized/1.21.11/build.py
 ```
 
-The release JAR is `delight-optimizations/build/libs/delight-optimizations-0.1.0.jar`. Use `python -B modpacks/delight-optimized/build.py --check` to compare it and the pack against the release lock.
-
-The build executes Java parity tests for the native palette encoder and voxel coordinates as well as settings precedence and malformed files. Run the isolated coordinate-allocation check with `gradle -p delight-optimizations "-PlabPlatform=$platform" runCubePointRangesTest --offline --args="--measure-allocations"`. This counts thread-allocated bytes when a million results must remain observable. JVM escape analysis and actual hit rates can make the effect smaller in gameplay.
+The checked-in 26.3 and 26.4 packs keep their original locked JARs. A new mod build requires a separately reviewed pack release before changing those pins.

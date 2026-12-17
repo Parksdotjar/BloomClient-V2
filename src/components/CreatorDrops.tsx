@@ -1,3 +1,4 @@
+import { startVisibleInterval } from "../services/foreground-work";
 import { useEffect, useRef, useState } from "react";
 import { ArrowClockwiseIcon, ArrowRightIcon, BellIcon } from "../launcher-icons";
 import { invoke } from "../services/invoke";
@@ -67,7 +68,7 @@ export function CreatorDrops({accountId, signIn, open}: {accountId?: string; sig
       }
     }
     refresh.current=load;
-    const timer=window.setInterval(()=>{
+    const timer=startVisibleInterval(()=>{
       if (document.hidden) return;
       const time=performance.now();
       if (sync) setNow(sync+time-received);
@@ -75,7 +76,7 @@ export function CreatorDrops({accountId, signIn, open}: {accountId?: string; sig
     },1000);
     document.addEventListener("visibilitychange",load);
     void load();
-    return ()=>{stopped=true;window.clearInterval(timer);document.removeEventListener("visibilitychange",load);};
+    return ()=>{stopped=true;timer();document.removeEventListener("visibilitychange",load);};
   },[]);
   return <section className="drop-board" aria-label="Creator drops">
     <header><div><h2>Creator drops</h2><small>Get in-app alerts for creators you follow on this device.</small></div>

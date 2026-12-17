@@ -13,7 +13,7 @@ const pieces = [
 ] as const;
 
 export function CosmeticConfetti({ motion }: { motion: boolean }) {
-  const [show, setShow] = useState(() => motion && !window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const [show, setShow] = useState(motion);
 
   useEffect(() => {
     if (!show) return;

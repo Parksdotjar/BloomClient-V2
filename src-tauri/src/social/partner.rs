@@ -191,6 +191,7 @@ pub fn close_inactive_partner_windows(window: WebviewWindow) {
     if window.label() != "main" {
         return;
     }
+    crate::automations::window::close_inactive(window.app_handle());
     let player = selected_player();
     for (label, studio) in window.app_handle().webview_windows() {
         if let Some(id) = label.strip_prefix(PREFIX) {
@@ -237,7 +238,7 @@ pub fn character_preview_minimized(window: WebviewWindow) -> Result<bool, String
 
 #[tauri::command]
 pub fn studio_window_action(window: WebviewWindow, action: String) -> Result<bool, String> {
-    if !window.label().strip_prefix(PREFIX).is_some_and(valid_id) {
+    if !window.label().strip_prefix(PREFIX).is_some_and(valid_id) && !window.label().starts_with(crate::automations::window::PREFIX) {
         return Err("This action requires a Partner Studio window.".into());
     }
     let maximized = || window.is_maximized().map_err(|err| err.to_string());
@@ -267,6 +268,12 @@ pub fn restrict_commands(
             "import_modrinth_modpack" | "launch_minecraft" | "apply_minecraft_mod_update" |
             "sign_out_minecraft" | "complete_microsoft_login" | "reserve_launcher_update") {
             invoke.resolver.reject("Finish or cancel account removal before changing this installation.");
+            return true;
+        }
+        if invoke.message.webview_ref().label().starts_with(crate::automations::window::PREFIX)
+            && !matches!(invoke.message.command(), "automation" | "studio_window_action")
+        {
+            invoke.resolver.reject("This command is unavailable in Automations.");
             return true;
         }
         if invoke.message.webview_ref().label().starts_with(PREFIX)

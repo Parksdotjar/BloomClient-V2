@@ -5,7 +5,7 @@ import type { ExcludedLocalPackFile, PackDependencyReview } from "../services/pa
 import { userError } from "../services/user-error";
 import { InstalledContentRow, type InstanceContentItem } from "./InstalledContentRow";
 
-export type DuplicateCandidate = ExcludedLocalPackFile & Pick<InstanceContentItem, "name" | "version" | "icon" | "size">;
+export type DuplicateCandidate = ExcludedLocalPackFile & Pick<InstanceContentItem, "name" | "version" | "icon" | "size"> & { projectId?: string | null };
 export type DuplicateChoice = { modId: string; candidates: DuplicateCandidate[] };
 
 function PackFileReviewPage({ title, action, children }: {
@@ -93,6 +93,7 @@ export function DuplicateResolutionPage({ choice, instanceId, loader, onBusy, on
         <div className="desktop-content-columns pack-contents-columns" aria-hidden="true"><span>Version</span><span>Change</span></div>
         <ul className="pack-contents-list">
           {choice.candidates.map(candidate => <InstalledContentRow key={candidate.fileName} category="mods" loader={loader}
+            projectId={candidate.projectId}
             item={{ ...candidate, id: candidate.fileName, enabled: true }} note={candidate.version
               ? <span className="pack-file-source">{candidate.fileName}</span>
               : undefined}>
@@ -166,6 +167,7 @@ export function DependencyPlanContents({ plan, loader }: { plan: PackDependencyR
         <div className="desktop-content-columns pack-contents-columns" aria-hidden="true"><span>Name</span><span>Change</span></div>
         <ul className="pack-contents-list" aria-label="Dependency changes">
           {plan.actions.map(item => <InstalledContentRow key={item.fileName} category="mods" loader={loader}
+            projectId={plan.artworkProjects?.[item.fileName]}
             item={{ ...item, id: item.fileName, enabled: item.kind === "enable" }}
             note={<>
               {item.version && <span className="pack-file-source">{item.fileName}</span>}

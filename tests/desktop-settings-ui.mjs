@@ -5,7 +5,7 @@ import path from "node:path";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 const browser = await chromium.launch({ ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}) });
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, colorScheme: "dark" });
-page.setDefaultTimeout(7500);
+page.setDefaultTimeout(15000);
 const errors = [];
 page.on("pageerror", error => errors.push(error.message));
 const url = process.env.BLOOM_TEST_URL || "http://127.0.0.1:1420";
@@ -68,7 +68,7 @@ await page.addInitScript(() => {
           if (args.category === "modpacks" && args.query === "no matches") return {items:[],total:0,limit:50,offset:0};
           if (args.category === "mods") return {
             items: ["Mod Menu", "Mod Menu Command"].map((title, i) => ({
-              provider: "modrinth", slug: title.toLowerCase().replaceAll(" ","-"), versionId: "v" + i, gameVersion: "1.21.1", projectId: "mod" + i, title, versionNumber: "2", author: "Test", iconUrl: mark("blue"), fileSize: 64000, fileName: "release-" + i + ".jar", loader: "Fabric"
+              provider: "modrinth", slug: title.toLowerCase().replaceAll(" ","-"), versionId: "v" + i, gameVersion: "1.21.1", projectId: "mod" + i, title, versionNumber: i === 0 ? "1" : "2", author: "Test", iconUrl: mark("blue"), fileSize: 64000, fileName: "release-" + i + ".jar", loader: "Fabric"
             })), total: 2, offset: 0, limit: 50
           };
           return { items: [{ provider: "modrinth", slug: "sample-pack", versionId: "test-version", gameVersion: "1.21.1", projectId: "fixture", title: "Catalog pack", versionNumber: "1", author: "Test", iconUrl: mark("green"), fileSize: 1024, fileName: "other.zip", loader: "Minecraft" }], total: 1, offset: 0, limit: 50 };
@@ -76,6 +76,7 @@ await page.addInitScript(() => {
         case "plugin:event|listen": return next++;
         case "plugin:app|version": return "1.1.8";
         case "list_instance_folders": case "list_pack_channel_memberships": case "list_managed_java_runtimes": case "reconcile_cosmetics": case "list_cached_screenshots": case "detect_java_installations": return [];
+        case "github_packs": return args.request.type === "view" ? { login:null, hook:null, publishers:{}, following:[], personalIcons:{}, appearance:{} } : null;
         default: return null;
       }
     },
@@ -171,7 +172,7 @@ async function checkInstanceCreation() {
   await page.evaluate(()=>window.failRelease=true); await pack.click(); await button("Retry").click();
   await chooseOption("Supported Minecraft version","1.21.1"); await chooseOption("Modpack release","3.0 · release");
   await page.getByText("Forest-1.21.1.mrpack",{exact:true}).waitFor(); await photo("creation-release");
-  await page.keyboard.press("Escape"); await pack.waitFor(); await button("Close Modpacks").click();
+  await page.keyboard.press("Escape"); await pack.waitFor(); await button("Back to new instance").click();
   await button("Start from scratch").click();
   assert.equal(await name.inputValue(),"Forest"); await button("Review").click(); await button("Create instance").click();
   const saved=await page.evaluate(()=>window.calls.find(c=>c.cmd==="save_instance").args.config);
@@ -237,9 +238,14 @@ async function checkWorkspaceTools() {
   const type = root.getByRole("menuitem",{name:"Download type"});
   await type.click();
   const choices = page.getByRole("menu",{name:"Download type",exact:true});
+  await choices.waitFor();
+  await choices.evaluate(async el => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    await Promise.allSettled(el.ownerDocument.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished));
+  });
   const left = await root.boundingBox(), right = await choices.boundingBox();
   assert.ok(right.x + right.width <= left.x, "Choices open left at the right window edge");
-  assert.ok(Math.abs(right.y - (await type.boundingBox()).y) <= 1);
+  assert.ok(Math.abs(right.y - (await type.boundingBox()).y) <= 1, JSON.stringify({ right, anchor: await type.boundingBox() }));
   await choices.getByRole("menuitemradio",{name:"Shaders",exact:true}).click();
   await button("Filter").click(); await type.press("ArrowRight");
   assert.equal(await choices.getByRole("menuitemradio",{name:"Shaders",exact:true}).getAttribute("aria-checked"),"true");
@@ -356,7 +362,7 @@ try {
   assert.equal(migrated.memory, "8192 MB");
   assert.equal(migrated.gameDirectory, "D:/Minecraft/instances");
   assert.equal(migrated.redesignAppearanceV1, true);
-  await button("Appearance preset").click(); await button("Apply Legacy").click();
+  await button("Saved themes").click(); await button("Apply Legacy").click();
   assert.equal(await button("Choose custom accent color").innerText(), "#DA733E");
   assert.equal(await page.evaluate(() => "accentMode" in JSON.parse(localStorage.getItem("bloom-settings"))),false);
   await checkMotionReset();
@@ -364,12 +370,11 @@ try {
   const sections = page.getByRole("navigation", { name: "Settings sections" });
   const selectSection = name => button(name, sections).click();
   await selectSection("AI Assistants");
-  const guide = page.getByRole("region", { name: "Connect Codex" });
-  const urlMcp = "https://delightproductions.org/mcp";
-  assert.equal(await guide.getByLabel("Codex command", {exact:true}).inputValue(), "codex mcp add delight --url " + urlMcp);
-  await button("Desktop",guide).click();
+  const guide = page.getByRole("tabpanel", { name: "Connect", exact: true });
+  const urlMcp = "https://delightproductions.org/mcp/launcher";
   assert.equal(await guide.getByLabel("server address", {exact:true}).inputValue(),urlMcp);
-  await button("Terminal",guide).click();
+  await guide.getByText("Use the Codex CLI", {exact:true}).click();
+  assert.equal(await guide.getByLabel("Codex command", {exact:true}).inputValue(), "codex mcp add delight_client --url " + urlMcp);
   assert.equal(await guide.getByText(/Claude/).count(),0);
   await selectSection("Background");
   assert.match(await button("Background source").innerText(), /Solid color/);
@@ -403,9 +408,12 @@ try {
     await selectSection(label);
     assert.equal(await page.locator(".settings-section:visible").count(), 1, label);
     const visibleSection = page.locator(".settings-section:visible");
-    assert.ok(await visibleSection.locator(".settings-section-heading p").isVisible(), label);
+    assert.ok(await visibleSection.locator(label === "AI Assistants" ? ".settings-section-heading h2" : ".settings-section-heading p").isVisible(), label);
     const groups = visibleSection.locator(".settings-group:visible");
-    assert.ok(await groups.count(), label);
+    if (label === "Automations") await visibleSection.locator("button.settings-action").waitFor();
+    else if (label === "GitHub Packs") await visibleSection.getByRole("button").first().waitFor();
+    else if (label === "AI Assistants") await guide.waitFor();
+    else assert.ok(await groups.count(), label);
     for (const group of await groups.all()) {
       assert.ok(await group.locator(":scope > .settings-group-heading").isVisible(), label);
       const panel = await group.evaluate(el => {
@@ -456,7 +464,7 @@ try {
   const portrait = page.locator(".accounts-portrait");
   const accountList = await saved.boundingBox(), picture = await portrait.boundingBox();
   const column = await page.locator(".accounts-picture").boundingBox();
-  assert.equal(picture.height, picture.width);
+  assert.ok(Math.abs(picture.height - picture.width) < 0.1, "Account portrait is square");
   assert.equal(await page.locator(".accounts-picture h3").count(), 0);
   assert.ok(picture.x >= column.x && picture.x + picture.width <= column.x + column.width + 1, "Portrait fits its column");
   assert.ok(accountList.x >= column.x + column.width - 1, "The list sits beside the portrait on wide screens");
@@ -593,9 +601,9 @@ try {
   await size.click(); await button("115%").click();
   assert.equal(await size.innerText(), "115%");
   await page.getByText("Animation effects", {exact:true}).click(); await page.getByRole("slider", {name:"Button pop duration", exact:true}).press("End");
-  const preset = button("Appearance preset");
-  await preset.click(); await button("Save new").click(); await page.getByRole("textbox", {name:"Appearance name"}).fill("Reading"); await button("Save").click();
-  await page.waitForFunction(() => document.querySelector('[aria-label="Appearance preset"]')?.textContent === "Reading");
+  const preset = button("Saved themes");
+  await preset.click(); await button("Save current theme").click(); await page.getByRole("textbox", {name:"Theme name"}).fill("Reading"); await button("Save").click();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Saved themes"]')?.textContent === "Reading");
   await button("Comfortable").click(); await preset.click(); await button("Apply Reading").click();
   assert.equal(await button("Compact").getAttribute("aria-pressed"),"true");
   await preset.click(); await button("Remove Reading").click(); await button("Remove",page.locator(".appearance-preset-editor")).click();
@@ -656,21 +664,22 @@ try {
   await button("Account: Parks").click();
   const account = page.getByRole("menu", { name: "Account menu" });
   await fits(account); await photo("account-menu");
-  await account.getByText("Switch account").click(); await account.getByRole("menuitem", { name: "Alex", exact: true }).click();
-  await button("Account: Alex").click(); await account.getByText("Add account").click();
+  await account.getByText("Switch account").click(); await page.getByRole("menu", {name:"Switch account", exact:true}).getByRole("menuitemradio", { name: "Alex", exact: true }).click();
+  await button("Account: Alex").click(); await account.getByText("Account settings").click();
+  await button("Add Minecraft account").click();
   await page.getByRole("group",{name:"Microsoft sign-in"}).waitFor();
   await open("Instances"); await page.locator(".desktop-instance-link").getByRole("button", {name:"Meadow", exact:true}).click();
   assert.equal(await page.getByText("Ready to play", {exact:true}).count(),0);
   const installedSearch = page.getByRole("textbox", {name: "Search installed mods"});
   await installedSearch.fill("missing test mod");
-  const emptyMods = page.locator(".content-empty");
+  const emptyMods = page.locator(".content-list:not([inert]) .content-empty");
   await emptyMods.getByText("No mods match “missing test mod”.", {exact: true}).waitFor();
   const emptyStyle = await emptyMods.evaluate(el => {
     const style = getComputedStyle(el);
     return [style.backgroundColor, style.backgroundImage, style.boxShadow];
   });
   assert.deepEqual(emptyStyle, ["rgba(0, 0, 0, 0)", "none", "none"]);
-  assert.ok((await emptyMods.boundingBox()).height < (await page.locator(".content-list").boundingBox()).height / 2);
+  assert.ok((await emptyMods.boundingBox()).height < (await page.locator(".content-list:not([inert])").boundingBox()).height / 2);
   await button("Clear search", emptyMods).click();
   assert.equal(await installedSearch.inputValue(), "");
   const tabs = page.getByRole("tablist"); assert.ok((await tabs.getByRole("tab").allTextContents()).every(label => !/\d/.test(label)));

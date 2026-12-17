@@ -1,3 +1,4 @@
+import { startVisibleInterval } from "./foreground-work";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "./invoke";
 
@@ -48,8 +49,8 @@ export function usePartyInviteIsland(account: string | undefined, onError: (mess
     window.addEventListener("delight-party-snapshot",received);
     document.addEventListener("visibilitychange",read);
     void read();
-    const timer=window.setInterval(read,12000);
-    return ()=>{active=false;clearInterval(timer);window.removeEventListener("delight-party-snapshot",received);document.removeEventListener("visibilitychange",read);};
+    const timer=startVisibleInterval(read,12000);
+    return ()=>{active=false;timer();window.removeEventListener("delight-party-snapshot",received);document.removeEventListener("visibilitychange",read);};
   },[player]);
   const invite=pending?.player===player ? pending?.invites[0] : undefined;
   const key=invite && keyOf(invite);

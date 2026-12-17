@@ -11,8 +11,7 @@ function HistoryRow({ id, leaving, delay, motion, onExited, children }: {
     if (!leaving) return;
     const element = shell.current;
     const row = element?.firstElementChild;
-    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-    if (!element || !(row instanceof HTMLElement) || !motion || reduced.matches || document.hidden) {
+    if (!element || !(row instanceof HTMLElement) || !motion || document.hidden) {
       onExited(id);
       return;
     }
@@ -37,15 +36,12 @@ function HistoryRow({ id, leaving, delay, motion, onExited, children }: {
       live = false;
       onExited(id);
     };
-    const preference = () => { if (reduced.matches) finish(); };
     const visibility = () => { if (document.hidden) finish(); };
     void Promise.allSettled(animations.map(animation => animation.finished)).then(finish);
-    reduced.addEventListener("change", preference);
     document.addEventListener("visibilitychange", visibility);
     return () => {
       live = false;
       animations.forEach(animation => animation.cancel());
-      reduced.removeEventListener("change", preference);
       document.removeEventListener("visibilitychange", visibility);
     };
   }, [id, leaving, delay, motion, onExited]);
@@ -66,7 +62,7 @@ export function DownloadHistory<T extends { id: string }>({ items, filtered = fa
   }, [items]);
   const clear = () => {
     if (!items.length) return;
-    if (motion && !matchMedia("(prefers-reduced-motion: reduce)").matches && !document.hidden) {
+    if (motion && !document.hidden) {
       const ids = new Set(items.map(item => item.id));
       const stagger = Math.min(80, 400 / Math.max(1, items.length - 1));
       setExiting(current => [...items.map((item, index) => ({ item, delay: (items.length - 1 - index) * stagger })), ...current.filter(entry => !ids.has(entry.item.id))]);

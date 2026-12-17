@@ -96,7 +96,7 @@ export function WorkspaceFrame({ instance, label, page, action, actionHost, chil
 }) {
   return <section className="instance-workspace pack-workspace-overview" aria-label={label}>
     <div className="desktop-breadcrumb"><Cuboid size={16} aria-hidden="true" />Instances
-      <ChevronRight size={13} aria-hidden="true" /><strong>Pack Workspace</strong>
+      <ChevronRight size={13} aria-hidden="true" /><strong>{page ? "Pack Workspace" : label}</strong>
       {page && <><ChevronRight size={13} aria-hidden="true" /><span>{pages[page]}</span></>}
     </div>
     <header className="instance-hero-panel">

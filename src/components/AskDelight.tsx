@@ -1,3 +1,4 @@
+import { startVisibleInterval } from "../services/foreground-work";
 import { ShortcutContext, binding, formatKeys, shortcuts, shortcutMatches } from "../services/shortcuts";
 import { createPortal } from "react-dom";
 import Markdown from "react-markdown";
@@ -58,12 +59,12 @@ function AccountChat({ sidebar, active, profileId, context, instanceId, instance
       }
     }
     void refresh();
-    const poll = window.setInterval(refresh, 2500);
+    const poll = startVisibleInterval(refresh, 2500);
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
     return () => {
       mounted = false;
-      window.clearInterval(poll);
+      poll();
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };

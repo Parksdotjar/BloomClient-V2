@@ -226,6 +226,10 @@ fn log_tail(dir: &Path) -> Result<String, ()> {
 }
 pub(super) fn inspect(root: &Path, id: &str) -> Result<Value, ()> {
     let config = managed(root, id)?;
+    summarize(&config, true)
+}
+
+pub(super) fn summarize(config: &InstanceConfig, include_inventory: bool) -> Result<Value, ()> {
     if !config.visible {
         return Err(());
     }
@@ -236,7 +240,7 @@ pub(super) fn inspect(root: &Path, id: &str) -> Result<Value, ()> {
         disabled: 0,
         log_checked: false,
         issues: vec![],
-        inventory: super::mods::inventory(&config).ok(),
+        inventory: if include_inventory { super::mods::inventory(config).ok() } else { None },
     };
     if mods.try_exists().map_err(|_| ())? {
         ordinary(&mods, true)?;

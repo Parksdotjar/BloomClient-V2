@@ -1172,8 +1172,8 @@ async function checkFollowerUpdates() {
     await releases.getByText("Optional update", {exact: true}).waitFor();
     await releases.getByRole("list", {name: "Changes since installed version"}).getByText("Changed", {exact: true}).waitFor();
     assert.equal(await button("Play current version").count(), 0, "Opening a link does not request a game launch");
-    assert.equal(await page.getByRole("navigation", {name:"Pack Workspace pages"}).getByRole("button",{name:"Changes",exact:true}).count(),0);
-    await button("Back").click();
+    assert.equal(await page.getByRole("navigation", {name:"Pack Workspace pages"}).count(),0);
+    await button("Back to instance").click();
     await button("View update").click();
     await button("Play current version").click();
     await page.waitForFunction(() => window.revisionTest.launches.length === 1);
@@ -1207,7 +1207,7 @@ async function checkFollowerUpdates() {
     assert.deepEqual(await page.evaluate(() => ({
       repaired: window.revisionTest.repairs, installed: window.revisionTest.installed,
     })), {repaired:["followed-pine-hollow"], installed:1});
-    await button("Back").click();
+    await button("Back to instance").click();
     await button("View update").click();
     await button("Update & play").waitFor();
     assert.equal(await button("Play current version").count(),0);
@@ -1314,7 +1314,11 @@ async function checkPlayerLink(theme, viewport) {
   try {
     await page.goto(url,{waitUntil:"domcontentloaded"});
     await byMenu("New instance");
-    await page.getByRole("button",{name:"Open player link",exact:true}).click();
+    await page.getByRole("button",{name:"Import from GitHub",exact:true}).waitFor();
+    assert.equal(await page.getByRole("button",{name:"Open player link",exact:true}).count(),0);
+    await page.evaluate(link=>{window.playerTest.queue.push(link);window.playerTest.send("workspace-player-link",null);},canonical);
+    await heading.waitFor();
+    await button("Back to player link").click();
     await input.and(page.locator(":focus")).waitFor();
     await snap("paste");
     await input.fill("wrong"); await input.press("Enter");
@@ -1390,11 +1394,9 @@ async function checkPlayerLink(theme, viewport) {
     await bar.dispose();
     assert.equal(await page.evaluate(()=>window.playerTest.installed),1);
     await page.getByRole("button",{name:"Actions for Pine Hollow (2)",exact:true}).click();
-    await page.getByRole("button",{name:"Open Pack Workspace",exact:true}).click();
-    await page.getByRole("heading",{name:"Following shared pack"}).waitFor();
-    assert.equal(await page.getByRole("button",{name:"Create shared pack"}).count(),0);
-    await snap("following");
-    await byMenu("Open player link"); await input.waitFor();
+    await page.getByRole("button",{name:"Export ZIP",exact:true}).waitFor();
+    assert.equal(await page.getByText("Open Pack Workspace",{exact:true}).count(),0);
+    await page.keyboard.press("Escape");
     await page.evaluate(()=>{window.playerTest.queue.push("delight://pack/PNHLW234");window.playerTest.send("workspace-player-link",null);});
     await button("Open instance").waitFor();
     await panel.getByText("Pine Hollow (2)",{exact:true}).waitFor();
@@ -1453,6 +1455,14 @@ async function checkPlayerLink(theme, viewport) {
     assert.equal(await page.getByRole("region",{name:"Open player link",exact:true}).count(),0);
     await page.evaluate(()=>window.playerTest.finish());
     await button("Open instance").waitFor(); assert.equal(await page.evaluate(()=>window.playerTest.installed),1);
+    assert.equal(await page.getByText("Open working copy", {exact:true}).count(), 0);
+    await page.evaluate(() => {
+      window.playerTest.queue.push("delight://invite/" + "Z".repeat(43));
+      window.playerTest.send("workspace-player-link", null);
+    });
+    await page.getByText(/Pack collaboration is currently unavailable/).waitFor();
+    await page.getByRole("button", {name:"Back to new instance"}).click();
+    await page.getByRole("button", {name:"Import from GitHub", exact:true}).waitFor();
     assert.deepEqual(errors,[]);
   } catch(error) { await snap("failure"); console.error("Player link view:",await page.locator("main").innerText()); throw error; }
   finally { await page.close(); }
@@ -1627,22 +1637,11 @@ async function checkDependencyReview(theme, viewport) {
 
 try {
   if (screenshots) await mkdir(screenshots, { recursive: true });
-  await checkNavigation("oled", { width: 1440, height: 900 });
-  await checkNavigation("light", { width: 900, height: 680 });
-  await checkContentResolution("oled", { width: 1440, height: 900 });
-  await checkContentResolution("light", { width: 900, height: 680 });
-  await checkDependencyReview("oled", { width: 1440, height: 900 });
-  await checkDependencyReview("light", { width: 900, height: 680 });
-  await checkCreatorUpdates("oled", { width: 1440, height: 900 });
-  await checkCreatorUpdates("light", { width: 900, height: 680 });
+  // Keep the authoring fixtures above for the eventual return of Pack Workspace.
   await checkPlayerLink("oled", { width: 1440, height: 900 });
   await checkPlayerLink("light", { width: 900, height: 680 });
   await checkFollowerUpdates();
-  await checkOwnerRestore();
-  await checkAccess("oled", { width: 1440, height: 900 });
-  await checkAccess("light", { width: 900, height: 680 });
-  await checkDraftReview();
-  console.log("Pack Workspace passed in OLED and minimum-size Light. Verified in-page reviews, duplicate resolution, full/partial/blocked dependency review, local-only mods, publishing, player links, follower updates and repair, release restore, Access, and draft review.");
+  console.log("Player links, hidden authoring controls, updates and repair passed.");
 } finally {
   await browser.close();
 }

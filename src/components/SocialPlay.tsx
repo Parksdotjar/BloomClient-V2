@@ -1,3 +1,4 @@
+import { startVisibleInterval } from "../services/foreground-work";
 import { publishPartySnapshot } from "../services/use-party-invite-island";
 import { useEffect, useRef, useState } from "react";
 import { CheckIcon as Check, PlusIcon as Plus, UsersIcon as UsersRound, XIcon as X } from "../launcher-icons";
@@ -65,10 +66,10 @@ export function SocialPlay({me, friends, instances, onFriends, onJoinServer, lau
     }
     window.addEventListener("delight-party-changed", refresh);
     void refresh();
-    const interval = window.setInterval(refresh, 12000);
+    const interval = startVisibleInterval(refresh, 12000);
     document.addEventListener("visibilitychange", refresh);
     window.addEventListener("focus", refresh);
-    return () => { active = false; window.removeEventListener("delight-party-changed",refresh); clearInterval(interval); document.removeEventListener("visibilitychange",refresh); window.removeEventListener("focus",refresh); };
+    return () => { active = false; window.removeEventListener("delight-party-changed",refresh); interval(); document.removeEventListener("visibilitychange",refresh); window.removeEventListener("focus",refresh); };
   }, [player]);
   useEffect(() => { setRowMenu(null); }, [party?.id,player]);
   useEffect(()=>{setInviting(false);},[party?.id]);

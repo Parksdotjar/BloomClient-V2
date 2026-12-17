@@ -3,7 +3,7 @@ import "./changed-value.css";
 
 export function panelMotion() {
   return document.documentElement.dataset.animations === "on" &&
-    document.documentElement.dataset.performance !== "ultra" && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    document.documentElement.dataset.performance !== "ultra";
 }
 
 export function ChangedValue({ identity, children }: { identity?: string; children: ReactNode }) {

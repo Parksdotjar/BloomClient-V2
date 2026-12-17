@@ -18,8 +18,7 @@ export function useToggleFeedback(value: boolean) {
     active.current = null;
     if (!button || !thumb || button.disabled || document.hidden || typeof thumb.animate !== "function") return;
     const root = document.documentElement;
-    if (root.dataset.animations !== "on" || root.dataset.performance === "ultra"
-      || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (root.dataset.animations !== "on" || root.dataset.performance === "ultra") return;
 
     const animation = thumb.animate([
       { scale: startScale === "none" ? "1 1" : startScale, offset: 0 },

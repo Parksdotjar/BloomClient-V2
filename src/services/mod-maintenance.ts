@@ -65,6 +65,8 @@ export function useModMaintenance(
   const sweep = useRef<Promise<void> | undefined>(undefined);
   const startupAccountedFor = useRef(false);
   // Checking a populated library should share one queue with retries and inventory refreshes.
+  // An Opened routine and the built-in startup sweep can reach the same ID in either order.
+  const startupScans = useRef(new Map<string, Promise<ModMaintenanceReport | undefined>>());
   const scanQueue = useRef(Promise.resolve());
   const scanRequests = useRef(new Map<string, Promise<ModMaintenanceReport | undefined>>());
   const scanning = useRef(new Set<string>());
@@ -75,6 +77,7 @@ export function useModMaintenance(
   callbacks.current = { onApplied, checkFollowedPack };
 
   const check = useCallback(function scan(id: string, fresh = false): Promise<ModMaintenanceReport | undefined> {
+    startupScans.current.delete(id);
     const pending = scanRequests.current.get(id);
     if (pending) {
       if (fresh && scanning.current.has(id)) staleResults.current.add(id);
@@ -123,13 +126,21 @@ export function useModMaintenance(
     previousRuntimes.current = next;
   }, [instances, libraryReady, check]);
 
-  const checkAll = useCallback((ids: string[]) => {
+  const checkOnOpen = useCallback((id: string) => {
+    const existing = startupScans.current.get(id);
+    if (existing) return existing;
+    const request = check(id);
+    startupScans.current.set(id, request);
+    return request;
+  }, [check]);
+
+  const checkAll = useCallback((ids: string[], startup = false) => {
     if (sweep.current) return sweep.current;
     setSweeping(true);
     const request = (async () => {
       let complete = true;
       for (const id of ids) {
-        const report = await check(id);
+        const report = await (startup ? checkOnOpen(id) : check(id));
         if (!report?.complete) complete = false;
         if (!navigator.onLine) continue;
         try {
@@ -144,12 +155,12 @@ export function useModMaintenance(
     });
     sweep.current = request;
     return request;
-  }, [check]);
+  }, [check, checkOnOpen]);
 
   useEffect(() => {
     if (!libraryReady || startupAccountedFor.current) return;
     startupAccountedFor.current = true;
-    if (checkAtStartup) void checkAll(instances.map(item => item.id));
+    if (checkAtStartup) void checkAll(instances.map(item => item.id), true);
   }, [checkAll, checkAtStartup, instances, libraryReady]);
 
   useEffect(() => {
@@ -210,7 +221,7 @@ export function useModMaintenance(
     return check(id);
   };
 
-  return { entries, sweeping, lastCheck, active, queued, check, recheck, checkAll, requestUpdate };
+  return { checkOnOpen, entries, sweeping, lastCheck, active, queued, check, recheck, checkAll, requestUpdate };
 }
 
 export type ModMaintenance = ReturnType<typeof useModMaintenance>;

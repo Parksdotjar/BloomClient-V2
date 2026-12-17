@@ -601,12 +601,25 @@ async fn plan_dependencies_with_pins(
     }
 }
 
+// Display metadata is separate from the actions used for the reviewed plan and token.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DependencyPreview {
+    #[serde(flatten)]
+    review: DependencyReview,
+    artwork_projects: BTreeMap<String, String>,
+}
+
 #[tauri::command]
 pub(crate) async fn review_pack_dependencies(
     instance_id: String,
     excluded_local_files: Option<Vec<ExcludedLocalFile>>,
-) -> Result<DependencyReview, String> {
-    Ok(build_plan(instance_id, excluded_local_files).await?.review)
+) -> Result<DependencyPreview, String> {
+    let plan = build_plan(instance_id, excluded_local_files).await?;
+    let artwork_projects = plan.selection.into_iter()
+        .map(|(project, selected)| (selected.action.file_name, project))
+        .collect();
+    Ok(DependencyPreview { review: plan.review, artwork_projects })
 }
 
 struct Stage(PathBuf);

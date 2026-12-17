@@ -6,10 +6,11 @@ import { formatBytes } from "../services/format-bytes";
 import { FollowUpdateContext, hasUpdate } from "../services/follow-updates";
 import { InstalledContentRow, type ContentCategory } from "./InstalledContentRow";
 import { packContentCategories, PackContentTabs } from "./PackContentTabs";
+import "./pack-contents-review.css";
 import "./player-link.css";
 import { isWorkspaceInvite } from "./WorkspaceInvitation";
 
-type PlayerFile = { category: ContentCategory; fileName: string; enabled: boolean; size: number; source: "modrinth" | "delight" };
+type PlayerFile = { category: ContentCategory; fileName: string; enabled: boolean; size: number; source: "modrinth" | "delight"; projectId?: string | null };
 type PlayerRelease = {
   revision: number; creator: string; releaseNote: string;
   manifest: { name: string; minecraftVersion: string; loaderVersion: string; excludedFolders: string[]; files: PlayerFile[] };
@@ -40,19 +41,20 @@ function PlayerReleaseFiles({ files }: { files: PlayerFile[] }) {
       {visibleFiles.length ? <>
         <div className="desktop-content-columns pack-contents-columns" aria-hidden="true"><span>Name</span><span>Status</span></div>
         <ul className="pack-contents-list">{visibleFiles.map(file => <InstalledContentRow key={file.fileName} category={category} loader="Fabric"
+          projectId={file.source === "modrinth" ? file.projectId : undefined}
           item={{...file, id: file.fileName, name: file.fileName.replace(/\.disabled$/i, ""), version: file.source === "modrinth" ? "Modrinth" : "Delight" }}/>)}</ul>
       </> : <p>No {label.toLowerCase()}.</p>}
     </div>
   </div>;
 }
 
-export function PlayerLinkPage({ initialLink, instances, otherInstallActive, onBack, onInstallLinkChange, onOpen, onInviteLink, onOpenEditor }: {
+export function PlayerLinkPage({ initialLink, instances, otherInstallActive, onBack, onInstallLinkChange, onOpen, onInviteLink }: {
   initialLink: string;
   instances: { id: string; name: string }[];
   otherInstallActive: boolean;
   onBack: () => void;
   onInviteLink: (link: string) => void;
-  onOpenEditor: (id: string, stillHere: () => boolean) => Promise<void>;
+
   onInstallLinkChange: (link: string | null) => void;
   onOpen: (id: string, stillHere: () => boolean, showUpdate: boolean) => Promise<void>;
 }) {
@@ -63,8 +65,7 @@ export function PlayerLinkPage({ initialLink, instances, otherInstallActive, onB
   const [installing, setInstalling] = useState(false);
   const [error, setError] = useState("");
   const [recheck, setRecheck] = useState(false);
-  const [canEdit, setCanEdit] = useState(false);
-  const [openingEditor, setOpeningEditor] = useState(false);
+
   const active = useRef(true);
   const locked = useRef(false);
   const input = useRef<HTMLInputElement>(null);
@@ -78,14 +79,6 @@ export function PlayerLinkPage({ initialLink, instances, otherInstallActive, onB
     if (installed) void checkUpdate(installed).catch(() => {});
   }, [installed, checkUpdate]);
   const localName = instances.find(item => item.id === installed)?.name;
-  const playerUrl = preview?.playerUrl;
-  useEffect(() => {
-    let current = true;
-    setCanEdit(false);
-    if (playerUrl) void invoke<boolean>("workspace_can_edit", {playerUrl})
-      .then(value => { if (current) setCanEdit(value === true); }).catch(() => {});
-    return () => { current = false; };
-  }, [playerUrl]);
   useEffect(() => {
     active.current = true;
     return () => { active.current = false; };
@@ -130,23 +123,6 @@ export function PlayerLinkPage({ initialLink, instances, otherInstallActive, onB
     if (!preview) { onBack(); return; }
     setRequest(null); setPreview(null); setError(""); setRecheck(false);
   };
-  const openEditor = async () => {
-    if (!playerUrl || locked.current || follow.busy) return;
-    locked.current = true;
-    setOpeningEditor(true);
-    setError("");
-    onInstallLinkChange(playerUrl);
-    try {
-      const id = await invoke<string>("create_workspace_working_copy", {playerUrl});
-      await onOpenEditor(id, () => active.current);
-    } catch (reason) {
-      if (active.current) setError(userError(reason));
-    } finally {
-      locked.current = false;
-      onInstallLinkChange(null);
-      if (active.current) setOpeningEditor(false);
-    }
-  };
   return <section className="instance-workspace pack-workspace-overview player-link-page" aria-label="Open player link">
     <div className="desktop-breadcrumb"><Cuboid size={16} aria-hidden="true" />Instances<ChevronRight size={13} aria-hidden="true" /><strong>Shared pack</strong></div>
     <header className="instance-hero-panel"><div className="instance-hero-main">
@@ -156,9 +132,7 @@ export function PlayerLinkPage({ initialLink, instances, otherInstallActive, onB
           {release && <p>Shared by {release.creator}</p>}</div>
       </div>
       {preview && <div className="instance-hero-actions">
-        {canEdit && <button type="button" className="settings-action" disabled={installing || openingEditor || follow.busy}
-          onClick={() => void openEditor()}>{openingEditor ? "Preparing working copy…" : "Open working copy"}</button>}
-        <button type="button" className="instance-play ceramic-action pack-workspace-action" disabled={installing || openingEditor || loading || recheck || (!installed && otherInstallActive)}
+        <button type="button" className="instance-play ceramic-action pack-workspace-action" disabled={installing || loading || recheck || (!installed && otherInstallActive)}
           onClick={() => void installOrOpen()}>{installed && !updateAvailable ? <FolderOpen size={16}/> : <Download size={16}/>}
           {installing ? installed ? "Opening…" : "Installing…" : updateAvailable ? "View update" : installed ? "Open instance" : "Install & follow"}</button>
       </div>}

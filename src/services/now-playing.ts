@@ -1,3 +1,4 @@
+import { startVisibleInterval } from "./foreground-work";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "./invoke";
@@ -82,11 +83,14 @@ function useAppVolume(observationId: string | undefined, sessionId: string | und
       if (active.current === connection && revision === connection.revision && !connection.writing) setVolume(value);
     }
 
-    void refresh();
-    const timer = window.setInterval(() => { void refresh(); }, VOLUME_REFRESH_MS);
+    const wake = () => { if (!document.hidden) void refresh(); };
+    wake();
+    const timer = startVisibleInterval(wake, VOLUME_REFRESH_MS);
+    document.addEventListener("visibilitychange", wake);
     return () => {
       active.current = null;
-      window.clearInterval(timer);
+      timer();
+      document.removeEventListener("visibilitychange", wake);
     };
   }, [observationId, sessionId]);
 

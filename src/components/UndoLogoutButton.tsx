@@ -14,7 +14,7 @@ export function UndoLogoutButton({ accountId, open, disabled = false, animations
   const [elapsed, setElapsed] = useState(0);
   const [announcement, setAnnouncement] = useState("");
   const [size, setSize] = useState({ width: 180, height: 53, tl: 13, tr: 13, br: 13, bl: 13 });
-  const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
   const button = useRef<HTMLButtonElement>(null);
   const timer = useRef<number | undefined>(undefined);
   const progressTimer = useRef<number | undefined>(undefined);
@@ -50,14 +50,11 @@ export function UndoLogoutButton({ accountId, open, disabled = false, animations
     measure();
     const observer = new ResizeObserver(measure);
     if (element) observer.observe(element);
-    const media = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const preference = () => setReducedMotion(media.matches);
-    media.addEventListener("change", preference);
     const visibility = () => { if (document.hidden && pending.current) cancel(); };
     document.addEventListener("visibilitychange", visibility);
     return () => {
       mounted.current = false; pending.current = null; clearTimers();
-      observer.disconnect(); media.removeEventListener("change", preference);
+      observer.disconnect();
       document.removeEventListener("visibilitychange", visibility);
     };
   }, []);
@@ -88,7 +85,7 @@ export function UndoLogoutButton({ accountId, open, disabled = false, animations
     }, UNDO_MS);
   };
 
-  const motion = animations && !reducedMotion;
+  const motion = animations;
   const progress = motion ? elapsed / UNDO_MS : Math.floor(elapsed / 1000) / 5;
   const undo = phase === "pending";
   const right = Math.max(1, size.width - 1), bottom = Math.max(1, size.height - 1);

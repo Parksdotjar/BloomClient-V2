@@ -1,5 +1,6 @@
 mod account_credentials;
 mod launcher_connection;
+mod automations;
 mod account_purge;
 mod microsoft_auth;
 #[cfg(all(test, windows))]
@@ -25,6 +26,7 @@ mod client_notice;
 mod character_preview_window;
 mod notifications;
 mod mod_duplicates;
+mod discord_presence;
 mod now_playing;
 #[cfg(windows)]
 mod now_playing_app_icon;
@@ -47,6 +49,7 @@ mod pack_compatibility;
 mod workspace_publication;
 mod workspace_player;
 mod workspace_install;
+mod github_update_runtime;
 mod player_links;
 mod published_partners;
 mod social;
@@ -2978,9 +2981,8 @@ fn download_verified_pack_file(
     digest: &str,
     expected: Option<u64>,
     maximum: u64,
+    cancel: Option<&AtomicBool>,
 ) -> Result<u64, String> {
-    use sha2::{Digest, Sha512};
-    use std::io::{Read, Write};
     let limit = expected.unwrap_or(maximum);
     if !allowed_pack_download(url) || limit == 0 || limit > maximum
         || !(valid_pack_digest(digest, 128) || valid_pack_digest(digest, 40))
@@ -2994,17 +2996,33 @@ fn download_verified_pack_file(
     }) {
         return Err("A pack download returned an invalid size or status.".into());
     }
+    write_verified_pack_file(response, path, digest, expected, limit, cancel)
+}
+
+fn write_verified_pack_file(
+    input: impl std::io::Read,
+    path: &std::path::Path,
+    digest: &str,
+    expected: Option<u64>,
+    limit: u64,
+    cancel: Option<&AtomicBool>,
+) -> Result<u64, String> {
+    use sha2::{Digest, Sha512};
+    use std::io::{Read, Write};
     let parent = path.parent().ok_or("Invalid modpack download destination.")?;
     std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     let temporary = parent.join(format!(".pack-{}.download", uuid::Uuid::new_v4()));
     let result = (|| {
         let mut target = std::fs::OpenOptions::new().write(true).create_new(true).open(&temporary)
             .map_err(|error| error.to_string())?;
-        let mut stream = response.take(limit + 1);
+        let mut stream = input.take(limit + 1);
         let mut hash = Sha512::new();
         let mut buffer = [0; 64 * 1024];
         let mut written = 0;
         loop {
+            if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+                return Err("__cancelled__".into());
+            }
             let count = stream.read(&mut buffer).map_err(|error| error.to_string())?;
             if count == 0 { break; }
             written += count as u64;
@@ -3020,7 +3038,12 @@ fn download_verified_pack_file(
         let actual = if digest.len() == 128 { format!("{:x}", hash.finalize()) } else {
             mc_launcher_core::io::hash::sha1_file(&temporary).map_err(|error| error.to_string())?
         };
-        if !actual.eq_ignore_ascii_case(digest) { return Err("A pack download failed checksum verification.".into()); }
+        if !actual.eq_ignore_ascii_case(digest) {
+            return Err("A pack download failed checksum verification.".into());
+        }
+        if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+            return Err("__cancelled__".into());
+        }
         std::fs::rename(&temporary, path).map_err(|error| error.to_string())?;
         Ok(written)
     })();
@@ -3108,7 +3131,7 @@ fn process_pack_overrides(
 ) -> Result<u64, String> {
     use std::io::{copy, Read};
     let mut archive = pack.open()?;
-    let bundled = matches!(pack, featured_packs::Archive::Bundled(_));
+    let bundled = pack.edition().is_some();
     let mut extracted = std::collections::HashSet::new();
     for root in ["overrides/", "client-overrides/"] {
         for index in 0..archive.len() {
@@ -3262,11 +3285,16 @@ fn import_fabric_modpack_path_with_icon(
 fn import_fabric_pack(
     app: tauri::AppHandle, state: &LauncherState, pack: featured_packs::Archive, icon: Option<String>, previous: Option<InstanceConfig>, parent: Option<std::path::PathBuf>, legacy_share: bool,
 ) -> Result<String, String> {
+    import_pack_with_source(app,state,pack,icon,previous,parent,legacy_share,None)
+}
+
+fn import_pack_with_source(
+    app: tauri::AppHandle, state: &LauncherState, pack: featured_packs::Archive, icon: Option<String>,
+    previous: Option<InstanceConfig>, parent: Option<std::path::PathBuf>, legacy_share: bool,
+    subscription: Option<modpack_sharing::git::Install>,
+) -> Result<String,String> {
     let (index, name, minecraft_version, fabric_version) = read_fabric_pack_index(&pack)?;
-    let featured_pack = match &pack {
-        featured_packs::Archive::Bundled(edition) => Some(featured_packs::Release::from_archive(*edition, &index)?),
-        featured_packs::Archive::File(_) => None,
-    };
+    let featured_pack = pack.edition().map(|edition| featured_packs::Release::from_archive(edition, &index)).transpose()?;
     if let Some(old) = previous.as_ref() {
         let allowed = old.featured_pack.as_ref().zip(featured_pack.as_ref()).is_some_and(|(old, new)|
             old.edition == new.edition && semver::Version::parse(&old.version).ok()
@@ -3310,7 +3338,7 @@ fn import_fabric_pack(
     } else { destination.clone() };
     let icon = icon.or_else(|| {
         use base64::Engine;
-        matches!(&pack, featured_packs::Archive::Bundled(featured_packs::Edition::DelightfullyOptimized)).then(|| {
+        matches!(pack.edition(), Some(featured_packs::Edition::DelightfullyOptimized)).then(|| {
             let png = include_bytes!("../../public/delightfully-optimized.png");
             format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png))
         })
@@ -3420,7 +3448,8 @@ fn import_fabric_pack(
                 let mut remaining = output_limit - override_bytes;
                 for (index, (url, path, hash, size)) in files.iter().enumerate() {
                     if cancel.load(Ordering::SeqCst) { return Err("__cancelled__".into()); }
-                    let written = download_verified_pack_file(&client, url, &staging.join(path), hash, *size, remaining.min(PACK_FILE_LIMIT))?;
+                    let maximum = remaining.min(PACK_FILE_LIMIT);
+                    let written = download_verified_pack_file(&client, url, &staging.join(path), hash, *size, maximum, Some(&cancel))?;
                     remaining -= written;
                     emit_launch(&app_for_task, &id_for_task, "installing",
                         2 + (56 * (index + 1) / files.len()) as u8, "Downloading modpack files");
@@ -3428,6 +3457,7 @@ fn import_fabric_pack(
                 emit_launch(&app_for_task, &id_for_task, "installing", 60, "Applying modpack overrides");
                 process_pack_overrides(&pack, Some(&staging), remaining + override_bytes)?;
                 for entry in std::fs::read_dir(&staging).map_err(|error| error.to_string())? {
+                    if cancel.load(Ordering::SeqCst) { return Err("__cancelled__".into()); }
                     let entry = entry.map_err(|error| error.to_string())?;
                     std::fs::rename(entry.path(), game_directory.join(entry.file_name())).map_err(|error| error.to_string())?;
                 }
@@ -3435,7 +3465,7 @@ fn import_fabric_pack(
             })();
             let _ = std::fs::remove_dir_all(staging);
             staged?;
-            if pending.is_none() { instance_ownership::publish(&data_root, &games, &config)?; }
+            if pending.is_none() && subscription.is_none() { instance_ownership::publish(&data_root, &games, &config)?; }
             emit_launch(&app_for_task, &id_for_task, "installing", 61, "Verifying modpack files");
             let issue = if let Some(release) = &config.featured_pack {
                 release.verify_install(&game_directory)?;
@@ -3471,6 +3501,11 @@ fn import_fabric_pack(
                 if cancel.load(Ordering::SeqCst) { return Err("__cancelled__".into()); }
                 config.directory = destination.to_string_lossy().into_owned();
                 stage.commit(&config)?;
+            }
+            if let Some(sub)=subscription {
+                if cancel.load(Ordering::SeqCst) { return Err("__cancelled__".into()); }
+                instance_ownership::publish(&data_root,&games,&config)?;
+                if sub.finish(&id_for_task).is_err() { return Ok(Some("Installed, but could not save the GitHub subscription.".into())); }
             }
             Ok(issue)
         })();
@@ -3600,7 +3635,7 @@ async fn import_modrinth_modpack(
     let destination = pack_path.clone();
     tauri::async_runtime::spawn_blocking(move || {
         download_verified_pack_file(&pack_http_client()?, &archive_url, &destination, &archive_hash,
-            Some(archive_size), PACK_ARCHIVE_LIMIT)
+            Some(archive_size), PACK_ARCHIVE_LIMIT, None)
     }).await.map_err(|error| error.to_string())??;
     // Keep the canonical project artwork with the instance, including during installation.
     let icon = async {
@@ -3768,6 +3803,7 @@ fn install_fabric_api(config: &InstanceConfig) -> Result<(), String> {
         digest,
         Some(file.size),
         FABRIC_API_JAR_LIMIT,
+        None,
     )
     .map_err(|error| format!("Fabric API download failed: {error}"))?;
     let receipt = ManagedFabricApiReceipt {
@@ -4795,6 +4831,9 @@ async fn launch_minecraft(
         if *active {
             return Err("Something is already downloading or running. Please wait.".into());
         }
+        if automations::CAPTURING.load(Ordering::Acquire) {
+            return Err("A verified world copy is in progress. Wait or cancel it in Automations.".into());
+        }
         pack_compatibility::dependencies::maintenance::restore_before_play(&initial_config)?;
         if state.game_running.load(Ordering::SeqCst) {
             return Err("Close Minecraft before starting another instance.".into());
@@ -4867,6 +4906,8 @@ async fn launch_minecraft(
                 return;
             }
         };
+        let presence = app.state::<discord_presence::Presence>();
+        let discord_game = presence.launch(&config.version);
         if let Err(error) = featured_packs::before_play(&config) {
             emit_launch(&app, &instance_id, "error", 0, error);
             if let Ok(mut value) = active.lock() { *value = false; }
@@ -4941,6 +4982,7 @@ async fn launch_minecraft(
             }
         };
         emit_game_log(&app, &instance_id, "launcher", format!("Launch timing: file preparation {} ms", preparation_started.elapsed().as_millis()));
+        let mut ended = None;
         let result = (|| -> Result<(), String> {
             let (session, cosmetic_token, auth_ms, cosmetics_ms) = loop {
                 if cancel_requested.load(Ordering::SeqCst) {
@@ -5018,6 +5060,17 @@ async fn launch_minecraft(
             for argument in config.jvm_arguments.split_whitespace().rev() {
                 args.insert(main_index, argument.to_string());
             }
+            if let Some(path) = cosmetics::animation_path(&config)? {
+                let property = "-Dfabric.addMods=";
+                if let Some(existing) = args.iter_mut().rev().find(|arg| arg.starts_with(property)) {
+                    let mut paths: Vec<_> = std::env::split_paths(&existing[property.len()..]).collect();
+                    paths.push(path);
+                    let joined = std::env::join_paths(paths).map_err(|_| "Invalid Fabric library paths.")?;
+                    *existing = format!("{property}{}", joined.to_string_lossy());
+                } else {
+                    args.insert(main_index, format!("{property}{}", path.display()));
+                }
+            }
             let mut process = command_without_console(command.executable);
             let child_identity = follow_game.as_ref().map(|guard| guard.prepare(&process)).transpose()?;
             if let Some(identity) = &child_identity {
@@ -5048,6 +5101,7 @@ async fn launch_minecraft(
                 }
             }
             game_running.store(true, Ordering::SeqCst);
+            let mut automation_session = automations::Session::start(&app, &session.uuid, &instance_id);
             let _ = app.emit("minecraft-process-state", true);
             emit_game_log(&app, &instance_id, "launcher", format!("Launch timing: Play to process {} ms", launch_started.elapsed().as_millis()));
             emit_launch(
@@ -5087,10 +5141,18 @@ async fn launch_minecraft(
             let mut portal_poll = std::time::Instant::now();
             let mut portal_error_reported = false;
             loop {
+                if let Some(s) = &mut automation_session { s.tick(&app); }
                 if portal_poll.elapsed() >= std::time::Duration::from_secs(1) {
                     if let Some(tracker) = &mut portal_tracker {
                         match tracker.observe(&config) {
-                            Ok(true) => { let _ = app.emit("portal-changed", ()); },
+                            Ok(true) => {
+                                match tracker.latest_kind() {
+                                    Some(portal::Kind::World) => discord_game.mode("Playing Singleplayer"),
+                                    Some(portal::Kind::Server) => discord_game.mode("Playing Multiplayer"),
+                                    None => {}
+                                }
+                                let _ = app.emit("portal-changed", ());
+                            },
                             Err(error) if !portal_error_reported => {
                                 emit_game_log(&app, &instance_id, "launcher", format!("Portal history could not be saved: {error}"));
                                 portal_error_reported = true;
@@ -5106,6 +5168,7 @@ async fn launch_minecraft(
                 }
                 while let Ok((stream, line)) = log_receiver.try_recv() {
                     let line = microsoft_auth::redact_game_credentials(&line, &session);
+                    if stream == "stdout" { discord_game.log(&line); }
                     if debug_logging
                         || stream == "stderr"
                         || line.contains("WARN")
@@ -5141,11 +5204,14 @@ async fn launch_minecraft(
                             || line.contains("Created:"))
                     {
                         ready = true;
+                        if let Some(s) = &automation_session { s.ready(&app); }
+                        discord_game.ready();
                         emit_game_log(&app, &instance_id, "launcher", format!("Launch timing: Play to game-ready signal {} ms", launch_started.elapsed().as_millis()));
                         emit_launch(&app, &instance_id, "running", 100, "Minecraft is ready");
                     }
                 }
                 if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
+                    ended = automation_session.take().map(|s| (s, status.success(), ready));
                     if let Some(tracker) = &mut portal_tracker {
                         if matches!(tracker.observe(&config), Ok(true)) { let _ = app.emit("portal-changed", ()); }
                     }
@@ -5165,6 +5231,7 @@ async fn launch_minecraft(
             }
             Ok(())
         })();
+        drop(discord_game);
         match result {
             Err(error) if error == "__cancelled__" => emit_launch(&app, &instance_id, "cancelled", 0, "Launch cancelled"),
             Ok(()) => emit_launch(&app, &instance_id, "idle", 0, "Minecraft closed"),
@@ -5175,6 +5242,7 @@ async fn launch_minecraft(
             *value = content_active.load(Ordering::SeqCst);
         }
         let _ = app.emit("minecraft-process-state", false);
+        if let Some((s, success, ready)) = ended { s.finish(&app, success, ready); }
     });
     Ok(())
 }
@@ -5263,6 +5331,7 @@ pub fn run() {
         .manage(player_links::PendingLinks::default())
         .manage(launcher_connection::Pairing::default())
         .manage(LauncherState::default())
+        .manage(discord_presence::Presence::default())
         .manage(now_playing::NowPlayingState::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init());
@@ -5285,6 +5354,7 @@ pub fn run() {
         .manage(social::reports::ReportDrop::default())
         .on_window_event(social::reports::remember_drop)
         .setup(|app| {
+
             #[cfg(windows)]
             character_preview_window::listen(app.handle());
             #[cfg(desktop)]
@@ -5316,6 +5386,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(social::partner::restrict_commands(tauri::generate_handler![
+            automations::automation,
+            automations::bridge::automation_signal,
+            automations::window::open_automations,
             launcher_connection::launcher_connection,
             social::partner::partner_session,
             social::partner::character_preview_minimized,
@@ -5372,6 +5445,7 @@ pub fn run() {
             list_instance_content,
             get_cached_instance_content,
             pack_artwork::get_pack_artwork,
+            pack_artwork::get_project_artwork,
             content_transfer::preview_content_transfer,
             content_transfer::copy_instance_content,
             toggle_instance_content,
@@ -5403,6 +5477,7 @@ pub fn run() {
             pack_compatibility::dependencies::maintenance::minecraft_update::restore_minecraft_mod_update,
             client_notice::get_client_notice,
             notifications::get_notifications,
+            discord_presence::configure_discord_presence,
             now_playing::start_now_playing,
             now_playing::stop_now_playing,
             now_playing::control_now_playing,
@@ -5439,6 +5514,7 @@ pub fn run() {
             workspace_install::updates::update_followed_pack,
             workspace_install::updates::recovery::repair_followed_pack,
             modpack_sharing::import_modpack_share,
+            modpack_sharing::git::github_packs,
             modpack_sharing::create_pack_channel,
             modpack_sharing::create_pack_editor_invite,
             modpack_sharing::create_pack_access_invite,

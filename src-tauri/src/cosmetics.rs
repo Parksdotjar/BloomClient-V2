@@ -4,7 +4,7 @@ use std::{fs, io::Read, path::Path, sync::Mutex};
 
 include!(concat!(env!("OUT_DIR"), "/cosmetics_bundle.rs"));
 const MANIFEST: &str = ".bloom-cosmetics.json";
-const VERSIONS: &[&str] = &["1.21.11", "26.1", "26.2", "26.3"];
+const VERSIONS: &[&str] = &["1.21.11", "26.1", "26.2", "26.3", "26.4"];
 const WINGS_GAME_PREVIEW: &str = "DELIGHT_WINGS_GAME_PREVIEW";
 
 fn local_wings_preview() -> bool {
@@ -167,6 +167,50 @@ fn mod_id(path: &Path) -> Option<String> {
         .as_str()
         .map(str::to_owned)
 }
+// PAL 1.3 rejects jar-in-jar distribution. Fabric can load a verified top-level
+// library without leaving extra mods behind on disable or a Minecraft downgrade.
+pub(super) fn animation_path(config: &InstanceConfig) -> Result<Option<std::path::PathBuf>, String> {
+    if !live() || config.version != "26.4" || !supported(config) {
+        return Ok(None);
+    }
+    let mods = Path::new(&config.directory).join("mods");
+    let renderer = mods.join(filename("26.4"));
+    let Some(bundle) = published_bundle("26.4", "bloom-cosmetics-26.4.jar") else {
+        return Ok(None);
+    };
+    if !renderer.is_file() || crate::content_transfer::hash(&renderer)? != format!("{:x}", sha2::Sha512::digest(bundle)) {
+        return Ok(None);
+    }
+    for entry in fs::read_dir(&mods).map_err(|e| e.to_string())? {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if path.extension().is_some_and(|ext| ext == "jar")
+            && mod_id(&path).as_deref() == Some("player_animation_library")
+        {
+            return Ok(None);
+        }
+    }
+    cache_animation(&bloom_data_dir()?).map(Some)
+}
+
+fn cache_animation(root: &Path) -> Result<std::path::PathBuf, String> {
+    if ANIMATION.is_empty() {
+        return Err("Missing Player Animation Library. Run npm run build:cosmetics.".into());
+    }
+    let _guard = INSTALL_LOCK.lock().map_err(|_| "Cosmetics installer is busy")?;
+    let hash = digest(ANIMATION);
+    let path = root.join(format!("player-animation-library-{hash}.jar"));
+    std::env::join_paths([&path]).map_err(|_| "Invalid library path for Fabric.")?;
+    match fs::symlink_metadata(&path) {
+        Ok(meta) if meta.is_file() && !crate::instance_actions::linked(&meta)
+            && meta.len() == ANIMATION.len() as u64
+            && digest(&fs::read(&path).map_err(|e| e.to_string())?) == hash => {}
+        Ok(_) => return Err("Player Animation Library cache changed. Move the file aside before retrying.".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => atomic(&path, ANIMATION)?,
+        Err(e) => return Err(e.to_string()),
+    }
+    Ok(path)
+}
+
 pub fn supported(config: &InstanceConfig) -> bool {
     config.visible
         && config.featured_pack.is_none()
@@ -317,9 +361,14 @@ fn reconcile_with_preference(config: &InstanceConfig, enabled: bool) -> Result<(
     }
     if let Some(version) = config.loader_version.as_deref() {
         let numbers: Vec<u32> = version.split('.').map(|v| v.parse().unwrap_or(0)).collect();
-        let minimum = match config.version.as_str() { "26.3" => 5, "26.2" => 3, _ => 2 };
-        if numbers.as_slice() < [0, 19, minimum].as_slice() {
-            return Err(format!("Delight cosmetics for Minecraft {} need Fabric Loader 0.19.{minimum} or newer. Update the instance loader or disable Delight cosmetics.", config.version));
+        let minimum = match config.version.as_str() {
+            "26.4" => [0, 20, 1],
+            "26.3" => [0, 19, 5],
+            "26.2" => [0, 19, 3],
+            _ => [0, 19, 2],
+        };
+        if numbers.as_slice() < minimum.as_slice() {
+            return Err(format!("Delight cosmetics for Minecraft {} need Fabric Loader {}.{}.{} or newer. Update the instance loader or disable Delight cosmetics.", config.version, minimum[0], minimum[1], minimum[2]));
         }
     }
     if bundled_jar.is_empty() {
@@ -752,6 +801,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn animation_cache_preserves_changed_files() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&dir).unwrap();
+        let path = cache_animation(&dir).unwrap();
+        assert_eq!(mod_id(&path).as_deref(), Some("player_animation_library"));
+        assert_eq!(cache_animation(&dir).unwrap(), path);
+        fs::write(&path, b"changed").unwrap();
+        assert!(cache_animation(&dir).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"changed");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn versioned_installation_lifecycle() {
         let directory =
             std::env::temp_dir().join(format!("bloom-cosmetics-test-{}", uuid::Uuid::new_v4()));
@@ -773,6 +835,10 @@ mod tests {
                 fs::write(path, serde_json::to_vec(&old).unwrap()).unwrap();
             }
             config.version = version.to_string();
+            if *version == "26.4" {
+                assert!(reconcile_with_preference(&config, true).unwrap_err().contains("0.20.1"));
+                config.loader_version = Some("0.20.1".into());
+            }
             reconcile_with_preference(&config, true).unwrap();
             let file = filename(version);
             let bytes = fs::read(mods.join(&file)).unwrap();
@@ -821,7 +887,7 @@ mod tests {
         fs::write(&file, b"user modification").unwrap();
         assert!(reconcile_with_preference(&config, true).is_err());
         assert_eq!(fs::read(&file).unwrap(), b"user modification");
-        config.version = "26.4".into();
+        config.version = "26.5".into();
         assert!(!supported(&config));
         config.version = "26.3".into();
         config.loader = "Vanilla".into();

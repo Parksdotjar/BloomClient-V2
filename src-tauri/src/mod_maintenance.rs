@@ -625,6 +625,8 @@ struct Journal {
     originals: BTreeMap<String, String>,
     incoming: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    github: Option<crate::modpack_sharing::git::updates::Receipt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     runtime: Option<minecraft_update::RuntimeChange>,
 }
 
@@ -686,6 +688,16 @@ fn restore(root: &Path, pending: &Path) -> Result<(), String> {
         let originals = pending.join("original");
         for path in [&mods, &incoming, &originals] {
             regular_directory(path)?;
+        }
+        // The player library is the GitHub commit point. A crash after its atomic
+        // replacement only needs to finish retiring the journal.
+        if let Some(receipt) = &journal.github {
+            if receipt.applied(root)? {
+                let backup = root.join(format!(".delight-mod-backup-{}", uuid::Uuid::new_v4()));
+                fs::rename(pending, &backup).map_err(|e| e.to_string())?;
+                let _ = fs::remove_dir_all(backup.join("incoming"));
+                return Ok(());
+            }
         }
         for (name, hash) in &journal.incoming {
             let live = mods.join(name);
@@ -789,6 +801,7 @@ pub(super) fn commit_updates(
     let journal = Journal {
         originals,
         incoming,
+        github: None,
         runtime: None,
     };
     commit_journal(root, journal, &stage.0)
@@ -799,7 +812,27 @@ pub(crate) fn archive_duplicate_mods(config: &InstanceConfig, originals: BTreeMa
         return Ok(());
     }
     let root = crate::readable_instance_root(config, true)?;
-    commit_journal(root, Journal { originals, incoming: BTreeMap::new(), runtime: None }, root).map(|_| ())
+    commit_journal(root, Journal { originals, incoming: BTreeMap::new(), runtime: None, github: None }, root).map(|_| ())
+}
+
+pub(crate) fn commit_github(
+    config: &InstanceConfig,
+    next: &InstanceConfig,
+    originals: BTreeMap<String, String>,
+    incoming: BTreeMap<String, String>,
+    stage: &Path,
+    cancel: &AtomicBool,
+    receipt: crate::modpack_sharing::git::updates::Receipt,
+) -> Result<(), String> {
+    let root = crate::readable_instance_root(config, true)?;
+    regular_directory(stage)?;
+    if incoming.iter().any(|(name, hash)| !valid_snapshot_name(name, hash)) {
+        return Err(CHANGED.into());
+    }
+    let runtime = minecraft_update::github_runtime(config, next, stage, cancel)?;
+    if cancel.load(Ordering::SeqCst) { return Err("__cancelled__".into()); }
+    let journal = Journal { originals, incoming, runtime, github: Some(receipt) };
+    commit_journal(root, journal, stage).map(|_| ())
 }
 
 fn commit_journal(root: &Path, journal: Journal, stage: &Path) -> Result<Option<PathBuf>, String> {
@@ -862,6 +895,12 @@ fn commit_journal(root: &Path, journal: Journal, stage: &Path) -> Result<Option<
         }
         if let Some(runtime) = &journal.runtime {
             runtime.activate(root)?;
+        }
+        if let Some(receipt) = &journal.github {
+            receipt.commit(root)?;
+            // Once the receipt is committed, recovery must finish, never reverse.
+            if fs::rename(&pending, &backup).is_err() { return Ok(()); }
+            return Ok(());
         }
         fs::rename(&pending, &backup).map_err(|e| e.to_string())
     };
@@ -1366,6 +1405,7 @@ mod tests {
         let journal = Journal {
             originals: checksums(&original, &["keep.jar", "swap.jar"]),
             incoming: checksums(&incoming, &["swap.jar", "addon.jar"]),
+            github: None,
             runtime: None,
         };
         fs::write(

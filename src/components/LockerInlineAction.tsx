@@ -29,7 +29,7 @@ export function LockerInlineAction({ label, icon: Icon, field, placeholder = fie
     if (!el) return;
     const width = phase === "idle" ? compact : phase === "edit" ? 285 : 160;
     const { animations, performance } = document.documentElement.dataset;
-    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches || animations === "off" || performance === "ultra";
+    const reduced = animations === "off" || performance === "ultra";
     const animation = animate(el, { width, duration: reduced ? 0 : 185, ease: "outCubic" });
     if (phase === "edit") input.current?.focus();
     if (phase === "idle" && returnFocus.current) {

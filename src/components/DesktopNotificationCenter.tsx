@@ -29,7 +29,15 @@ function previewNotice(message: string) {
   return words.length > NOTICE_PREVIEW_WORDS ? `${preview}…` : preview;
 }
 
-export type IslandFeedback = { id: string; message: string; kind: "notification" | "error" };
+export type IslandFeedback = {
+  id: string;
+  message: string;
+  kind: "notification" | "error";
+  brand?: "github" | "discord";
+  durationMs?: number;
+  priority?: number;
+  owner?: string;
+};
 
 export type DesktopNotifications = {
   partyInvite?: IslandPartyInvite;
@@ -183,7 +191,7 @@ export function DesktopNotificationCenter({
   const dismissFeedback = center.dismissFeedback;
   useEffect(() => {
     if (!feedback || face !== "notice" || expanded) return;
-    const timer = window.setTimeout(() => dismissFeedback?.(feedback.id), feedback.kind === "error" ? 7000 : 3200);
+    const timer = window.setTimeout(() => dismissFeedback?.(feedback.id), feedback.kind === "error" ? 7000 : feedback.durationMs || 3200);
     return () => window.clearTimeout(timer);
   }, [feedback, face, expanded, dismissFeedback]);
   const cosmeticSequence = cosmeticUnlock?.sequence;
@@ -379,7 +387,9 @@ export function DesktopNotificationCenter({
             type="button" className="desktop-notification-trigger desktop-island-notice-trigger"
             aria-label={noticeLabel} aria-expanded={showingNotice} aria-controls={showingNotice ? panelId : undefined}
             onClick={() => setPanel(showingNotice ? null : { kind: "notice", id: clientNotice.id })}>
-            <NoticeIcon className="desktop-island-notice-icon" size={16} aria-hidden="true" />
+            {feedback?.brand
+              ? <span className="desktop-island-notice-icon" data-notice-brand={feedback.brand} aria-hidden="true" />
+              : <NoticeIcon className="desktop-island-notice-icon" size={16} aria-hidden="true" />}
             <span className="desktop-island-notice-preview">{noticePreview}</span>
           </button> :
           face === "media" && nowPlaying ? <div key={nowPlaying.sessionId}

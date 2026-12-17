@@ -6,7 +6,6 @@ export function useHomeEdgeEase() {
   useEffect(() => {
     const scroller = news.current?.closest("main");
     if (!scroller) return;
-    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
     let frame = 0;
     let direction = 0;
     const stop = () => {
@@ -15,7 +14,7 @@ export function useHomeEdgeEase() {
     };
     const enabled = () => {
       const { animations, performance } = document.documentElement.dataset;
-      return animations === "on" && performance !== "ultra" && !reduced.matches;
+      return animations === "on" && performance !== "ultra";
     };
     const wheel = (event: WheelEvent) => {
       if (!event.cancelable || event.defaultPrevented || event.ctrlKey || event.shiftKey ||

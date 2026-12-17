@@ -1,5 +1,7 @@
 import { useEffect } from "react";
-import { ArrowSquareOutIcon as ExternalLink, FileZipIcon as FileArchive, PuzzlePieceIcon as Puzzle, ArrowsClockwiseIcon as RefreshCw, ShieldCheckIcon as ShieldCheck, XIcon as X } from "../launcher-icons";
+import { ArrowSquareOutIcon as ExternalLink, FileZipIcon as FileArchive, PuzzlePieceIcon as Puzzle, ArrowsClockwiseIcon as RefreshCw, XIcon as X } from "../launcher-icons";
+import { CatalogArtwork } from "./CatalogFeedRow";
+import { ModArtwork } from "./ModArtwork";
 import "./mod-detail-drawer.css";
 
 export type ModProjectDetails = {
@@ -21,6 +23,7 @@ export type ModDrawerSelection = {
   fileSize: number;
   projectUrl?: string;
   projectId?: string;
+  artworkProjectId?: string;
   canInstall: boolean;
   installed: boolean;
 };
@@ -56,7 +59,11 @@ export function ModDetailDrawer({ selection, details, loading, error, actionPend
   const catalogProject = Boolean(selection.projectId);
   return <><button className="mod-detail-dismiss-layer" type="button" tabIndex={-1} aria-label="Close mod details" onClick={onClose} /><aside className="mod-detail-drawer" aria-label={`${selection.title} details`}>
     <header className="mod-detail-header">
-      <span className="mod-detail-icon">{selection.icon ? <img src={selection.icon} alt="" /> : <Puzzle size={28} />}</span>
+      <span className="mod-detail-icon">
+        <CatalogArtwork source={selection.icon} fallback={
+          <ModArtwork projectId={selection.artworkProjectId ?? selection.projectId} fallback={<Puzzle size={28} />} />
+        } />
+      </span>
       <div className="mod-detail-identity">
         <h2>{selection.title}</h2>
         <p>by {selection.author}</p>
@@ -77,7 +84,11 @@ export function ModDetailDrawer({ selection, details, loading, error, actionPend
 
       <section className="mod-detail-section">
         <h3>Dependencies</h3>
-        {details ? details.dependencies.length ? <div className="mod-detail-rows">{details.dependencies.map(item => <div className="mod-detail-row" key={`${item.projectId}:${item.dependencyType}`}><ShieldCheck size={17} /><span><b>{item.title}</b><small>{dependencyLabel(item.dependencyType)}</small></span></div>)}</div> : <p className="mod-detail-muted">No declared dependencies for this compatible version.</p> : <p className="mod-detail-muted">{catalogProject && loading ? "Loading declared dependencies…" : catalogProject ? "Dependency details are temporarily unavailable." : "Dependency data is not attached to local files."}</p>}
+        {details ? details.dependencies.length ? <div className="mod-detail-rows">{details.dependencies.map(item =>
+          <div className="mod-detail-row" key={`${item.projectId}:${item.dependencyType}`}>
+            <ModArtwork projectId={item.projectId} fallback={<Puzzle size={17} />} />
+            <span><b>{item.title}</b><small>{dependencyLabel(item.dependencyType)}</small></span>
+          </div>)}</div> : <p className="mod-detail-muted">No declared dependencies for this compatible version.</p> : <p className="mod-detail-muted">{catalogProject && loading ? "Loading declared dependencies…" : catalogProject ? "Dependency details are temporarily unavailable." : "Dependency data is not attached to local files."}</p>}
       </section>
 
       <section className="mod-detail-section">

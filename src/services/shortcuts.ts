@@ -2,6 +2,7 @@ import { createContext } from "react";
 
 const primary = /Mac/i.test(navigator.platform) ? "Cmd" : "Ctrl";
 export const shortcuts = [
+  ["addNode", "Add automation node", "Ctrl+Space"],
   ["switch", "Quick switcher", primary + "+K"],
   ["rename", "Rename focused instance", "F2"],
   ["cancelRename", "Cancel instance rename", "Escape"],

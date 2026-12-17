@@ -1,0 +1,39 @@
+{
+  "version": "2.1.0",
+  "minecraft": "26.4",
+  "loader": "0.20.1",
+  "defaults": {
+    "renderDistance": 16,
+    "simulationDistance": 8
+  },
+  "core": [
+    "sodium",
+    "lithium",
+    "ferrite-core",
+    "architectury-api",
+    "cloth-config",
+    "dynamic-fps",
+    "entityculling",
+    "fabric-api",
+    "immediatelyfast",
+    "mouse-tweaks",
+    "placeholder-api",
+    "reeses-sodium-options",
+    "sodium-extra"
+  ],
+  "editions": [
+    {
+      "id": "delightfully-optimized",
+      "label": "Delightfully Optimized",
+      "name": "Delightfully Optimized",
+      "summary": "Fabric performance and quality-of-life mods, curated by Delight.",
+      "description": "Sodium terrain rendering, Entity Culling and ImmediatelyFast, with Mouse Tweaks and extra Sodium settings.",
+      "mods": [],
+      "backend": "default",
+      "optimizations": {
+        "uniformPalette": true,
+        "cubePointRanges": true
+      }
+    }
+  ]
+}

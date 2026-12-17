@@ -47,7 +47,8 @@ function PackFileList({ instanceId, category, label, loader, files, checked, sho
     }
     if (candidates === null) continue;
     const group = candidates ?? [];
-    group.push({ fileName: item.fileName, sha512: file.sha512, name: item.name, version: item.version, icon: item.icon, size: item.size });
+    group.push({ fileName: item.fileName, sha512: file.sha512, name: item.name, version: item.version, icon: item.icon, size: item.size,
+      projectId: file.state === "verified" ? file.projectId : undefined });
     duplicates.set(file.duplicateGroup, group);
   }
   return <>
@@ -73,6 +74,7 @@ function PackFileList({ instanceId, category, label, loader, files, checked, sho
           detail = <span className="pack-file-source" title={sourcePin}>{item.version && file.fileName + " · "}{source}</span>;
         }
         return <InstalledContentRow key={item.id} item={item} category={category} loader={loader}
+          projectId={file?.state === "verified" ? file.projectId : undefined}
           artwork={artwork[item.fileName]}
           status={file?.state === "issue" ? "warning" : file?.state === "localOnly" ? "local" : undefined}
           note={<>

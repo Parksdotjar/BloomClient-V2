@@ -17,3 +17,16 @@
 .partner-window-prompt input:focus-visible { outline: 2px solid var(--text, #ddd); outline-offset: 2px; }
 .partner-window-prompt footer { margin-top: 20px; justify-content: flex-end; }
 .partner-window-prompt footer button:last-child { background: var(--text, #eee); color: var(--panel, #151515); }
+
+dialog.partner-window-prompt footer button.window-prompt-accept {
+  background-color:var(--theme-ink,#f4f4f4);
+  color:var(--theme-surface,#101010);
+  border:1px solid transparent;
+  border-radius:8px;
+  font:inherit;
+  font-size:13px;
+  padding:8px 13px;
+  cursor:pointer;
+}
+dialog.partner-window-prompt footer button.window-prompt-accept:hover { opacity:.9 }
+dialog.partner-window-prompt footer button.window-prompt-accept:focus-visible { outline:2px solid currentColor; outline-offset:-4px }

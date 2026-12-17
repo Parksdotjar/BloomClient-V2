@@ -166,7 +166,13 @@ final class ModualsList extends ElementListWidget<ModualsList.Entry> {
         @Override public List<? extends Element> children() { return buttons; }
         @Override public List<? extends Selectable> selectableChildren() { return buttons; }
 
+        //? if <26.4 {
         @Override public void render(DrawContext g, int mx, int my, boolean hovered, float delta) {
+        //?} else {
+        /*@Override public void extractContent(GuiGraphicsExtractor g, boolean hovered) {
+            int mx = g.mouseX(), my = g.mouseY();
+            float delta = g.partialTicks();
+        *///?}
             for (var positioned : cells) {
                 drawCell(g, positioned, hovered ? mx : -1, hovered ? my : -1, delta);
             }
@@ -189,7 +195,12 @@ final class ModualsList extends ElementListWidget<ModualsList.Entry> {
                 right -= button.getWidth();
                 button.setX(right);
                 button.setY(y);
+                //? if <26.4 {
                 button.render(g, mx, my, delta);
+                //?} else {
+                /*if (mx < 0) g.extractWithoutMouse(() -> button.extractRenderState(g));
+                else button.extractRenderState(g);
+                *///?}
                 right -= BUTTON_GAP;
             }
             if (cell.feature() != null) {

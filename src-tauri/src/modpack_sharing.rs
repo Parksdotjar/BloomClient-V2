@@ -1,3 +1,5 @@
+#[path = "pack_git.rs"]
+pub(crate) mod git;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 
@@ -46,6 +48,11 @@ struct ShareFile {
     file_size: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     env: Option<std::collections::BTreeMap<String, String>>,
+    // Display hints are local to the verified review, never read from or written to a pack.
+    #[serde(skip)]
+    catalog_project: Option<String>,
+    #[serde(skip)]
+    catalog_version: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -251,6 +258,32 @@ fn resolve_modrinth_file<'a>(
     Ok(file)
 }
 
+fn label_files(
+    manifest: &mut ShareManifest,
+    versions: &std::collections::HashMap<String, super::ModrinthVersion>,
+) {
+    for file in &mut manifest.files {
+        // Older subscriptions may no longer have a catalog match. Omit those labels.
+        let verified = versions.get(&file.hashes.sha1).filter(|version| {
+            resolve_modrinth_file(version, &file.hashes.sha1, &manifest.minecraft_version)
+                .is_ok_and(|entry| {
+                    entry.hashes.get("sha512").is_some_and(|h| Some(h) == file.hashes.sha512.as_ref())
+                        && file.downloads.first() == Some(&entry.url)
+                        && file.path.strip_prefix("mods/") == Some(entry.filename.as_str())
+                        && file.file_size == Some(entry.size)
+                })
+        });
+        file.catalog_project = verified
+            .and_then(|v| v.project_id.as_ref())
+            .filter(|id| super::valid_modrinth_project_id(id))
+            .cloned();
+        file.catalog_version = verified
+            .map(|v| v.version_number.trim())
+            .filter(|v| !v.is_empty() && v.len() <= 160 && !v.chars().any(char::is_control))
+            .map(str::to_owned);
+    }
+}
+
 fn create_manifest(app: &tauri::AppHandle, instance_id: &str) -> Result<ShareManifest, String> {
     let config = super::load_instance(instance_id)?;
     if !config.loader.eq_ignore_ascii_case("fabric") {
@@ -318,11 +351,13 @@ fn create_manifest(app: &tauri::AppHandle, instance_id: &str) -> Result<ShareMan
                     downloads: vec![file.url.clone()],
                     file_size: Some(file.size),
                     env: None,
+                    catalog_project: None,
+                    catalog_version: None,
                 }),
             _ => unsupported.push(file_name),
         }
     }
-    Ok(ShareManifest {
+    let mut manifest = ShareManifest {
         schema_version: 1,
         name: config.name,
         minecraft_version: config.version,
@@ -330,7 +365,9 @@ fn create_manifest(app: &tauri::AppHandle, instance_id: &str) -> Result<ShareMan
         loader_version,
         files,
         missing_mods: unsupported,
-    })
+    };
+    label_files(&mut manifest, &versions);
+    Ok(manifest)
 }
 
 fn create_modpack_share_blocking(app: tauri::AppHandle, instance_id: String) -> Result<ModpackShareCreated, String> {

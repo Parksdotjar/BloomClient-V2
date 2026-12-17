@@ -197,7 +197,11 @@ final class TweaksSettingsMenu extends GameOptionsScreen {
             active = false;
         }
 
+        //? if <26.4 {
         @Override protected void renderWidget(DrawContext g, int mx, int my, float delta) {
+        //?} else {
+        /*@Override protected void extractWidgetRenderState(GuiGraphicsExtractor g) {
+        *///?}
             int x = getX() + getWidth() / 2, y = getY() + getHeight() / 2;
             g.fill(getX(),getY(),getX() + getWidth(),getY() + getHeight(),0xCC75818C);
             if (feature == Feature.CROSSHAIR) {

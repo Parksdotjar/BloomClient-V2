@@ -1,0 +1,399 @@
+/* Keep artwork separate from the controls so an uploaded image never sets text contrast. */
+.gh-pack-banner {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 1;
+  object-fit: cover;
+  border-radius: 13px;
+  background: var(--gh-fill);
+}
+.gh-pack-heading {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-block: 5px var(--space);
+}
+.gh-pack-banner + .gh-pack-heading {
+  margin-top: 16px;
+}
+.gh-pack-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 60px;
+  height: 60px;
+  border-radius: 13px;
+  background: var(--settings-control);
+  color: var(--theme-ink);
+}
+.gh-pack-avatar img {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+.gh-pack-heading .gh-pack-avatar:has(> svg),
+.gh-pack-local .gh-art:has(> svg) {
+  width: auto;
+  height: auto;
+  background: transparent;
+  color: var(--gh-update);
+}
+.gh-public-art {
+  display: grid;
+  gap: 12px;
+  margin-block: 12px;
+}
+.gh-public-caption {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.gh-public-caption .gh-pack-avatar {
+  width: 46px;
+  height: 46px;
+  border-radius: 10px;
+}
+.gh-details .gh-pack-heading .settings-section-heading {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.gh-pack-tabs,
+.gh-pack-actions,
+.gh-pack-release,
+.gh-pack-delivery,
+.gh-pack-version,
+.gh-pack-image-field {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.gh-details
+  :is(.gh-pack-actions, .gh-pack-release, .gh-pack-image-field, .gh-pack-version, .gh-pack-delivery)
+  button {
+  margin: 0;
+}
+.gh-pack-tabs {
+  justify-content: space-between;
+  padding-bottom: 15px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.gh-details .segmented-control > button {
+  margin: 0;
+}
+.gh-pack-tabs [role="status"],
+.gh-details .gh-pack-release strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.gh-details .gh-pack-tabs i.gh-git {
+  width: 16px;
+  height: 16px;
+}
+.gh-pack-tabs [data-update],
+.gh-pack-local button > svg:last-child {
+  color: var(--gh-update);
+}
+.gh-details .gh-pack-release strong {
+  color: var(--gh-positive);
+}
+.gh-pack-body {
+  margin-top: var(--space);
+}
+.gh-details .gh-pack-body h3 {
+  font-size: 17px;
+  margin-bottom: 12px;
+}
+.gh-details .gh-title h3 {
+  margin-bottom: 0;
+}
+.gh-pack-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(240px, 1fr);
+  gap: clamp(20px, 3cqi, 40px);
+}
+.gh-pack-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.gh-details .gh-pack-overview p.gh-pack-text {
+  margin: 0 0 var(--space);
+  color: var(--theme-ink);
+}
+.gh-pack-release,
+.gh-pack-delivery {
+  gap: 12px;
+  font-size: 13px;
+}
+.gh-pack-release strong {
+  font-size: 16px;
+}
+.gh-details .gh-pack-release button,
+.gh-details .gh-pack-version button:last-child {
+  margin-left: auto;
+}
+.gh-pack-release button,
+.gh-pack-version button {
+  flex: none;
+}
+.gh-pack-delivery {
+  margin-top: 16px;
+}
+.gh-pack-delivery span {
+  flex: 1 1 175px;
+}
+.gh-details .gh-pack-local > button {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  gap: 10px;
+  padding: 13px 14px;
+  border-radius: 11px;
+  background: var(--gh-fill);
+  color: var(--gh-muted);
+  text-align: left;
+  font-weight: 400;
+}
+.gh-pack-local button > span + span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.gh-pack-local strong {
+  margin-bottom: 3px;
+  font-size: 14px;
+}
+.gh-details .gh-pack-local .gh-pack-customize {
+  width: auto;
+  margin-top: 9px;
+  padding: 6px 10px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--theme-ink);
+  font-weight: 500;
+}
+.gh-release-table {
+  margin-bottom: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--gh-fill);
+  font-size: 13px;
+}
+.gh-release-table table {
+  border-collapse: collapse;
+  table-layout: fixed;
+  width: 100%;
+  text-align: left;
+}
+.gh-release-table th {
+  background: var(--gh-head);
+  color: var(--theme-ink);
+  font-weight: 600;
+  padding: 5px 13px;
+}
+.gh-release-table th + th {
+  border-left: 1px solid var(--line);
+}
+.gh-release-table th:first-child {
+  width: 21%;
+}
+.gh-release-table th:nth-child(2) {
+  width: 142px;
+}
+.gh-release-table th:last-child {
+  width: 123px;
+}
+.gh-release-table td {
+  border-top: 1px solid var(--line);
+  padding: 10px 13px;
+  vertical-align: middle;
+}
+.gh-release-table tbody tr:hover {
+  background: var(--settings-control);
+}
+.gh-details .gh-release-table button {
+  margin: 0 -6px;
+  min-height: 26px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.gh-release-table th[aria-sort] svg {
+  color: var(--gh-update);
+}
+.gh-release-table th:not([aria-sort]) svg {
+  opacity: 0.5;
+}
+.gh-release-table th[aria-sort="ascending"] svg {
+  transform: rotate(180deg);
+}
+.gh-details .gh-release-table td button,
+.gh-release-table .gh-release-latest {
+  color: var(--gh-update);
+}
+.gh-release-table td:first-child span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-right: 7px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.gh-release-table .gh-release-current {
+  color: var(--gh-positive);
+}
+.gh-pack-version {
+  margin-bottom: 17px;
+}
+.gh-pack-version strong {
+  font-size: 17px;
+}
+.gh-personal-icon {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: var(--space);
+  border-bottom: 1px solid var(--line);
+  margin-bottom: var(--space);
+  font-size: 13px;
+}
+.gh-personal-icon strong {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 2px;
+  font-size: 15px;
+}
+.gh-personal-icon strong svg {
+  color: var(--gh-muted);
+}
+.gh-personal-preview {
+  display: grid;
+  place-items: center;
+  color: var(--gh-update);
+}
+.gh-personal-preview img,
+.gh-public-icon-preview {
+  width: 40px;
+  height: 40px;
+  border-radius: 9px;
+  object-fit: cover;
+}
+@container (max-width: 720px) {
+  .gh-personal-icon {
+    grid-template-columns: 40px minmax(0, 1fr);
+  }
+  .gh-personal-icon .gh-pack-actions {
+    grid-column: 1 / -1;
+  }
+}
+.gh-pack-appearance .gh-field {
+  margin: 18px 0;
+}
+.gh-pack-appearance textarea.text-input {
+  width: 100%;
+  resize: vertical;
+}
+.gh-pack-image-field {
+  padding-block: 14px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.gh-pack-image-field > div {
+  flex: 1 1 150px;
+}
+.gh-pack-image-field strong {
+  font-size: 14px;
+}
+.gh-pack-image-field button.gh-pack-clear {
+  padding: 6px 8px;
+}
+.gh-pack-appearance .gh-pack-actions {
+  justify-content: flex-end;
+  border-top: 1px solid var(--line);
+  padding-top: 17px;
+}
+.gh-pack-appearance .gh-pack-actions span {
+  margin-right: auto;
+}
+@container (max-width: 660px) {
+  .gh-pack-overview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .gh-pack-heading {
+    align-items: flex-start;
+    gap: 11px;
+  }
+  .gh-pack-avatar {
+    width: 50px;
+    height: 50px;
+    border-radius: 10px;
+  }
+  .gh-pack-heading .gh-pack-actions {
+    flex-basis: 100%;
+  }
+  .desktop-redesign .gh-details .segmented-control[data-fit-labels] > button {
+    padding-inline: 10px;
+    font-size: 13px;
+  }
+}
+@container (max-width: 530px) {
+  .gh-release-table :is(table, thead, tbody) {
+    display: block;
+  }
+  .gh-release-table tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+    align-items: center;
+  }
+  .gh-release-table thead {
+    background: var(--gh-head);
+  }
+  .gh-release-table tr > th:nth-child(n) {
+    width: auto;
+  }
+  .gh-release-table th:nth-child(3) {
+    display: none;
+  }
+  .gh-release-table tr > :is(th, td):last-child {
+    width: 106px;
+  }
+  .gh-release-table tbody tr {
+    border-top: 1px solid var(--line);
+  }
+  .gh-release-table td {
+    border: none;
+    padding: 9px;
+  }
+  .gh-release-table .gh-pack-text {
+    grid-area: 2 / 1 / 3 / -1;
+    padding-top: 0;
+  }
+}
+@container (max-width: 425px) {
+  .desktop-redesign .gh-details .segmented-control[data-fit-labels] > button {
+    padding-inline: 6px;
+    gap: 4px;
+    font-size: 12px;
+  }
+}
+@container (max-width: 390px) {
+  .gh-pack-tabs .segmented-control svg {
+    display: none;
+  }
+  .gh-pack-release {
+    gap: 8px;
+  }
+}

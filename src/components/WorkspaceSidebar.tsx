@@ -1,3 +1,5 @@
+import {activeLook} from "../services/launcher-themes";
+import {sidebarImageStorage} from "../services/launcher-images";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ArrowsLeftRightIcon as ArrowRightLeft, CropIcon as Crop, XIcon as X } from "../launcher-icons";
 import { invoke } from "../services/invoke";
@@ -25,24 +27,6 @@ export function DownloadQueueSidebar({ tasks, openDownloads }: { tasks: QueueIte
     </li>)}</ul> : <p className="rail-note">No active or queued downloads.</p>}
     <button className="rail-action" onClick={openDownloads}>Open Downloads</button>
   </WorkspaceSidebar>;
-}
-
-async function sidebarImageStorage<T>(mode: IDBTransactionMode, request: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const opening = indexedDB.open("bloom-sidebar", 1);
-    opening.onupgradeneeded = () => opening.result.createObjectStore("images");
-    opening.onsuccess = () => resolve(opening.result);
-    opening.onerror = () => reject(opening.error);
-  });
-  try {
-    return await new Promise<T>((resolve, reject) => {
-      const transaction = db.transaction("images", mode);
-      const result = request(transaction.objectStore("images"));
-      transaction.oncomplete = () => resolve(result.result);
-      transaction.onabort = () => reject(transaction.error);
-      transaction.onerror = () => reject(transaction.error);
-    });
-  } finally { db.close(); }
 }
 
 type SavedSidebarImage = { file: Blob; crop: SidebarCrop };
@@ -98,7 +82,7 @@ export function useLauncherImage(active: boolean, slot: "selected" | "wallpaper"
     return () => { if (decoded) URL.revokeObjectURL(decoded.source); };
   }, [decoded]);
 
-  async function save(file: File | null) {
+  async function save(file: File | null, active = () => true) {
     setError("");
     if (file && (!/^image\/(png|jpeg|webp)$/.test(file.type) || file.size > 32 * 1024 * 1024)) {
       setError("Choose a PNG, JPEG, or WebP image under 32 MB.");
@@ -113,11 +97,14 @@ export function useLauncherImage(active: boolean, slot: "selected" | "wallpaper"
           preview.src = url;
           await preview.decode();
         } finally { URL.revokeObjectURL(url); }
+        if (!active()) return;
         const next = { file, crop: defaultSidebarCrop };
         await sidebarImageStorage("readwrite", store => store.put(next, slot));
+        localStorage.removeItem(activeLook);
         setImage(next);
       } else {
         await sidebarImageStorage("readwrite", store => store.delete(slot));
+        localStorage.removeItem(activeLook);
         setImage(null);
       }
       return true;
@@ -133,6 +120,7 @@ export function useLauncherImage(active: boolean, slot: "selected" | "wallpaper"
     try {
       const next = { ...image, crop };
       await sidebarImageStorage("readwrite", store => store.put(next, slot));
+      localStorage.removeItem(activeLook);
       setImage(next);
       return true;
     } catch {
@@ -142,7 +130,11 @@ export function useLauncherImage(active: boolean, slot: "selected" | "wallpaper"
   }
 
   const visibleImage = source && decoded && decoded.image.file !== file ? decoded.image : image;
-  return { image: visibleImage, source, rail, error, operation, input, choose: () => input.current?.click(), save, saveCrop, clearError: () => setError("") };
+  function restore(saved: Blob | SavedSidebarImage) {
+    setError("");
+    setImage(saved instanceof Blob ? { file: saved, crop: defaultSidebarCrop } : saved);
+  }
+  return { restore, image: visibleImage, source, rail, error, operation, input, choose: () => input.current?.click(), save, saveCrop, clearError: () => setError("") };
 }
 
 export function SidebarImageSettings({ image, source, rail, input, choose, save, saveCrop, clearError, error, operation }: ReturnType<typeof useLauncherImage>) {

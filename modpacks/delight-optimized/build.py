@@ -89,12 +89,20 @@ def runtime_jar(lock):
     own = lock["delight"]
     path = MOD / "build/libs" / f"delight-optimizations-{own['version']}.jar"
     if path.is_file():
+        if source_digest() != own["sourceSha256"]:
+            raise ValueError("Local mod sources differ from the locked release.")
         data = path.read_bytes()
     else:
-        # Fresh release checkouts carry the exact reviewed JAR inside the pinned pack.
-        with zipfile.ZipFile(DIST / "delightfully-optimized.mrpack") as archive:
+        # Archived JARs have their own source revision. The live Stonecutter sources
+        # build a newer version and must never substitute for this exact binary.
+        packed = (DIST / "delightfully-optimized.mrpack").read_bytes()
+        expected = json.loads((HERE / "catalog.json").read_bytes())
+        if (expected["delightSourceSha256"] != own["sourceSha256"] or
+                hashlib.sha512(packed).hexdigest() != expected["editions"][0]["archive"]["sha512"]):
+            raise ValueError("Archived pack differs from its release catalog.")
+        with zipfile.ZipFile(io.BytesIO(packed)) as archive:
             data = archive.read("client-overrides/mods/" + path.name)
-    if hashlib.sha256(data).hexdigest() != own["sha256"] or source_digest() != own["sourceSha256"]:
+    if hashlib.sha256(data).hexdigest() != own["sha256"]:
         raise ValueError("Delight JAR or its sources changed. Rebuild and review before updating the lock.")
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         m = json.loads(z.read("fabric.mod.json"))
