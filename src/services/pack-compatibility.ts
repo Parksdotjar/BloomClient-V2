@@ -4,6 +4,7 @@ export type ExcludedLocalPackFile = { fileName: string; sha512: string };
 export type MissingPackDependency = { projectId: string | null; versionId: string | null; requiredBy: string[] };
 export type PackDependencyReview = {
   reviewToken: string | null;
+  artworkProjects?: Record<string, string>;
   actions: { name: string; version: string; fileName: string; kind: "install" | "enable"; requiredBy: string[] }[];
   issues: string[];
 };

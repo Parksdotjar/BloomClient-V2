@@ -1,0 +1,152 @@
+[
+  {
+    "name": "Sodium",
+    "id": "sodium",
+    "version": "mc1.21.11-0.8.15-fabric",
+    "filename": "sodium-fabric-0.8.15+mc1.21.11.jar",
+    "size": 1915377,
+    "license": "LicenseRef-Polyform-Shield-1.0.0",
+    "source": "https://modrinth.com/mod/sodium/version/YDluZZCl",
+    "mechanism": "Rebuilds and submits terrain in batches and culls invisible geometry.",
+    "url": "https://cdn.modrinth.com/data/AANobbMI/versions/YDluZZCl/sodium-fabric-0.8.15%2Bmc1.21.11.jar",
+    "hashes": {
+      "sha512": "3b1b7f8616e65abeff433f7f104b58aa23ae8dc600452bbf44fc31fa384732a5d006df332dfb9784cf2a2eac220fc48ebc7547c023ad564f404a034b4b20fdb5",
+      "sha1": "16491ddd2d516aef2d1c59a018630883911e3ff4"
+    }
+  },
+  {
+    "name": "Lithium",
+    "id": "lithium",
+    "version": "mc1.21.11-0.21.4-fabric",
+    "filename": "lithium-fabric-0.21.4+mc1.21.11.jar",
+    "size": 900462,
+    "license": "LGPL-3.0-only",
+    "source": "https://modrinth.com/mod/lithium/version/Ow7wA0kG",
+    "mechanism": "Optimizes vanilla simulation, including collision queries, entity ticking and chunk access.",
+    "url": "https://cdn.modrinth.com/data/gvQqBUqZ/versions/Ow7wA0kG/lithium-fabric-0.21.4%2Bmc1.21.11.jar",
+    "hashes": {
+      "sha512": "f14a5c3d2fad786347ca25083f902139694f618b7c103947f2fd067a7c5ee88a63e1ef8926f7d693ea79ed7d00f57317bae77ef9c2d630bf5ed01ac97a752b94",
+      "sha1": "203bdcb26e97b3217b045e1182651a7d7b6462ec"
+    }
+  },
+  {
+    "name": "FerriteCore",
+    "id": "ferritecore",
+    "version": "8.2.0-fabric",
+    "filename": "ferritecore-8.2.0-fabric.jar",
+    "size": 80138,
+    "license": "MIT",
+    "source": "https://modrinth.com/mod/ferrite-core/version/Ii0gP3D8",
+    "mechanism": "Deduplicates model, block-state and other repeated data to reduce heap use.",
+    "url": "https://cdn.modrinth.com/data/uXXizFIs/versions/Ii0gP3D8/ferritecore-8.2.0-fabric.jar",
+    "hashes": {
+      "sha1": "c2e2f5e008f5bc9f401dfad8ca94909917006b65",
+      "sha512": "3210926a82eb32efd9bcebabe2f6c053daf5c4337eebc6d5bacba96d283510afbde646e7e195751de795ec70a2ea44fef77cb54bf22c8e57bb832d6217418869"
+    }
+  },
+  {
+    "name": "Entity Culling",
+    "id": "entityculling",
+    "version": "1.12.3",
+    "filename": "entityculling-fabric-1.12.3-mc1.21.11.jar",
+    "size": 1546562,
+    "license": "LicenseRef-tr7zw-Protective-License",
+    "source": "https://modrinth.com/mod/entityculling/version/TEVSrwME",
+    "mechanism": "Using async path-tracing to hide Block-/Entities that are not visible",
+    "url": "https://cdn.modrinth.com/data/NNAgCjsB/versions/TEVSrwME/entityculling-fabric-1.12.3-mc1.21.11.jar",
+    "hashes": {
+      "sha512": "9a69ae25c533997be328954819393c58ec33682f9d3d0eae5fe006753542e1708e8146298a800170a27c128444d434479e5d97963be66fee30131ed47e04dbdf",
+      "sha1": "05bc7ea2e52c1481228027a7fbea527e2d3ffecb"
+    }
+  },
+  {
+    "name": "ImmediatelyFast",
+    "id": "immediatelyfast",
+    "version": "1.14.4+1.21.11-fabric",
+    "filename": "ImmediatelyFast-Fabric-1.14.4+1.21.11.jar",
+    "size": 310833,
+    "license": "LGPL-3.0-or-later",
+    "source": "https://modrinth.com/mod/immediatelyfast/version/H6kGSQ5g",
+    "mechanism": "Speed up immediate mode rendering in Minecraft",
+    "url": "https://cdn.modrinth.com/data/5ZwdcRci/versions/H6kGSQ5g/ImmediatelyFast-Fabric-1.14.4%2B1.21.11.jar",
+    "hashes": {
+      "sha1": "f8b73455a14b575fb6627076a4a422140844895e",
+      "sha512": "d8e22ec825a94e10aed6d2b3da258eed2517b86f67c8ef1f5a8cb014ca96227c6d52223c33e39dafefc0ecd3223d87fd13348a9ea8286c1271d3de952586cf27"
+    }
+  },
+  {
+    "name": "Fabric API",
+    "id": "fabric-api",
+    "version": "0.141.7+1.21.11",
+    "filename": "fabric-api-0.141.7+1.21.11.jar",
+    "size": 2426111,
+    "license": "Apache-2.0",
+    "source": "https://modrinth.com/mod/fabric-api/version/aBAd8A8F",
+    "mechanism": "Lightweight and modular API providing common hooks and intercompatibility measures utilized by mods using the Fabric toolchain.",
+    "url": "https://cdn.modrinth.com/data/P7dR8mSH/versions/aBAd8A8F/fabric-api-0.141.7%2B1.21.11.jar",
+    "hashes": {
+      "sha512": "23758d496268e905b228311dd61fe1c5409323f5ae703d618bce47f50553d1bd882aec218a831079ebf98702646a5f1e12a2c50746a6a1e04c0ddccd8f267487",
+      "sha1": "e5805026aba354802b6117cc69ec483650909a73"
+    }
+  },
+  {
+    "name": "Dynamic FPS",
+    "id": "dynamic_fps",
+    "version": "3.11.6",
+    "filename": "dynamic-fps-3.11.6+minecraft-1.21.11-fabric.jar",
+    "size": 219961,
+    "license": "MIT",
+    "source": "https://modrinth.com/mod/dynamic-fps/version/Fab7e5Th",
+    "mechanism": "Reduce resource usage while Minecraft is in the background, idle, or on battery.",
+    "url": "https://cdn.modrinth.com/data/LQ3K71Q1/versions/Fab7e5Th/dynamic-fps-3.11.6%2Bminecraft-1.21.11-fabric.jar",
+    "hashes": {
+      "sha512": "c45652252e2176cb8e2c44dfd9032c617135a100dcf161b9e6e6717803c14d1359d0f940fa10dc1aa6ad80669983f4b9c5636c0c2953d3314e06f893f0cdc736",
+      "sha1": "2e5ab45e69b43812491cfa34f8f7a4ce7623c233"
+    }
+  },
+  {
+    "name": "Mouse Tweaks",
+    "id": "mousetweaks",
+    "version": "1.21.11-2.30-fabric",
+    "filename": "MouseTweaks-fabric-mc1.21.11-2.30.jar",
+    "size": 75618,
+    "license": "BSD-3-Clause",
+    "source": "https://modrinth.com/mod/mouse-tweaks/version/i1duwnJl",
+    "mechanism": "Enhances inventory management by adding various functions to the mouse buttons. ",
+    "url": "https://cdn.modrinth.com/data/aC3cM3Vq/versions/i1duwnJl/MouseTweaks-fabric-mc1.21.11-2.30.jar",
+    "hashes": {
+      "sha1": "86515de45fe960bd717deea0954055106e857b81",
+      "sha512": "bc2202d067f997a191d6e435d326e12cc5756b72c076e0e342e9f3119dbeb29de7b77fac62d8b48a60e657c79e35bc7e248df969d43f9b5e53492f7890fc2b9c"
+    }
+  },
+  {
+    "name": "Sodium Extra",
+    "id": "sodium-extra",
+    "version": "mc1.21.11-0.9.6+fabric",
+    "filename": "sodium-extra-fabric-0.9.6+mc1.21.11.jar",
+    "size": 487570,
+    "license": "LGPL-3.0-only",
+    "source": "https://modrinth.com/mod/sodium-extra/version/FHJKuXxl",
+    "mechanism": "A Sodium addon that adds features that shouldn't be in Sodium.",
+    "url": "https://cdn.modrinth.com/data/PtjYWJkn/versions/FHJKuXxl/sodium-extra-fabric-0.9.6%2Bmc1.21.11.jar",
+    "hashes": {
+      "sha1": "10b81b211dd6ffb2b955797e68ef486c7a356254",
+      "sha512": "71ab2ff88c5dfcd1908cdda802f4e84c9e5c82187a14c3fc3f8a9841eea80053a68e4e10d142144780198c3c0cfce8872bd64de295ad3d5dde08e068661b6ae3"
+    }
+  },
+  {
+    "name": "Reese's Sodium Options",
+    "id": "reeses-sodium-options",
+    "version": "mc1.21.11-2.2.9+fabric",
+    "filename": "reeses-sodium-options-fabric-2.2.9+mc1.21.11.jar",
+    "size": 266268,
+    "license": "MIT",
+    "source": "https://modrinth.com/mod/reeses-sodium-options/version/plO4qIIS",
+    "mechanism": "Alternative Options Menu for Sodium",
+    "url": "https://cdn.modrinth.com/data/Bh37bMuy/versions/plO4qIIS/reeses-sodium-options-fabric-2.2.9%2Bmc1.21.11.jar",
+    "hashes": {
+      "sha512": "b69b806e9936857ec4f032edfdfa35c6f6d38c631aa89dc29571eab370af723c0cea2f591d9906b832325613e5950db16b0b6ec9ffec4767743dd7236b270c12",
+      "sha1": "2d3efaf18d6acab39190baadcf8efe4b8b72dfd5"
+    }
+  }
+]

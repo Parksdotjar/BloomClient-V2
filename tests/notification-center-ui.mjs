@@ -82,6 +82,7 @@ function mockNative({ theme, motion, update, updates, media }) {
     if (mediaObservation) emit("desktop-now-playing", { observationId: mediaObservation, session: mediaSession });
   };
   window.notificationTest = {
+    feedback(message, error) { emit("automation-notice", { message, error }); },
     calls,
     islandFrame() {
       const geometry = selector => {
@@ -1108,6 +1109,69 @@ function relativeLuminance(rgb) {
   return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
 }
 
+async function checkAutomationPreview(target = url) {
+  const { page, errors } = await openFixture("oled", { width: 900, height: 680 }, false, { target });
+  try {
+    const message = "Your world has been backed up and verified. You can restore this copy from Automations.\nThe original world is unchanged.";
+    await page.waitForFunction(() => window.notificationTest.listened("automation-notice"));
+    await page.evaluate(message => {
+      const now = Date.now() + 3_600_000;
+      window.notificationTest.setClientNotice({
+        id: "admin-layout", message, createdAt: now, expiresAt: now + 60000,
+      });
+    }, message);
+    const trigger = page.locator(".desktop-island-notice-trigger");
+    const preview = trigger.locator(".desktop-island-notice-preview");
+    await trigger.waitFor();
+    const adminText = await preview.textContent();
+    const adminWidth = (await trigger.boundingBox()).width;
+    await page.evaluate(message => window.notificationTest.feedback(message, false), message);
+    await page.getByRole("button", { name: "Your world has been backed up", exact: false }).waitFor();
+    assert.equal(await preview.textContent(), adminText);
+    assert.equal(adminText, message.split(/\s+/).slice(0, 12).join(" ") + "…");
+    assert.ok(Math.abs((await trigger.boundingBox()).width - adminWidth) <= 1);
+    assert.equal(await preview.evaluate(el => getComputedStyle(el).textOverflow), "ellipsis");
+    assert.equal(await trigger.getAttribute("aria-expanded"), "false");
+    await trigger.click();
+    const detail = page.locator(".desktop-island-notice-message");
+    await detail.waitFor();
+    assert.equal(await detail.textContent(), message);
+    assert.ok(await detail.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await trigger.click();
+    assert.equal(await trigger.getAttribute("aria-expanded"), "false");
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+}
+
+async function checkShortFeedback(theme, message, error, target = url) {
+  const { page, errors } = await openFixture(theme, { width: 1000, height: 720 }, false, { target });
+  try {
+    await page.waitForFunction(() => window.notificationTest.listened("automation-notice"));
+    await page.evaluate(args => window.notificationTest.feedback(...args), [message, error]);
+    const trigger = page.locator(".desktop-island-notice-trigger");
+    await trigger.waitFor();
+    const gaps = await trigger.evaluate(el => {
+      const box = el.closest(".desktop-island-surface").getBoundingClientRect();
+      const icon = el.querySelector(".desktop-island-notice-icon").getBoundingClientRect();
+      const text = el.querySelector(".desktop-island-notice-preview").getBoundingClientRect();
+      return [icon.left - box.left, box.right - text.right];
+    });
+    assert.ok(Math.abs(gaps[0] - gaps[1]) <= 1, "Uneven compact notice padding: " + gaps);
+    await trigger.click();
+    const detail = page.locator(".desktop-island-notice-message");
+    await detail.waitFor();
+    assert.equal(await detail.textContent(), message);
+    assert.ok(await detail.evaluate(el => {
+      const box = el.closest(".desktop-island-surface").getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const text = range.getBoundingClientRect();
+      return Math.abs((box.left + box.right) - (text.left + text.right)) <= 2;
+    }), "The short message sits below the centered icon");
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+}
+
 async function checkClientNotice(theme, viewport, motion, target = url) {
   const { page, errors } = await openFixture(theme, viewport, motion, { target, media: true });
   const { titlebar, island, progress } = surfaces(page);
@@ -1539,6 +1603,9 @@ try {
   await checkDevPreviewWithoutArtwork();
   if (releaseUrl) await checkDevPreviewCommands(releaseUrl, false);
   console.log("Island preview commands, artwork fallback, and simulated side effects passed in the renderer.");
+  await checkAutomationPreview(releaseUrl || url);
+  await checkShortFeedback("oled", "Hi", false, releaseUrl || url);
+  await checkShortFeedback("light", "Failed", true, releaseUrl || url);
   await checkPanel();
   await checkProgress("oled", { width: 1440, height: 900 }, true);
   await checkProgress("light", { width: 900, height: 680 }, false);

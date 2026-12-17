@@ -1,0 +1,1037 @@
+.auto-ui {
+  --fg: var(--theme-ink, #f5f5f5);
+  --base: var(--theme-surface, #111);
+  --fill: color-mix(in srgb, var(--fg) 5%, var(--base));
+  --hover: color-mix(in srgb, var(--fg) 10%, var(--base));
+  --line: color-mix(in srgb, var(--fg) 12%, var(--base));
+  --muted: color-mix(in srgb, var(--fg) 68%, var(--base));
+  --au-grid: color-mix(in srgb, var(--fg) 14%, var(--base));
+  color: var(--fg);
+  font:
+    13px/1.42 "Segoe UI Variable Text",
+    "Segoe UI",
+    system-ui,
+    sans-serif;
+  text-align: left;
+  -webkit-app-region: no-drag;
+}
+.auto-ui * {
+  box-sizing: border-box;
+}
+.auto-ui :is(h2, h3, p, small, b) {
+  margin: 0;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+.auto-ui :is(p, small) {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.auto-ui b {
+  font-size: 13px;
+  font-weight: 580;
+}
+.auto-ui button:not(.react-flow__controls-button),
+.auto-ui :is(input, select, textarea) {
+  font: inherit;
+  color: inherit;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  min-height: 32px;
+  background: var(--fill);
+  padding: 5px 10px;
+  box-shadow: none;
+  text-align: left;
+  min-width: 0;
+  outline-offset: 2px;
+}
+.auto-ui button:not(.react-flow__controls-button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 520;
+  white-space: nowrap;
+}
+.auto-ui button:not(.react-flow__controls-button):hover {
+  background: var(--hover);
+}
+.auto-ui button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.auto-ui :is(button, select, input, textarea, summary):focus-visible {
+  outline: 2px solid var(--fg);
+}
+.auto-ui select {
+  appearance: auto;
+  cursor: pointer;
+}
+.auto-ui option,
+.auto-ui optgroup {
+  background: var(--base);
+  color: var(--fg);
+}
+.auto-ui button.au-primary:not(.react-flow__controls-button) {
+  background: var(--fg);
+  color: var(--base);
+  font-weight: 600;
+  padding-inline: 14px;
+}
+.auto-ui button.au-primary:not(.react-flow__controls-button):hover {
+  opacity: 0.88;
+  background: var(--fg);
+}
+.au-home {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin: 0 auto;
+  padding: 0 22px 36px;
+  max-width: 1440px;
+}
+.au-toolbar,
+.au-tabs,
+.au-row,
+.au-find,
+.au-head,
+.au-status,
+.au-step,
+.au-identity,
+.au-foot,
+.au-dialog > footer,
+.au-tile header,
+.au-dialog .au-vars {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.au-toolbar,
+.au-status,
+.au-foot {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.au-tabs {
+  background: var(--fill);
+  padding: 3px;
+  border-radius: 11px;
+  gap: 2px;
+  flex-wrap: wrap;
+}
+.au-tabs button:not(.react-flow__controls-button) {
+  min-height: 28px;
+  background: transparent;
+  color: var(--muted);
+}
+.au-tabs button[aria-pressed="true"]:not(.react-flow__controls-button) {
+  background: var(--hover);
+  color: var(--fg);
+}
+.au-row,
+.au-home details,
+.au-status,
+.au-empty {
+  background: var(--fill);
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  padding: 14px;
+}
+
+.au-row button:not(.react-flow__controls-button),
+.au-empty button:not(.react-flow__controls-button) {
+  background: var(--hover);
+}
+.au-symbol,
+.au-identity span {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  background: var(--hover);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  flex: none;
+}
+
+.au-row {
+  flex-wrap: wrap;
+  padding: 12px;
+  gap: 6px;
+}
+.au-row > div {
+  margin-inline: 6px;
+}
+.au-row button:not(.react-flow__controls-button) {
+  padding: 5px 8px;
+}
+.au-find {
+  background: var(--fill);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0 10px;
+  gap: 0;
+  color: var(--muted);
+  min-width: 0;
+  flex: 1;
+}
+.au-find:focus-within {
+  border-color: var(--muted);
+}
+.auto-ui .au-find input,
+.auto-ui .au-find input:focus-visible {
+  border: none;
+  box-shadow: none;
+  border-radius: 0;
+  background: transparent;
+  width: 100%;
+  color: var(--fg);
+  outline: none;
+  font-size: 12px;
+}
+.au-empty {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 34px 12px;
+  color: var(--muted);
+}
+.au-error {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 12px;
+}
+.au-home summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.au-home summary span {
+  float: right;
+  font-size: 12px;
+  color: var(--muted);
+}
+.au-home details p {
+  padding-top: 7px;
+}
+@container (max-width:480px) {
+  .au-tabs {
+    width: 100%;
+  }
+  .au-toolbar {
+    gap: 6px;
+  }
+}
+dialog.au-dialog {
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  padding: 26px;
+  background: var(--base);
+  width: min(500px, 95vw);
+  max-height: 90vh;
+  margin: auto;
+  overscroll-behavior: contain;
+}
+.au-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.68);
+}
+.au-dialog h2 {
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: -0.6px;
+  margin-bottom: 6px;
+}
+.au-dialog p {
+  font-size: 13px;
+  margin: 6px 0;
+}
+.au-dialog p svg {
+  vertical-align: middle;
+  margin-right: 3px;
+}
+.au-dialog > footer {
+  margin-top: 20px;
+  justify-content: flex-end;
+}
+.au-identity {
+  margin-bottom: 18px;
+  gap: 12px;
+}
+.au-identity span {
+  width: 43px;
+  height: 43px;
+  border-radius: 14px;
+}
+.au-identity span:last-child {
+  background: var(--fg);
+  color: var(--base);
+}
+.au-review-steps {
+  background: var(--fill);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  margin: 16px 0;
+  max-height: 34vh;
+  overflow: auto;
+  padding: 0 15px;
+}
+.au-step {
+  gap: 12px;
+  padding: 11px 0;
+}
+.au-step + .au-step {
+  border-top: 1px solid var(--line);
+}
+.au-step svg {
+  flex: none;
+}
+dialog.au-wide {
+  width: 100vw;
+  height: 100dvh;
+  max-height: none;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: none;
+  border-radius: 0;
+}
+.au-board {
+  height: 100%;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.au-work {
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  position: relative;
+}
+.au-head {
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.au-head input {
+  background: transparent;
+  width: min(27vw, 340px);
+  margin-right: auto;
+  font-weight: 600;
+  font-size: 14px;
+}
+.au-head input:focus {
+  background: var(--fill);
+}
+.au-head kbd {
+  font: 11px inherit;
+  color: var(--muted);
+  font-family: inherit;
+}
+.au-foot {
+  font-size: 12px;
+  padding: 9px 16px;
+  color: var(--muted);
+  border-top: 1px solid var(--line);
+}
+.au-board .react-flow {
+  --xy-background-color: var(--base);
+  --xy-minimap-background-color: var(--fill);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--base) 72%, transparent);
+  --xy-controls-button-background-color: var(--fill);
+  --xy-controls-button-background-color-hover: var(--hover);
+  --xy-controls-button-color: var(--fg);
+  --xy-controls-button-border-color: var(--line);
+  --xy-connectionline-stroke: var(--fg);
+  --xy-connectionline-stroke-width: 2;
+}
+.au-board .react-flow__controls,
+.au-board .react-flow__minimap {
+  border: 1px solid var(--line);
+  box-shadow: none;
+  border-radius: 11px;
+  overflow: hidden;
+}
+.au-board .react-flow__minimap svg {
+  width: 140px;
+  height: 88px;
+}
+.au-board .react-flow__controls-button {
+  height: 30px;
+  width: 32px;
+}
+.au-board .react-flow__edge {
+  cursor: pointer;
+}
+.au-tile {
+  width: 250px;
+  background: var(--fill);
+  border: 1px solid color-mix(in srgb, var(--fg) 17%, var(--base));
+  border-radius: 16px;
+  color: var(--fg);
+  text-align: left;
+  position: relative;
+}
+.au-tile:hover {
+  border-color: var(--muted);
+}
+.au-tile header {
+  padding: 10px 12px;
+  cursor: grab;
+  min-height: 43px;
+  border-bottom: 1px solid var(--line);
+  color: color-mix(in srgb, var(--function) 76%, var(--fg));
+}
+.au-tile header b {
+  margin-right: auto;
+  font-size: 12px;
+}
+.au-tile header button:not(.react-flow__controls-button) {
+  color: var(--muted);
+  min-height: 22px;
+  padding: 2px;
+}
+.au-tile section {
+  padding: 12px;
+  display: grid;
+  gap: 9px;
+}
+.au-tile :is(input, select, textarea) {
+  background: var(--base);
+  border-color: var(--line);
+  color: var(--fg);
+  font-size: 12px;
+  width: 100%;
+  resize: none;
+  padding: 6px 8px;
+  min-height: 31px;
+}
+.au-tile label,
+.au-tile small {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.au-tile label.au-amount {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.au-tile .au-amount input {
+  width: 76px;
+}
+.au-tile footer {
+  border-top: 1px solid var(--line);
+  padding: 4px 0;
+}
+.au-output {
+  position: relative;
+  text-align: right;
+  padding: 1px 12px;
+}
+.au-output button:not(.react-flow__controls-button),
+.au-vars button:not(.react-flow__controls-button) {
+  min-height: 20px;
+  font-size: 11px;
+  color: var(--muted);
+  padding: 2px 4px;
+  background: transparent;
+}
+.au-output:first-child button:not(.react-flow__controls-button) {
+  color: var(--fg);
+}
+.au-dialog .au-vars {
+  gap: 1px;
+  flex-wrap: wrap;
+}
+.au-vars button:not(.react-flow__controls-button) {
+  font-size: 10px;
+  background: var(--hover);
+  padding: 1px 4px;
+}
+.au-tile .react-flow__handle {
+  width: 13px;
+  height: 13px;
+  background: var(--base);
+  border: 2px solid var(--function);
+  border-radius: 50%;
+  cursor: crosshair;
+}
+.au-tile .react-flow__handle:hover,
+.au-tile .react-flow__handle.connectingto {
+  background: var(--function);
+}
+.au-tile .react-flow__handle:before {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+}
+.au-picker-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+}
+.au-picker {
+  width: 250px;
+  position: fixed;
+  border-radius: 13px;
+  border: 1px solid var(--line);
+  background: var(--fill);
+  box-shadow: 0 10px 36px #0003;
+  padding: 6px;
+}
+.au-picker .au-find {
+  background: var(--base);
+  margin-bottom: 4px;
+  padding-inline: 7px;
+  border-radius: 8px;
+}
+.au-picker .au-find input {
+  min-height: 28px;
+  padding: 3px 7px;
+}
+.au-items {
+  max-height: min(312px, 60vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.au-items button:not(.react-flow__controls-button) {
+  width: 100%;
+  min-height: 27px;
+  padding: 4px 8px;
+  font-size: 12px;
+  gap: 8px;
+  justify-content: flex-start;
+  border-radius: 7px;
+  background: transparent;
+}
+.au-items button.au-category:not(.react-flow__controls-button),
+.au-items button svg:first-child {
+  color: color-mix(in srgb, var(--function) 74%, var(--fg));
+}
+.au-items button[aria-selected="true"]:not(.react-flow__controls-button) {
+  background: var(--hover);
+}
+.au-category svg:last-child {
+  margin-left: auto;
+  color: var(--muted);
+}
+.au-category[aria-expanded="true"] svg:last-child {
+  transform: rotate(90deg);
+}
+.au-items button:not(.au-category):not(.react-flow__controls-button) {
+  padding-left: 19px;
+}
+.au-items small {
+  padding: 12px;
+}
+@media (max-width: 1270px), (max-height: 680px) {
+  .au-board .react-flow__minimap {
+    display: none;
+  }
+}
+@media (max-width: 960px) {
+  .au-window .au-head input {
+    width: 18vw;
+  }
+  .au-head kbd {
+    display: none;
+  }
+  .au-head {
+    gap: 4px;
+    padding: 8px;
+  }
+}
+
+.au-dots {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+  color: var(--au-grid);
+}
+.au-board .react-flow__renderer {
+  z-index: 1;
+}
+
+.au-window {
+  --theme-surface: #101010;
+  --theme-ink: #f3f3f3;
+  background: var(--theme-surface);
+  height: 100dvh;
+  overflow: auto;
+  color-scheme: dark;
+}
+.au-window[data-theme="light"] {
+  --theme-surface: #fff;
+  --theme-ink: #191919;
+  color-scheme: light;
+}
+.au-tools {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--base);
+  padding: 14px 0;
+  flex-wrap: nowrap;
+}
+.au-tools .au-tabs {
+  margin-right: auto;
+}
+.au-window-buttons {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+  margin-left: 5px;
+}
+.auto-ui .au-window-buttons button:not(.react-flow__controls-button) {
+  width: 34px;
+  padding: 0;
+  background: transparent;
+}
+.auto-ui .au-window-buttons button:not(.react-flow__controls-button):hover {
+  background: var(--hover);
+}
+.auto-ui .au-window-buttons button:last-child:hover {
+  background: #bc3030;
+  color: #fff;
+}
+.au-window .au-dialog button {
+  font-family: inherit;
+}
+.au-window .au-head input {
+  min-width: 72px;
+}
+.au-window .au-head {
+  user-select: none;
+}
+.au-window .au-tools .au-tabs {
+  flex-wrap: nowrap;
+}
+.au-window .au-tools {
+  user-select: none;
+}
+.auto-ui .au-find input::-webkit-search-cancel-button {
+  cursor: pointer;
+}
+
+.au-dialog input[type="number"] {
+  margin: 10px 6px;
+}
+.au-tile input[type="number"] {
+  margin: 0;
+}
+.au-window [class*="au-"] input {
+  font-family: inherit;
+}
+.au-window[data-theme="light"] .au-tile header,
+.au-window[data-theme="light"] .au-items .au-category:not(.react-flow__controls-button) {
+  color: color-mix(in srgb, var(--function) 48%, #080808);
+}
+.au-choice {
+  display: block;
+  min-width: 0;
+}
+.auto-ui .au-choice button[role="combobox"]:not(.react-flow__controls-button) {
+  width: 100%;
+  justify-content: space-between;
+  background: var(--base);
+  border: 1px solid var(--line);
+  padding: 6px 9px;
+  font-weight: 450;
+  color: var(--fg);
+  min-height: 31px;
+}
+.auto-ui .au-choice button[role="combobox"]:is(:hover, [aria-expanded="true"]) {
+  border-color: var(--muted);
+  background: var(--hover);
+}
+.au-choice button[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.au-choice svg {
+  flex: none;
+  color: var(--muted);
+}
+.au-choice button span,
+.au-options [role="option"] span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.au-toolbar .au-choice {
+  width: 160px;
+}
+.au-tile section,
+.au-tile label {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+.au-options {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 5px;
+  background: var(--fill);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 10px 28px #0003;
+  overflow: auto;
+  overscroll-behavior: contain;
+  font: inherit;
+  font-size: 12px;
+  scrollbar-width: thin;
+}
+.au-options [role="option"] {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.au-options [role="option"]:hover,
+.au-options:not(:has([role="option"]:hover)) [data-active="true"] {
+  background: var(--hover);
+}
+.au-options [aria-selected="true"] svg {
+  color: var(--fg);
+}
+
+.au-dry {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+.au-dry > button:first-child:not(.react-flow__controls-button) {
+  border-radius: 9px 0 0 9px;
+  padding-right: 8px;
+}
+.au-dry .au-choice button[role="combobox"]:not(.react-flow__controls-button) {
+  border: none;
+  border-radius: 0 9px 9px 0;
+  background: var(--fill);
+  min-height: 32px;
+  width: 26px;
+  justify-content: center;
+  padding: 0;
+}
+.au-dry .au-choice button[role="combobox"]:not(.react-flow__controls-button):is(:hover, [aria-expanded="true"]) {
+  background: var(--hover);
+}
+.au-result {
+  display: grid;
+  gap: 3px;
+}
+.au-result[data-error="true"] b {
+  color: color-mix(in srgb, #e65755 78%, var(--fg));
+}
+.au-result small {
+  color: var(--fg);
+  font-size: 13px;
+}
+@media (max-width: 880px) {
+  .au-window .au-head input {
+    width: 15vw;
+  }
+}
+
+.au-tile input[type="color"] {
+  cursor: pointer;
+  height: 30px;
+  width: 100%;
+  padding: 3px;
+}
+.au-tile input[type="time"] {
+  color-scheme: dark;
+}
+.au-tile .au-key {
+  width: 100%;
+  justify-content: center;
+}
+.au-tile .au-key:focus-visible {
+  outline: 1px solid var(--fg);
+}
+
+.au-input {
+  display: flex;
+  align-items: center;
+  position: relative;
+  gap: 8px;
+  margin: 0 -12px;
+  padding: 0 12px;
+  font-size: 11px;
+  color: var(--function);
+  min-height: 25px;
+}
+.au-input.au-active {
+  margin: 0;
+  padding-top: 4px;
+  color: var(--muted);
+}
+.au-input button:not(.react-flow__controls-button) {
+  margin-left: auto;
+  min-width: 0;
+  min-height: 24px;
+  padding: 2px 5px;
+  color: var(--fg);
+  font-size: 11px;
+}
+.au-input button span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.au-input button svg {
+  flex: none;
+}
+
+.au-window[data-theme="light"] .au-input:not(.au-active) {
+  color: color-mix(in srgb, var(--function) 45%, var(--fg));
+}
+
+.au-album input[hidden] {
+  display: none;
+}
+.au-album > div {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+  margin: 7px 0;
+}
+.au-album span {
+  position: relative;
+}
+.auto-ui .au-album span button:not(.react-flow__controls-button) {
+  height: 36px;
+  width: 100%;
+  padding: 0;
+  font-size: 11px;
+  overflow: hidden;
+}
+.auto-ui .au-album span button[aria-pressed="true"] {
+  outline: 1px solid var(--fg);
+}
+.au-album img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.auto-ui .au-album span button + button:not(.react-flow__controls-button) {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 17px;
+  min-height: 17px;
+  height: 17px;
+  color: var(--fg);
+  background: var(--base);
+  opacity: 0;
+}
+.auto-ui .au-album span:is(:hover, :focus-within) button + button:not(.react-flow__controls-button) {
+  opacity: 1;
+}
+
+.au-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.au-pair input {
+  min-width: 0;
+}
+.au-media {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.auto-ui .au-media button:not(.react-flow__controls-button) {
+  font-size: 11px;
+  padding: 4px 7px;
+  min-height: 24px;
+}
+
+.au-graphbar,
+.au-inspect,
+.au-debug {
+  position: absolute;
+  z-index: 10;
+  background: var(--fill);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  padding: 4px;
+  display: flex;
+  gap: 2px;
+  left: 14px;
+  top: 12px;
+}
+.au-graphbar button,
+.au-inspect > button:first-child {
+  min-height: 28px;
+  padding: 6px;
+  background: transparent;
+}
+.au-graphbar button:nth-child(3),
+.au-graphbar button:nth-child(6) {
+  margin-left: 6px;
+}
+.au-inspect {
+  top: 58px;
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  width: 230px;
+  max-height: calc(100% - 110px);
+  overflow: auto;
+}
+.au-inspect > b {
+  padding-right: 23px;
+}
+.au-inspect > button:first-child {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+}
+.au-inspect code {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-size: 11px;
+  background: var(--base);
+  border-radius: 6px;
+  padding: 8px;
+}
+.au-inspect label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.au-inspect input[type="checkbox"],
+.au-permissions input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  min-height: 0;
+  accent-color: var(--fg);
+  flex: none;
+}
+.au-debug {
+  position: fixed;
+  z-index: 40;
+  top: auto;
+  bottom: 38px;
+  left: 50%;
+  transform: translateX(-50%);
+  align-items: center;
+  gap: 6px;
+  padding: 9px 12px;
+  width: min(92%, 540px);
+}
+.au-debug span {
+  flex: 1;
+  min-width: 0;
+}
+.au-debug :is(small, b) {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.au-tile[data-selected="true"] {
+  outline: 1.5px solid var(--fg);
+  outline-offset: 3px;
+}
+.au-tile[data-state] {
+  border-color: var(--function);
+}
+.au-tile[data-state]::before {
+  content: attr(data-state);
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  border-radius: 7px;
+  background: var(--fill);
+  padding: 3px 8px;
+  color: var(--fg);
+  font-size: 11px;
+}
+.au-tile:is([data-state="Paused"], [data-state="Running"]) header {
+  background: var(--hover);
+}
+.au-tile[data-state="Failed"] {
+  border-color: #df7466;
+}
+.au-tile button.au-fold {
+  width: 100%;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.au-dialog:has(.au-permissions) {
+  --fg: white;
+  --base: #050505;
+  --fill: #141414;
+  --muted: #aaa;
+  --line: #282828;
+  --hover: #222;
+  color: white;
+  width: min(460px, 95vw);
+  color-scheme: dark;
+}
+.au-permissions {
+  margin: 20px 0 14px;
+}
+.au-brand {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+  filter: brightness(0) invert(1);
+}
+.au-permissions h3 {
+  font-size: 16px;
+  margin: 10px 0 5px;
+}
+.au-permissions label {
+  display: flex;
+  gap: 10px;
+  background: var(--fill);
+  border: 1px solid var(--line);
+  padding: 11px;
+  border-radius: 12px;
+  margin-top: 8px;
+  cursor: pointer;
+}
+.au-permissions label:hover {
+  background: var(--hover);
+}
+.au-permissions small {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: #bbb;
+  margin-top: 4px;
+}
+.au-permissions span {
+  min-width: 0;
+}
+
+.au-dialog summary {
+  cursor: pointer;
+  margin: 12px 0;
+}
+.au-tile header {
+  border-radius: 15px 15px 0 0;
+}
+.au-dialog:has(.au-permissions) .au-primary {
+  background: white;
+  color: black;
+}

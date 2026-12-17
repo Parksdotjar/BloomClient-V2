@@ -1,0 +1,68 @@
+.flow-wheel {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: 360px;
+  height: 264px;
+  background: transparent;
+  color: var(--theme-ink);
+  border: 0;
+  padding: 0;
+  overflow: visible;
+}
+.flow-wheel::backdrop {
+  background: rgb(0 0 0 / 0.48);
+}
+.flow-wheel button,
+.flow-widgets > div {
+  border: 1px solid var(--line);
+  background: var(--panel, #181818);
+  color: var(--theme-ink, #fff);
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.flow-wheel button {
+  position: absolute;
+  width: 132px;
+  min-height: 46px;
+  transform: translate(-50%, -50%);
+  justify-content: center;
+  cursor: pointer;
+}
+.flow-wheel button:is(:hover, :focus-visible) {
+  outline: 2px solid currentColor;
+}
+.flow-wheel button.wheel-close {
+  left: 50%;
+  top: 50%;
+  width: 42px;
+  min-height: 42px;
+  border-radius: 50%;
+  font-size: 18px;
+}
+.flow-widgets {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 25;
+  display: grid;
+  gap: 6px;
+  max-width: min(295px, 33vw);
+  max-height: 35vh;
+  overflow: auto;
+}
+.flow-widgets > div {
+  justify-content: space-between;
+}
+.flow-widgets button {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font-size: 16px;
+  cursor: pointer;
+}

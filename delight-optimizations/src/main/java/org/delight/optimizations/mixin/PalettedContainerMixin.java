@@ -12,7 +12,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 
 @Mixin(PalettedContainer.class)
 abstract class PalettedContainerMixin {
-    // The 26.3 pack method discards these or reads them into a separate packed long[].
+    // The modern pack method discards these or reads them into a separate packed long[].
     // Keep both arrays private to this call site. Neither is given to a palette.
     @Unique private static final int[] delight$zeroBlockIndices = new int[4096];
     @Unique private static final int[] delight$zeroBiomeIndices = new int[64];

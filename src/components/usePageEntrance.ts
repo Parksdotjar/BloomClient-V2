@@ -12,8 +12,6 @@ export function usePageEntrance(
     const changed = previous.current !== destination;
     previous.current = destination;
     if (!changed || !enabled) return;
-    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-    if (reduced.matches) return;
     const root = container.current;
     const target = scope === "tab" ? root?.querySelector(":scope > .instance-hero-panel + *") : root;
     if (!target) return;
@@ -27,11 +25,6 @@ export function usePageEntrance(
       duration: scope === "page" ? 240 : 180,
       easing: "cubic-bezier(.2,.72,.22,1)",
     });
-    const stop = () => animation.cancel();
-    reduced.addEventListener("change", stop);
-    return () => {
-      reduced.removeEventListener("change", stop);
-      stop();
-    };
+    return () => animation.cancel();
   }, [container, destination, enabled, scope]);
 }

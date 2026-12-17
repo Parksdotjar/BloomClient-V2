@@ -9,7 +9,7 @@ const MIN = 56, MAX = 480;
 const fraction = (n: number) => Math.max(0, Math.min(1, n));
 const height = (width: number) => 56 + 8 * fraction((width - MIN) / 240);
 const motion = () => document.documentElement.dataset.animations === "on"
-  && document.documentElement.dataset.performance !== "ultra" && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  && document.documentElement.dataset.performance !== "ultra";
 function bounds(): Bounds {
   const content = document.querySelector("main.content")?.getBoundingClientRect();
   return { left: (content?.left ?? 0) + 16, right: (content?.right ?? innerWidth) - 16,

@@ -3,14 +3,14 @@
   "id": "delight-optimizations",
   "version": "${version}",
   "name": "Delight Optimizations",
-  "description": "Opt-in gameplay performance experiments for Minecraft 26.3.",
+  "description": "Opt-in gameplay performance experiments for Minecraft ${game}.",
   "icon": "assets/delight-optimizations/icon.png",
   "environment": "client",
   "license": "LicenseRef-All-Rights-Reserved",
   "mixins": ["delight-optimizations.mixins.json"],
   "depends": {
-    "minecraft": "26.3",
-    "java": ">=25",
+    "minecraft": "${game}",
+    "java": ">=${javaLevel}",
     "fabricloader": ">=0.20.1"
   }
 }

@@ -18,7 +18,7 @@ function hoverStory(event: PointerEvent<HTMLButtonElement>) {
   const content = event.currentTarget.firstElementChild;
   if (!(content instanceof HTMLElement)) return;
   const { animations, performance } = document.documentElement.dataset;
-  if (animations !== "on" || performance === "ultra" || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  if (animations !== "on" || performance === "ultra") {
     content.style.removeProperty("transform");
     return;
   }

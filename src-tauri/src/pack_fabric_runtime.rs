@@ -113,7 +113,7 @@ fn read_loader_providers(loader: &str) -> Option<Providers> {
     .then_some(result)
 }
 
-pub(super) fn inspect(
+pub(crate) fn inspect(
     files: &[(String, PathBuf)],
     minecraft: &str,
     loader: &str,

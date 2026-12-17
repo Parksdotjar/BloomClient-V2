@@ -1,8 +1,16 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { launcherIconAssets } from './scripts/launcher-icon-assets';
+import { launcherMotionCss } from './scripts/launcher-motion-css';
+
+const platform = process.env.TAURI_ENV_PLATFORM ?? process.platform;
 
 export default defineConfig({
+  css: { postcss: { plugins: [launcherMotionCss()] } },
+  build: {
+    ...(platform === "win32" || platform === "windows" ? { target: "es2020" } : {}),
+    rollupOptions: { input: ["index.html", "automations.html"] },
+  },
   plugins: [
     launcherIconAssets(),
     react(),

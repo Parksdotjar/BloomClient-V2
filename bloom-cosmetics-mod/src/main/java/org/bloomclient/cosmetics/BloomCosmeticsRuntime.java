@@ -3,7 +3,12 @@ package org.bloomclient.cosmetics;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.AbstractClientPlayerEntity;
 import net.minecraft.client.texture.NativeImage;
+//? if <26.4 {
 import net.minecraft.client.texture.NativeImageBackedTexture;
+//?} else {
+/*import net.minecraft.client.renderer.texture.TextureContents;
+import net.minecraft.client.renderer.texture.TextureProvider2d;
+*///?}
 import net.minecraft.util.Identifier;
 
 import java.net.URI;
@@ -103,10 +108,29 @@ final class BloomCosmeticsRuntime {
         MinecraftClient minecraft = MinecraftClient.getInstance();
         minecraft.execute(() -> {
             try {
+                //? if <26.4 {
                 minecraft.getTextureManager().registerTexture(
                     identifier,
                     new NativeImageBackedTexture(() -> displayName, image)
                 );
+                //?} else {
+                /*// Reloads need a fresh NativeImage. Only retain the pixels, never a GPU handle.
+                int width = image.getWidth(), height = image.getHeight();
+                var format = image.format();
+                var buffer = image.getPixelBytes();
+                byte[] pixels = new byte[buffer.remaining()];
+                buffer.get(pixels);
+                image.close();
+                minecraft.getTextureManager().registerProvider(identifier, new TextureProvider2d() {
+                    @Override public TextureContents prepareState(
+                        net.minecraft.server.packs.resources.ResourceManager resources, Identifier id
+                    ) {
+                        NativeImage copy = new NativeImage(format, width, height, false);
+                        copy.getPixelBytes().put(pixels);
+                        return new TextureContents(copy, null);
+                    }
+                });
+                *///?}
                 result.complete(identifier);
             } catch (Throwable error) {
                 image.close();

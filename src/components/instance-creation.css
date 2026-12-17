@@ -151,20 +151,7 @@
   padding: 24px 12px clamp(42px, 9dvh, 96px);
   text-align: center;
 }
-.optimized-start { display: grid; justify-items: center; gap: 20px; width: min(100%, 540px); }
-.optimized-start .creation-pack-art { width: clamp(100px, 15dvh, 148px); height: auto; aspect-ratio: 1; border-radius: 14%; }
-.optimized-copy { min-width: 0; }
-.optimized-copy h2 { font-size: clamp(24px, 4.6cqi, 34px); line-height: 1.18; letter-spacing: -.025em; }
-.optimized-copy .optimized-meta { color: var(--muted); font-size: 15px; line-height: 1.45; margin-top: 8px; }
-.optimized-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
-.creation-workspace .optimized-actions .creation-button { min-height: 46px; padding-inline: 18px; font-size: 15px; border-radius: 9px; }
-.creation-workspace .optimized-actions .creation-button:first-child {
-  min-width: min(210px, 100%); background: var(--accent); color: var(--theme-on-accent, #111);
-  border-color: transparent; font-weight: 650; font-size: 16px;
-}
-.creation-workspace .optimized-actions .creation-button:first-child:hover:enabled { background: color-mix(in srgb, var(--accent) 90%, var(--text)); }
-.optimized-copy .creation-notice { justify-content: center; overflow-wrap: anywhere; }
-.creation-alternatives { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: min(100%, 650px); gap: 8px; }
+.creation-alternatives { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); width: min(100%, 790px); gap: 8px; }
 .creation-alternatives button {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
   padding: 13px 4px; border: 0; border-radius: 10px; background: transparent;
@@ -172,7 +159,7 @@
 }
 .creation-alternatives button > svg { width: 22px; height: 22px; }
 .creation-alternatives button:hover:enabled { background: var(--desktop-selection); }
-@container (max-width: 540px) {
+@container (max-width: 680px) {
   .creation-alternatives { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .creation-source { padding-inline: 0; gap: 24px; }
 }

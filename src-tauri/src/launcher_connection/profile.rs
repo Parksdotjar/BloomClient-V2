@@ -7,7 +7,7 @@ use std::{
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(super) struct Plan {
+pub(crate) struct Plan {
     pub tier: String,
     pub graphics: String,
     #[serde(rename = "memoryMiB")]

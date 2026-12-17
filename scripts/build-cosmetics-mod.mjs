@@ -7,14 +7,14 @@ import { readCatalog } from "./emotes.mjs";
 import { check as checkWings } from "./delight-wings.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const wrapper = resolve(root, "benchmark-mod", process.platform === "win32" ? "gradlew.bat" : "gradlew");
+const wrapper = resolve(root, "bloom-cosmetics-mod", process.platform === "win32" ? "gradlew.bat" : "gradlew");
 const project = resolve(root, "bloom-cosmetics-mod");
 if (!existsSync(resolve(project, "gradle", "verification-metadata.xml"))) {
   throw new Error("The reviewed Gradle dependency checksums are required to build Delight Cosmetics.");
 }
 const emotes = readCatalog();
 console.log("Validated", checkWings(), "wing revisions.");
-console.log(`Preparing Delight Cosmetics for 1.21.11, 26.1, 26.2 and 26.3. Emotes: ${emotes.length}${emotes.length ? ` (${emotes.map(({entry})=>entry.name).join(', ')})` : ' (empty library)'}.`);
+console.log(`Preparing Delight Cosmetics for 1.21.11, 26.1, 26.2, 26.3 and 26.4. Emotes: ${emotes.length}${emotes.length ? ` (${emotes.map(({entry})=>entry.name).join(', ')})` : ' (empty library)'}.`);
 // Validate the compiler before invoking the wrapper so a missing JDK has one
 // actionable error, rather than a cascade of Windows batch errors.
 const configuredHome = process.env.JAVA_HOME?.replace(/^"|"$/g, "");
@@ -51,7 +51,7 @@ const result = process.platform === "win32"
 
 if (result.status !== 0) process.exit(result.status ?? 1);
 
-for (const minecraft of ["1.21.11", "26.1", "26.2", "26.3"]) {
+for (const minecraft of ["1.21.11", "26.1", "26.2", "26.3", "26.4"]) {
   const libraries = resolve(project, "versions", minecraft, "build", "libs");
   const version = readFileSync(resolve(project, "gradle.properties"), "utf8").match(/^mod_version=(.+)$/m)?.[1].trim();
   const source = resolve(libraries, `bloom-cosmetics-${minecraft}-${version}.jar`);
@@ -61,4 +61,7 @@ for (const minecraft of ["1.21.11", "26.1", "26.2", "26.3"]) {
   writeFileSync(destination.replace(/\.jar$/, ".sha256"), createHash("sha256").update(readFileSync(source)).digest("hex"));
   console.log(`Delight Cosmetics ${minecraft} bundled at ${destination}`);
 }
-console.log(`Delight Cosmetics ready: all 4 versions bundled with ${emotes.length} emote${emotes.length===1?'':'s'}. Launch or restart Minecraft from the updated dev client to load them.`);
+// Player Animation Library 1.3 must run as a top-level Fabric mod.
+const animation = resolve(project, "versions/26.4/build/animation/player-animation-library.jar");
+copyFileSync(animation, resolve(root, "src-tauri/resources/player-animation-library.jar"));
+console.log(`Delight Cosmetics ready: all 5 versions bundled with ${emotes.length} emote${emotes.length===1?'':'s'}. Launch or restart Minecraft from the updated dev client to load them.`);

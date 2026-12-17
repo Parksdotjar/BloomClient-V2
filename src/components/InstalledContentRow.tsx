@@ -2,6 +2,7 @@ import { useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from "
 import { CubeIcon as Cuboid, PackageIcon as PackageOpen, PuzzlePieceIcon as Puzzle } from "../launcher-icons";
 import { invoke } from "../services/invoke";
 import { CatalogArtwork } from "./CatalogFeedRow";
+import { ModArtwork } from "./ModArtwork";
 import { formatBytes } from "../services/format-bytes";
 
 export type ContentCategory = "mods" | "resourcepacks" | "shaderpacks";
@@ -28,17 +29,20 @@ type Props = {
   category: ContentCategory;
   loader: string;
   artwork?: string;
+  projectId?: string | null;
   note?: ReactNode;
   status?: "warning" | "local";
   interaction?: Pick<ButtonHTMLAttributes<HTMLButtonElement>, "onClick" | "onPointerDown" | "aria-label">;
   children?: ReactNode;
 };
 
-export function InstalledContentRow({ item, category, loader, artwork, interaction, note, status, children }: Props) {
+export function InstalledContentRow({ item, category, loader, artwork, projectId, interaction, note, status, children }: Props) {
   const Kind = category === "mods" ? Puzzle : category === "shaderpacks" ? Cuboid : PackageOpen;
   const statusLabel = status === "warning" ? "Needs attention" : status === "local" ? "Kept local" : item.enabled ? "Enabled" : "Disabled";
+  const fallback = <Kind size={22} aria-hidden="true" />;
   const identity = <>
-    <span className="content-icon"><CatalogArtwork source={artwork} embedded={item.icon} fallback={<Kind size={22} aria-hidden="true" />} /></span>
+    <span className="content-icon"><CatalogArtwork source={artwork} embedded={item.icon}
+      fallback={category === "mods" && projectId ? <ModArtwork projectId={projectId} fallback={fallback} /> : fallback} /></span>
     <span className="content-name">
       <b title={item.fileName}>{item.name || item.fileName}</b>
       <small className="content-metadata">

@@ -113,8 +113,16 @@ final class TweaksMenu extends TweaksScreen {
         }).width(20).tooltip(Tooltip.of(title)).narrationSupplier(ignored -> title).build();
     }
 
+    //? if <26.4 {
     @Override public void render(DrawContext g, int mx, int my, float delta) {
+    //?} else {
+    /*@Override public void extractRenderState(GuiGraphicsExtractor g) {
+    *///?}
+        //? if <26.4 {
         super.render(g,mx,my,delta);
+        //?} else {
+        /*super.extractRenderState(g);
+        *///?}
         g.drawCenteredTextWithShadow(textRenderer, getTitle(), width / 2, kind==Page.MODUALS ? 8 : 12, -1);
         drawGears(g);
     }

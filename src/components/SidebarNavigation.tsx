@@ -14,7 +14,6 @@ export function SidebarNavigation({ activeKey, motion, pressDuration, children }
     const container = nav.current;
     const highlight = surface.current;
     if (!container || !highlight) return;
-    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
     const position = (animate: boolean) => {
       if (animate && held.current && placed.current) {
         interrupted.current = true;
@@ -35,7 +34,7 @@ export function SidebarNavigation({ activeKey, motion, pressDuration, children }
       highlight.style.width = `${button.offsetWidth}px`;
       highlight.style.height = `${button.offsetHeight}px`;
       highlight.style.transform = target;
-      if (animate && placed.current && motion && !reduced.matches && from !== "none") {
+      if (animate && placed.current && motion && from !== "none") {
         const current = new DOMMatrixReadOnly(from);
         // One damped spring keeps the turn and slow settle continuous. Separate
         // eased segments paused at the overshoot; fading also changed edge light.
@@ -63,10 +62,8 @@ export function SidebarNavigation({ activeKey, motion, pressDuration, children }
       position(false);
     });
     resize.observe(container);
-    const preferenceChanged = () => position(false);
-    reduced.addEventListener("change", preferenceChanged);
     return () => {
-      resize.disconnect(); reduced.removeEventListener("change", preferenceChanged);
+      resize.disconnect();
       if (reposition.current === position) reposition.current = null;
     };
   }, [activeKey, motion]);

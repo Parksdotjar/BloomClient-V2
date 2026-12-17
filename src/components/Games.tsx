@@ -77,8 +77,7 @@ function Orefall({player,exit}:{player?:string;exit:()=>void}){
   const playing=!!state?.prompt;
   const complete=!!state?.review;
   const layer=dimensionName(stop);
-  const reduced=()=>matchMedia("(prefers-reduced-motion: reduce)").matches ||
-    document.documentElement.dataset.animations==="off" || document.documentElement.dataset.performance==="ultra";
+  const reduced=()=>document.documentElement.dataset.animations==="off" || document.documentElement.dataset.performance==="ultra";
 
   function animate(target:HTMLElement|null, frames:Keyframe[],duration:number){
     if(target && !reduced())target.animate(frames,{duration,easing:"ease-out"});

@@ -189,8 +189,7 @@ export default function ReportPanel({ open, close, location, player, version, di
     current.scrollTop = 0;
     (step === 0 ? description.current : current)?.focus({ preventScroll: true });
     const settings = document.documentElement.dataset;
-    if (from === step || settings.animations !== "on" || settings.performance === "ultra" ||
-        matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (from === step || settings.animations !== "on" || settings.performance === "ultra") return;
     const offset = step > from ? 100 : -100;
     const timing = { duration: 235, easing: "cubic-bezier(.22,.75,.2,1)" };
     const outgoing = pages[from].animate([

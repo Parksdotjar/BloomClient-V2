@@ -106,6 +106,60 @@ fn target_metadata_support(
             .is_none_or(|predicate| catalog::version_matches(loader, predicate, false))
 }
 
+pub(super) fn github_runtime(
+    old: &InstanceConfig,
+    next: &InstanceConfig,
+    stage: &Path,
+    cancel: &AtomicBool,
+) -> Result<Option<RuntimeChange>, String> {
+    instance_actions::validate_id(&old.id)?;
+    if old.id != next.id || old.directory != next.directory
+        || !old.loader.eq_ignore_ascii_case("fabric") || !next.loader.eq_ignore_ascii_case("fabric")
+    {
+        return Err(CHANGED.into());
+    }
+    let check_source = || -> Result<(), String> {
+        if cancel.load(Ordering::SeqCst) {
+            return Err("__cancelled__".into());
+        }
+        let current = crate::load_instance(&old.id)?;
+        if current.id != old.id || current.directory != old.directory
+            || current.loader != old.loader || current.version != old.version
+            || current.loader_version != old.loader_version
+        {
+            return Err(CHANGED.into());
+        }
+        Ok(())
+    };
+    check_source()?;
+    if old.version == next.version && old.loader_version == next.loader_version {
+        return Ok(None);
+    }
+    let previous = old.loader_version.as_deref().ok_or(CHANGED)?;
+    let target = next.loader_version.as_deref().ok_or(CHANGED)?;
+    crate::fabric_loader::requested_change(old, Some(previous))?;
+    crate::fabric_loader::requested_change(next, Some(target))?;
+    let root = crate::readable_instance_root(old, true)?;
+    if old.version != next.version && world_data(root)? {
+        regular_directory(stage)?;
+        workspace_install::updates::recovery::copy_saves(
+            &root.join("saves"), &stage.join("saves"), cancel,
+        ).map_err(|error| {
+            if cancel.load(Ordering::SeqCst) { "__cancelled__".to_owned() } else { error }
+        })?;
+        check_source()?;
+    }
+    Ok(Some(RuntimeChange {
+        instance_id: old.id.clone(),
+        previous: old.version.clone(),
+        previous_loader: old.loader_version.clone(),
+        target: next.version.clone(),
+        target_loader: target.to_owned(),
+        // Recovery for GitHub packs must also restore their subscription record.
+        retained: None,
+    }))
+}
+
 fn world_data(root: &Path) -> Result<bool, String> {
     let path = root.join("saves");
     if !path_exists(&path)? {
@@ -593,6 +647,7 @@ pub(crate) async fn apply_minecraft_mod_update(
                         originals,
                         incoming,
                         runtime: Some(runtime),
+                        github: None,
                     },
                     &stage.0,
                 )?;
@@ -733,7 +788,9 @@ fn latest_recovery(config: &InstanceConfig) -> Result<Option<(PathBuf, Journal)>
             newest = Some((time, path, journal));
         }
     }
-    Ok(newest.map(|(_, path, journal)| (path, journal)))
+    // The generic reverse operation has no GitHub subscription state to restore.
+    Ok(newest.filter(|(_, _, journal)| journal.github.is_none())
+        .map(|(_, path, journal)| (path, journal)))
 }
 
 #[tauri::command]
@@ -845,6 +902,7 @@ pub(crate) async fn restore_minecraft_mod_update(
         let reverse = Journal {
             originals: journal.incoming,
             incoming: journal.originals,
+            github: None,
             runtime: Some(RuntimeChange {
                 instance_id: instance_id.clone(), previous: config.version.clone(), previous_loader: config.loader_version.clone(),
                 target: previous, target_loader: previous_loader, retained: Some(retained),

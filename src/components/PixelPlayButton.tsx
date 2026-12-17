@@ -15,7 +15,6 @@ export function PixelPlayButton({ disabled, onClick, progress, running = false }
     const fill = fillRef.current;
     if (!button || !fill) return;
     const root = document.documentElement;
-    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
     let frame = 0;
     let phase = 0;
     let target = 0;
@@ -29,7 +28,7 @@ export function PixelPlayButton({ disabled, onClick, progress, running = false }
     let thresholds: number[][] = [];
     let lastClip = "";
 
-    const motionAllowed = () => !reduced.matches && root.dataset.animations !== "off" && root.dataset.performance !== "ultra";
+    const motionAllowed = () => root.dataset.animations !== "off" && root.dataset.performance !== "ultra";
     const stop = () => { cancelAnimationFrame(frame); frame = 0; };
     const prepare = () => {
       width = button.clientWidth;
@@ -125,7 +124,6 @@ export function PixelPlayButton({ disabled, onClick, progress, running = false }
     resize.observe(button);
     preferences.observe(root, { attributes: true, attributeFilter: ["data-animations", "data-performance"] });
     availability.observe(button, { attributes: true, attributeFilter: ["disabled"] });
-    reduced.addEventListener("change", update);
     document.addEventListener("visibilitychange", visibility);
     button.addEventListener("pointerenter", enter);
     button.addEventListener("pointerleave", leave);
@@ -137,7 +135,6 @@ export function PixelPlayButton({ disabled, onClick, progress, running = false }
       resize.disconnect();
       preferences.disconnect();
       availability.disconnect();
-      reduced.removeEventListener("change", update);
       document.removeEventListener("visibilitychange", visibility);
       button.removeEventListener("pointerenter", enter);
       button.removeEventListener("pointerleave", leave);

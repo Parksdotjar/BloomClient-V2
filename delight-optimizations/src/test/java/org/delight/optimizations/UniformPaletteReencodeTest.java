@@ -51,7 +51,7 @@ public final class UniformPaletteReencodeTest {
             check(!UniformPalettePacking.populateIfUniform(storage, multi, new HashMapPalette<>(0)),
                     "custom source palette accepted");
         }
-        System.out.println("26.3 block and biome palettes agree with vanilla and round-trip successfully.");
+        System.out.println("Block and biome palettes agree with vanilla and round-trip successfully.");
     }
 
     private static void check(boolean condition, String message) {

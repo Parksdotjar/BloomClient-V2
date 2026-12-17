@@ -1,0 +1,288 @@
+/* Settings rows mix 4% text into the canvas. Keep headers just below the row
+   brightness and opaque so scrolled text cannot show through. */
+.gh-packs {
+  --gh-head: color-mix(in srgb, var(--text) 1.3%, var(--desktop-canvas));
+  --gh-positive: #65d69a;
+  --gh-update: #86bbff;
+  --gh-negative: #ff878e;
+  --gh-star: #f2c272;
+}
+:root[data-theme="light"] .gh-packs {
+  --gh-head: color-mix(in srgb, var(--text) 6.3%, var(--desktop-canvas));
+  --gh-positive: #09683d;
+  --gh-update: #185aa2;
+  --gh-negative: #ad2c3a;
+  --gh-star: #875700;
+}
+.gh-mod-review {
+  min-width: 0;
+  container-type: inline-size;
+}
+.gh-mod-review [data-change="added"] {
+  --mark: var(--gh-positive);
+}
+.gh-mod-review [data-change="changed"] {
+  --mark: var(--gh-update);
+}
+.gh-mod-review [data-change="removed"] {
+  --mark: var(--gh-negative);
+}
+.gh-mod-review [data-change="unchanged"] {
+  --mark: var(--gh-muted);
+}
+.gh-mod-review [data-change="included"] {
+  --mark: var(--gh-positive);
+}
+.gh-mod-review .gh-title {
+  justify-content: flex-start;
+  gap: 8px 14px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.gh-mod-review .gh-title h3 {
+  margin: 0;
+  gap: 8px;
+}
+.gh-mod-review .gh-find {
+  margin-inline-start: auto;
+}
+.gh-mod-totals {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.gh-packs .gh-mod-totals button {
+  border: 1px solid transparent;
+  margin: 0;
+  padding: 3px 7px;
+  gap: 4px;
+  min-height: 26px;
+  font-size: 12px;
+  color: var(--mark);
+  background: color-mix(in srgb, var(--mark) 8%, transparent);
+  font-variant-numeric: tabular-nums;
+  border-radius: 7px;
+}
+.gh-packs .gh-mod-totals button:is(:hover:enabled, [aria-pressed="true"]) {
+  color: var(--mark);
+  background: color-mix(in srgb, var(--mark) 14%, transparent);
+  border-color: color-mix(in srgb, var(--mark) 44%, transparent);
+}
+.gh-packs .gh-mod-totals button[aria-pressed="true"] {
+  border-color: currentColor;
+}
+.gh-mod-table {
+  border: 1px solid var(--gh-border);
+  border-radius: 11px;
+  overflow: hidden;
+  background: var(--gh-fill);
+}
+.gh-mod-scroll {
+  max-height: clamp(205px, 40vh, 428px);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.gh-details .gh-mod-scroll {
+  max-height: min(50vh, 530px);
+}
+.gh-mod-review .gh-mod-scroll[data-short] {
+  max-height:none;
+}
+.gh-mod-scroll table {
+  width: 100%;
+  table-layout: fixed;
+  border-spacing: 0;
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--theme-ink);
+}
+.gh-mod-scroll th {
+  position: sticky;
+  top: 0;
+  background: var(--gh-head);
+  z-index: 1;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: start;
+  padding: 4px 9px;
+  border-bottom: 1px solid var(--gh-border);
+}
+.gh-mod-scroll th + th::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 1px;
+  background: var(--gh-border);
+}
+.gh-mod-scroll th:nth-child(2) {
+  width: 32%;
+}
+.gh-mod-scroll th:last-child {
+  width: clamp(108px, 16cqi, 158px);
+}
+.gh-packs .gh-mod-scroll th button,
+.gh-mod-scroll th > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 7px;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  margin: 0;
+}
+.gh-mod-scroll th svg {
+  color: var(--gh-muted);
+}
+.gh-mod-scroll th[aria-sort] svg {
+  color: var(--theme-ink);
+}
+.gh-mod-scroll th[aria-sort="ascending"] svg {
+  transform: rotate(180deg);
+}
+.gh-mod-scroll td {
+  padding: 10px 16px;
+  overflow-wrap: anywhere;
+}
+.gh-mod-scroll tr + tr td {
+  border-top: 1px solid var(--gh-border);
+}
+.gh-mod-scroll tbody tr:hover {
+  background: color-mix(in srgb, var(--theme-ink) 4%, transparent);
+}
+.gh-mod-name {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.gh-mod-name .mod-project-art {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  color: var(--gh-muted);
+}
+.gh-mod-name strong {
+  font-size: 13px;
+}
+.gh-packs .gh-mod-name small {
+  display: block;
+  font-size: 12px;
+  margin: 2px 0 0;
+  color: var(--gh-muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.gh-mod-name > span:last-child {
+  min-width: 0;
+}
+.gh-mod-build {
+  font-variant-numeric: tabular-nums;
+  color: var(--gh-muted);
+}
+.gh-mod-build b {
+  font-weight: 500;
+  color: var(--theme-ink);
+}
+.gh-mod-status {
+  color: var(--mark);
+  font-weight: 550;
+}
+.gh-mod-status svg {
+  vertical-align: -2px;
+  margin-inline-end: 5px;
+}
+.gh-mod-scroll tr[data-change="removed"] .gh-mod-build {
+  text-decoration: line-through;
+}
+.gh-packs .gh-mod-expand {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  border-radius: 0;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--gh-border);
+  color: var(--gh-muted);
+  font-size: 12px;
+  padding: 10px 17px;
+  gap: 9px;
+}
+.gh-mod-expand[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.gh-mod-empty {
+  padding: 15px 17px;
+}
+.gh-publisher .gh-mod-review .gh-exclusions {
+  border-top: none;
+  padding: 4px 0 0 25px;
+  color: var(--gh-muted);
+  font-size: 13px;
+}
+.gh-mod-review .gh-exclusions strong {
+  margin-inline-start: -25px;
+}
+.gh-exclusions strong svg {
+  color: var(--gh-star);
+  flex: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .gh-mod-expand svg,
+  .gh-mod-scroll th svg {
+    transition: transform 160ms ease-out;
+  }
+  .gh-mod-totals button {
+    transition:
+      background-color 140ms ease-out,
+      border-color 140ms ease-out;
+  }
+}
+@container (max-width:650px) {
+  .gh-mod-review .gh-find {
+    order: 1;
+    flex: 1 1 150px;
+  }
+  .gh-mod-review .gh-title .gh-find input.text-input {
+    flex: 1;
+    width: 100%;
+  }
+  .gh-mod-review .gh-mod-totals {
+    order: 2;
+    flex-basis: 100%;
+  }
+  .gh-mod-scroll td {
+    padding: 9px 10px;
+  }
+  .gh-mod-scroll th {
+    padding: 3px;
+  }
+  .gh-mod-scroll th:last-child {
+    width: 98px;
+  }
+  .gh-mod-name {
+    gap: 6px;
+  }
+  .gh-mod-name .mod-project-art {
+    width: 21px;
+    height: 21px;
+  }
+}
+@container (max-width:435px) {
+  .gh-mod-status svg {
+    display: none;
+  }
+  .gh-mod-scroll td {
+    padding: 8px;
+    font-size: 12px;
+  }
+  .gh-mod-scroll th:last-child {
+    width: 88px;
+  }
+}

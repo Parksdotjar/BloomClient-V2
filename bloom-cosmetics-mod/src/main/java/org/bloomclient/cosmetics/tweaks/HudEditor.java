@@ -41,11 +41,20 @@ final class HudEditor extends TweaksScreen {
         button("Done",left + base - 62,y + 24,62,this::back);
     }
 
+    //? if <26.4 {
     @Override public void renderBackground(DrawContext g,int mx,int my,float delta) {
+    //?} else {
+    /*@Override public void extractBackground(GuiGraphicsExtractor g) {
+    *///?}
         // Keep the game visible at its normal brightness.
     }
 
+    //? if <26.4 {
     @Override public void render(DrawContext g,int mx,int my,float delta) {
+    //?} else {
+    /*@Override public void extractRenderState(GuiGraphicsExtractor g) {
+        int mx = g.mouseX(), my = g.mouseY();
+    *///?}
         Hud.draw(g,true);
         Feature hovered = resize == null ? hovered(mx,my) : selected;
         boolean empty = true;
@@ -73,7 +82,11 @@ final class HudEditor extends TweaksScreen {
         }
         g.drawCenteredTextWithShadow(textRenderer,getTitle(),width / 2,8,-1);
         if (empty) g.drawCenteredTextWithShadow(textRenderer,"No HUD elements enabled",width / 2,height / 2 - 5,-1);
+        //? if <26.4 {
         super.render(g,mx,my,delta);
+        //?} else {
+        /*super.extractRenderState(g);
+        *///?}
         drawGears(g);
     }
 

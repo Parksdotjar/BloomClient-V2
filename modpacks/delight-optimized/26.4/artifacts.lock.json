@@ -1,0 +1,222 @@
+{
+  "minecraft": "26.4",
+  "loader": "0.20.1",
+  "java": 25,
+  "worldDataVersion": 5136,
+  "delight": {
+    "version": "0.2.0",
+    "sourceBaseCommit": "6ace61fadb5f78b8e4e2860f2fc66deb527e5f9c",
+    "sha256": "02ef8c823b87bbe75d1f65e7426d40d56739b58df1e20de5c5398eda13043272",
+    "sourceSha256": "4a8d1af01bb87e77f0cdd4e8ba37b0b7e752e0211cad3e84822f1db5f897f1c6"
+  },
+  "artifacts": {
+    "sodium": {
+      "projectId": "AANobbMI",
+      "versionId": "Q5eO2uNw",
+      "version": "mc26.4-0.9.4-fabric",
+      "filename": "sodium-fabric-0.9.4+mc26.4.jar",
+      "size": 2228088,
+      "hashes": {
+        "sha512": "e4dea8840af5397584f0b665b6acc551ce0170e41f47428b11f18755269203c7ab3133d89e171ea28af14dfdad279e328252246e7d1d137315e258df6cb3f391",
+        "sha1": "db5d21e783f2cf8d8beaaca2e4e41acf39368463"
+      },
+      "url": "https://cdn.modrinth.com/data/AANobbMI/versions/Q5eO2uNw/sodium-fabric-0.9.4%2Bmc26.4.jar",
+      "license": "LicenseRef-Polyform-Shield-1.0.0",
+      "name": "Sodium",
+      "modId": "sodium",
+      "mechanism": "Rebuilds and submits terrain in batches and culls invisible geometry."
+    },
+    "lithium": {
+      "projectId": "gvQqBUqZ",
+      "versionId": "TeGISspc",
+      "version": "mc26.4-0.27.0-fabric",
+      "filename": "lithium-fabric-0.27.0+mc26.4.jar",
+      "size": 922379,
+      "hashes": {
+        "sha1": "c7ce10c4aa6da70cfc857972bb7bfa8b6a1c9d11",
+        "sha512": "1d0913abd81d71841010208f813e9c641a3072ee85a28f2fedc10138ac83d4a395270b624f7157431d31f73bfe2207c367ac82aa436963a62c0e69ed40ede0d6"
+      },
+      "url": "https://cdn.modrinth.com/data/gvQqBUqZ/versions/TeGISspc/lithium-fabric-0.27.0%2Bmc26.4.jar",
+      "license": "LGPL-3.0-only",
+      "name": "Lithium",
+      "modId": "lithium",
+      "mechanism": "Optimizes vanilla simulation, including collision queries, entity ticking and chunk access."
+    },
+    "ferrite-core": {
+      "projectId": "uXXizFIs",
+      "versionId": "d5ddUdiB",
+      "version": "9.0.0-fabric",
+      "filename": "ferritecore-9.0.0-fabric.jar",
+      "size": 72677,
+      "hashes": {
+        "sha512": "d81fa97e11784c19d42f89c2f433831d007603dd7193cee45fa177e4a6a9c52b384b198586e04a0f7f63cd996fed713322578bde9a8db57e1188854ae5cbe584",
+        "sha1": "eac76ff0f3753422c61b2c44487d0d195d88d4bc"
+      },
+      "url": "https://cdn.modrinth.com/data/uXXizFIs/versions/d5ddUdiB/ferritecore-9.0.0-fabric.jar",
+      "license": "MIT",
+      "name": "FerriteCore",
+      "modId": "ferritecore",
+      "mechanism": "Deduplicates model, block-state and other repeated data to reduce heap use."
+    },
+    "architectury-api": {
+      "projectId": "lhGA9TYQ",
+      "versionId": "EmS8mkF6",
+      "version": "23.2.3+fabric",
+      "filename": "architectury-fabric-23.2.3.jar",
+      "size": 668166,
+      "hashes": {
+        "sha1": "052adc8517a605d34c2d384b1b79a5e89f9a38b9",
+        "sha512": "b26ddecd841f00bf699aa14b99611b10b45980074c8e002d6b79c050521429d017ad38511d7b3176ba00246cb4265ffc81b7817a7b6fa4324af6f452897ccf7c"
+      },
+      "url": "https://cdn.modrinth.com/data/lhGA9TYQ/versions/EmS8mkF6/architectury-fabric-23.2.3.jar",
+      "license": "LGPL-3.0-only",
+      "name": "Architectury API",
+      "modId": "architectury",
+      "mechanism": "An intermediary api aimed to ease developing multiplatform mods."
+    },
+    "cloth-config": {
+      "projectId": "9s6osm5g",
+      "versionId": "FFM7lJli",
+      "version": "26.4.173+fabric",
+      "filename": "cloth-config-fabric-26.4.173.jar",
+      "size": 1134145,
+      "hashes": {
+        "sha512": "8531e02454f7385ed74e94045ec4e67752d229d28e6486c0b4a51b37a2acb61394427fef2613772212f0fbdb8b10d5822fc96d8c7d7ca72cffee3f9f46a6c4a1",
+        "sha1": "44656f1ca921a2847c18b8e4ae09cd5f6372b4c3"
+      },
+      "url": "https://cdn.modrinth.com/data/9s6osm5g/versions/FFM7lJli/cloth-config-fabric-26.4.173.jar",
+      "license": "LGPL-3.0-only",
+      "name": "Cloth Config API",
+      "modId": "cloth-config",
+      "mechanism": "Configuration Library for Minecraft Mods"
+    },
+    "dynamic-fps": {
+      "projectId": "LQ3K71Q1",
+      "versionId": "OmooUgIq",
+      "version": "3.11.11",
+      "filename": "dynamic-fps-3.11.11+minecraft-26.4.0-fabric.jar",
+      "size": 189539,
+      "hashes": {
+        "sha1": "5c71382973f91119f954e1cfffbf767e256a2e09",
+        "sha512": "6939aea85bd6d643737c1b301359e8db23e561f8d76e225ff3e7d5673cbdcf52d5c6e16c9866a516203eef77685aed28d19ac172cab640022ab3bad017ce640c"
+      },
+      "url": "https://cdn.modrinth.com/data/LQ3K71Q1/versions/OmooUgIq/dynamic-fps-3.11.11%2Bminecraft-26.4.0-fabric.jar",
+      "license": "MIT",
+      "name": "Dynamic FPS",
+      "modId": "dynamic_fps",
+      "mechanism": "Reduce resource usage while Minecraft is in the background, idle, or on battery."
+    },
+    "entityculling": {
+      "projectId": "NNAgCjsB",
+      "versionId": "kPeEL9g4",
+      "version": "1.12.3",
+      "filename": "entityculling-fabric-1.12.3-mc26.4.jar",
+      "size": 1525850,
+      "hashes": {
+        "sha1": "e4125a71ac38e06a85d3bef9e2dc0f18558dbebb",
+        "sha512": "5daf2bded02d9c6648bea87febe9d2d5a870b66c36057543126bfb16efe10201ade14fd86a0627c4216f080c2f1cee405217205595d0cba51ef593e5de39d44f"
+      },
+      "url": "https://cdn.modrinth.com/data/NNAgCjsB/versions/kPeEL9g4/entityculling-fabric-1.12.3-mc26.4.jar",
+      "license": "LicenseRef-tr7zw-Protective-License",
+      "name": "Entity Culling",
+      "modId": "entityculling",
+      "mechanism": "Using async path-tracing to hide Block-/Entities that are not visible"
+    },
+    "fabric-api": {
+      "projectId": "P7dR8mSH",
+      "versionId": "7GNp109z",
+      "version": "0.169.4+26.4",
+      "filename": "fabric-api-0.169.4+26.4.jar",
+      "size": 1839181,
+      "hashes": {
+        "sha512": "2fedf0a73f9cee4470fd84c3e6b39413f0a04d84d7a490ea47670747fb026d42d58fae04dd45113ce86e4f6f22fa52bf850d999af68e4260d3df8bde6ddc7dbb",
+        "sha1": "c2730283756428794d1f7c779139f44882f0bc78"
+      },
+      "url": "https://cdn.modrinth.com/data/P7dR8mSH/versions/7GNp109z/fabric-api-0.169.4%2B26.4.jar",
+      "license": "Apache-2.0",
+      "name": "Fabric API",
+      "modId": "fabric-api",
+      "mechanism": "Lightweight and modular API providing common hooks and intercompatibility measures utilized by mods using the Fabric toolchain."
+    },
+    "immediatelyfast": {
+      "projectId": "5ZwdcRci",
+      "versionId": "VMPIPJjH",
+      "version": "1.18.0+26.4-fabric",
+      "filename": "ImmediatelyFast-Fabric-1.18.0+26.4.jar",
+      "size": 105392,
+      "hashes": {
+        "sha512": "b17df2327e6053c9568cbee7bcd0f283b93f9520ebc70b5cfcd1499261ef8253d6216d932b1a288b561b2809c35804688df7f6948dae16f55a733d0b8be9895f",
+        "sha1": "36d1c9a9efe160e0df613127f373d9b47af2b72d"
+      },
+      "url": "https://cdn.modrinth.com/data/5ZwdcRci/versions/VMPIPJjH/ImmediatelyFast-Fabric-1.18.0%2B26.4.jar",
+      "license": "LGPL-3.0-or-later",
+      "name": "ImmediatelyFast",
+      "modId": "immediatelyfast",
+      "mechanism": "Speed up immediate mode rendering in Minecraft"
+    },
+    "mouse-tweaks": {
+      "projectId": "aC3cM3Vq",
+      "versionId": "pzdze2tj",
+      "version": "26.4-2.32-fabric",
+      "filename": "MouseTweaks-fabric-mc26.4-2.32.jar",
+      "size": 75034,
+      "hashes": {
+        "sha1": "aea277ce9295e7ad93cc6430625113fd2eac0039",
+        "sha512": "477d3fe9589d2fee884d52fb074ec4371792f96fbf0441a044afe1dbfe1379f8504f48bcd85bc5add62042819b5a7fe63c8a7b86ab786abdadbdee6b13dac3d9"
+      },
+      "url": "https://cdn.modrinth.com/data/aC3cM3Vq/versions/pzdze2tj/MouseTweaks-fabric-mc26.4-2.32.jar",
+      "license": "BSD-3-Clause",
+      "name": "Mouse Tweaks",
+      "modId": "mousetweaks",
+      "mechanism": "Enhances inventory management by adding various functions to the mouse buttons. "
+    },
+    "placeholder-api": {
+      "projectId": "eXts2L7r",
+      "versionId": "JQNA7QrS",
+      "version": "3.3.0+26.4",
+      "filename": "placeholder-api-3.3.0+26.4.jar",
+      "size": 256414,
+      "hashes": {
+        "sha512": "092b762b504baa51fa16a570571614574a496f689a6b7843b8081a41f558218d33b2ac9b0b46a8d281caa7040643b1d1899c796e6cb058055c50db00cfb83400",
+        "sha1": "3abf549cfd0886e80ba4956faa4e04fa1ff09b28"
+      },
+      "url": "https://cdn.modrinth.com/data/eXts2L7r/versions/JQNA7QrS/placeholder-api-3.3.0%2B26.4.jar",
+      "license": "LGPL-3.0-only",
+      "name": "Text Placeholder API",
+      "modId": "placeholder-api",
+      "mechanism": "Placeholder and Text manipulation library for your Minecraft mods."
+    },
+    "reeses-sodium-options": {
+      "projectId": "Bh37bMuy",
+      "versionId": "Yswi3f0r",
+      "version": "mc26.4-2.2.9+fabric",
+      "filename": "reeses-sodium-options-fabric-2.2.9+mc26.4.jar",
+      "size": 251176,
+      "hashes": {
+        "sha512": "498a89b4135723721b315533414d7bf2518b11466752e95a4889af06212a80ffeda4d2eca2ccd5105221d5592ae2892d300b4d13f8ea1dfdc7bc9569a58294df",
+        "sha1": "af5df61c3ae066e1979f6f60b1acd3686d021c6f"
+      },
+      "url": "https://cdn.modrinth.com/data/Bh37bMuy/versions/Yswi3f0r/reeses-sodium-options-fabric-2.2.9%2Bmc26.4.jar",
+      "license": "MIT",
+      "name": "Reese's Sodium Options",
+      "modId": "reeses-sodium-options",
+      "mechanism": "Alternative Options Menu for Sodium"
+    },
+    "sodium-extra": {
+      "projectId": "PtjYWJkn",
+      "versionId": "ay38rG5p",
+      "version": "mc26.4-0.9.9+fabric",
+      "filename": "sodium-extra-fabric-0.9.9+mc26.4.jar",
+      "size": 484374,
+      "hashes": {
+        "sha1": "bdca84cecaed36ae907adfba1fad9f6499c7523c",
+        "sha512": "6afeba4628febd30677dedad78aba5b8cf2752da4b5363107828ab48bc3ad9f2027a1bdd475b9a72cf31c1de29a6129fc317aad8fb0472064832ae0f5bd568df"
+      },
+      "url": "https://cdn.modrinth.com/data/PtjYWJkn/versions/ay38rG5p/sodium-extra-fabric-0.9.9%2Bmc26.4.jar",
+      "license": "LGPL-3.0-only",
+      "name": "Sodium Extra",
+      "modId": "sodium-extra",
+      "mechanism": "A Sodium addon that adds features that shouldn't be in Sodium."
+    }
+  }
+}

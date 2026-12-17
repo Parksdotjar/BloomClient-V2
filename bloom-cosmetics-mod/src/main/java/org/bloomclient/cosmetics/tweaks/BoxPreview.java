@@ -38,7 +38,12 @@ public final class BoxPreview {
         int y = Math.clamp(my-12,0,height-h);
         int tint = -1;
         if (Preferences.on(F,TINT)) {
+            //? if <26.4 {
             int rgb = box.getColor() == null ? 0x9966bb : box.getColor().getEntityColor();
+            //?} else {
+            /*int rgb = box.getColor() == null ? 0x9966bb : net.minecraft.component.type.DyedColorComponent.applyDyes(
+                (net.minecraft.component.type.DyedColorComponent) null, java.util.List.of(box.getColor())).rgb();
+            *///?}
             tint = 0xff000000 | ((rgb & 0xfefefe) >>> 1) + 0x808080;
         }
         g.createNewRootLayer();

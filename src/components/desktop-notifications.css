@@ -61,7 +61,7 @@
   --island-notice-icon-size: 16px;
   --island-notice-gap: 8px;
   --island-notice-text-start: calc(var(--island-inline-inset) + var(--island-notice-icon-size) + var(--island-notice-gap));
-  --desktop-island-face-width: clamp(116px, calc(var(--desktop-island-text-width, 150px) + var(--island-notice-text-start) + var(--island-inline-inset) + 2px), 620px);
+  --desktop-island-face-width: clamp(var(--notification-bell-width), calc(var(--desktop-island-text-width, 150px) + var(--island-notice-text-start) + var(--island-inline-inset)), 620px);
 }
 .desktop-notification-center[data-face="media"] {
   --desktop-island-media-app-width: 0px;
@@ -274,6 +274,16 @@
   animation: desktop-island-appear 150ms ease-out both;
 }
 
+.desktop-island-notice-icon[data-notice-brand="github"] {
+  color: inherit;
+  background: currentColor;
+  mask: url("/partner-studio/assets/social-github.com.png") center/contain no-repeat;
+}
+
+.desktop-island-notice-icon[data-notice-brand="discord"] {
+  background: url("/partner-studio/assets/social-discord.com.png") center/contain no-repeat;
+}
+
 .desktop-notification-center[data-notice-reading] .desktop-island-notice-icon {
   inset-inline-start: 50%;
   transform: translate(-50%, -50%);
@@ -299,6 +309,9 @@
 .desktop-notification-center[data-notice-reading] .desktop-island-details { transition: opacity 240ms ease; }
 
 .desktop-island-notice-message {
+  align-self: center;
+  max-inline-size: 100%;
+  box-sizing: border-box;
   min-block-size: 0;
   max-block-size: min(220px, 42dvh);
   padding: 3px 4px 9px;

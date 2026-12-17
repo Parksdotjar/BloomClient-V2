@@ -191,6 +191,7 @@ export const UploadIcon = launcherIcon("upload");
 export const UserCircleIcon = launcherIcon("user-circle");
 export const UserCirclePlusIcon = launcherIcon("user-circle-plus");
 export const UserGearIcon = launcherIcon("user-gear");
+export const UserMinusIcon = launcherIcon("user-minus");
 export const UserPlusIcon = launcherIcon("user-plus");
 export const UsersIcon = launcherIcon("users");
 export const WarningIcon = launcherIcon("warning");

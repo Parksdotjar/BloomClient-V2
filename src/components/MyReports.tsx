@@ -1,3 +1,4 @@
+import { startVisibleInterval } from "../services/foreground-work";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowClockwiseIcon, CaretDownIcon, FeedbackIcon, TrashIcon, CheckIcon } from "../launcher-icons";
 import { invoke } from "../services/invoke";
@@ -42,9 +43,9 @@ export function useReportAlerts(player?:string) {
     if(!player)return;
     const wake=()=>{if(!document.hidden)void refresh();};
     const first=setTimeout(wake,2000);
-    const interval=setInterval(wake,300000);
+    const interval=startVisibleInterval(wake,300000);
     document.addEventListener("visibilitychange",wake);
-    return ()=>{generation.current++;clearTimeout(first);clearInterval(interval);document.removeEventListener("visibilitychange",wake);};
+    return ()=>{generation.current++;clearTimeout(first);interval();document.removeEventListener("visibilitychange",wake);};
   },[player,refresh]);
   const current=snapshot && snapshot.player===player?snapshot.data:undefined;
   const items:NotificationItem[]=current?.unread && current.latest ? [{

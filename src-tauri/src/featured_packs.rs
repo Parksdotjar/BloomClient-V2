@@ -32,26 +32,50 @@ impl Edition {
 const BUNDLED_PACK: &[u8] =
     include_bytes!("../../modpacks/delight-optimized/archives/delightfully-optimized.mrpack");
 
+const PACK_264: &[u8] = include_bytes!("../../modpacks/delight-optimized/26.4/archives/delightfully-optimized.mrpack");
+const PACK_12111: &[u8] = include_bytes!("../../modpacks/delight-optimized/1.21.11/delightfully-optimized.mrpack");
+
 pub(super) trait ArchiveReader: Read + Seek {}
 impl<T: Read + Seek> ArchiveReader for T {}
 pub(super) enum Archive {
     File(PathBuf),
     Bundled(Edition),
+    Optimized264,
+    Optimized12111,
 }
 
 impl Archive {
+    pub(super) fn edition(&self) -> Option<Edition> {
+        match self {
+            Self::File(_) => None,
+            Self::Bundled(id) => Some(*id),
+            Self::Optimized264 | Self::Optimized12111 => Some(Edition::DelightfullyOptimized),
+        }
+    }
+
+    fn for_release(edition: Edition, version: &str) -> Self {
+        match (edition, version) {
+            (Edition::DelightfullyOptimized, "2.1.0") => Self::Optimized264,
+            (Edition::DelightfullyOptimized, "2.1.1") => Self::Optimized12111,
+            _ => Self::Bundled(edition),
+        }
+    }
+
     pub(super) fn from_path(path: PathBuf) -> Self {
         // An identical downloaded copy gets the same launch policy as a catalog install.
         if let Ok(size) = fs::metadata(&path).map(|m| m.len()) {
-            let expected = BUNDLED_PACK;
-            if size == expected.len() as u64 {
+            for (expected, pack) in [
+                (BUNDLED_PACK, Self::Bundled(Edition::DelightfullyOptimized)),
+                (PACK_264, Self::Optimized264),
+                (PACK_12111, Self::Optimized12111),
+            ] {
+                if size != expected.len() as u64 { continue; }
                 let mut bytes = Vec::with_capacity(expected.len());
                 if fs::File::open(&path)
                     .and_then(|f| f.take(size + 1).read_to_end(&mut bytes))
-                    .is_ok()
-                    && bytes == expected
+                    .is_ok() && bytes == expected
                 {
-                    return Self::Bundled(Edition::DelightfullyOptimized);
+                    return pack;
                 }
             }
         }
@@ -61,6 +85,8 @@ impl Archive {
         let reader: Box<dyn ArchiveReader> = match self {
             Self::File(path) => Box::new(fs::File::open(path).map_err(|e| e.to_string())?),
             Self::Bundled(Edition::DelightfullyOptimized) => Box::new(Cursor::new(BUNDLED_PACK)),
+            Self::Optimized264 => Box::new(Cursor::new(PACK_264)),
+            Self::Optimized12111 => Box::new(Cursor::new(PACK_12111)),
             Self::Bundled(_) => {
                 return Err("This older pack needs its original archive for repair.".into())
             }
@@ -129,7 +155,7 @@ impl Release {
                     .into(),
             });
         }
-        let mut archive = Archive::Bundled(edition).open()?;
+        let mut archive = Archive::for_release(edition, &version).open()?;
         for i in 0..archive.len() {
             let member = archive.by_index(i).map_err(|e| e.to_string())?;
             let Some(path) = member
@@ -228,7 +254,7 @@ pub(super) fn repair(config: &crate::InstanceConfig, cancel: &AtomicBool) -> Res
     if pack.verify_mods(game).is_ok() {
         return Ok(());
     }
-    let source = Archive::Bundled(pack.edition);
+    let source = Archive::for_release(pack.edition, &pack.version);
     let (index, _, _, _) = crate::read_fabric_pack_index(&source)?;
     let trusted = Release::from_archive(pack.edition, &index)?;
     if trusted.version != pack.version || trusted.managed_hashes() != pack.managed_hashes() {
@@ -333,6 +359,16 @@ pub(super) fn carry_over(
     let old_files = index(previous);
     let new_files = index(next);
     previous.verify_mods(source)?;
+    copy_personal(source, &old_files, &new_files, &previous.defaults, target, cancel)
+}
+
+pub(crate) fn copy_personal(
+    source: &Path, old_files: &BTreeMap<String,String>, new_files: &BTreeMap<String,String>,
+    defaults: &BTreeMap<String,String>, target: &Path, cancel: &AtomicBool,
+) -> Result<(), String> {
+    let normalize = |files: &BTreeMap<String,String>| files.iter().map(|(k,v)| (managed_path_key(k.clone()),v.clone())).collect::<BTreeMap<_,_>>();
+    let old_files = normalize(old_files);
+    let new_files = normalize(new_files);
     let mut held_world_locks = Vec::new();
     let mut absent_world_locks = Vec::new();
     let mut directories = vec![PathBuf::new()];
@@ -348,6 +384,7 @@ pub(super) fn carry_over(
                     .ok_or("The previous instance contains a non-Unicode filename.")?
                     .replace('\\', "/"),
             );
+            if key == crate::instance_ownership::MARKER_FILE { continue; }
             if path.components().count() == 1
                 && ["logs", "crash-reports", ".fabric", ".mixin.out", "natives"]
                     .contains(&key.as_str())
@@ -392,8 +429,7 @@ pub(super) fn carry_over(
         }
     }
     // Keep explicit deletions of a previous default that the new release also supplies.
-    for name in previous
-        .defaults
+    for name in defaults
         .keys()
         .filter(|name| new_files.contains_key(&managed_path_key((*name).clone())))
     {
@@ -509,7 +545,7 @@ pub(crate) async fn featured_renderer_observation() -> Option<RendererObservatio
         let latest = crate::list_instances_blocking()
             .ok()?
             .into_iter()
-            .filter(|instance| instance.version == "26.3")
+            .filter(|instance| matches!(instance.version.as_str(), "26.3" | "26.4"))
             .filter_map(|instance| {
                 let path = Path::new(&instance.directory).join("logs/latest.log");
                 let meta = fs::symlink_metadata(&path).ok()?;
@@ -538,6 +574,7 @@ pub(crate) async fn import_featured_modpack(
     app: tauri::AppHandle,
     state: tauri::State<'_, crate::LauncherState>,
     edition: Edition,
+    minecraft_version: Option<String>,
     previous_instance_id: Option<String>,
     game_directory: Option<String>,
 ) -> Result<String, String> {
@@ -550,7 +587,17 @@ pub(crate) async fn import_featured_modpack(
             crate::load_instance(&id)
         })
         .transpose()?;
+    let game = minecraft_version.as_deref().unwrap_or("26.3");
+    let archive = match game {
+        "26.3" => Archive::Bundled(edition),
+        "26.4" => Archive::Optimized264,
+        "1.21.11" => Archive::Optimized12111,
+        _ => return Err("Choose a supported Delight pack version.".into()),
+    };
     let parent = if let Some(old) = &previous {
+        if old.version != game {
+            return Err("Install a different Minecraft version as a separate instance.".into());
+        }
         Some(
             Path::new(&old.directory)
                 .parent()
@@ -574,7 +621,7 @@ pub(crate) async fn import_featured_modpack(
     crate::import_fabric_pack(
         app,
         &state,
-        Archive::Bundled(edition),
+        archive,
         None,
         previous,
         parent,
@@ -667,6 +714,20 @@ mod tests {
             "customResolution":false,"visible":true,"shortcut":false,"featuredPack":release
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn personal_files_never_transfer_instance_authority() {
+        let f = Fixture::new();
+        let old = f.0.join("old");
+        let new = f.0.join("new");
+        for dir in [&old, &new] { fs::create_dir_all(dir.join("mods")).unwrap(); }
+        fs::write(old.join(crate::instance_ownership::MARKER_FILE), "previous").unwrap();
+        fs::write(old.join("options.txt"), "personal").unwrap();
+        let empty = BTreeMap::new();
+        copy_personal(&old,&empty,&empty,&empty,&new,&AtomicBool::new(false)).unwrap();
+        assert!(!new.join(crate::instance_ownership::MARKER_FILE).exists());
+        assert!(new.join("options.txt").is_file());
     }
 
     #[test]
