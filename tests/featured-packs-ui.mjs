@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
-const catalog = JSON.parse(await readFile(new URL("../modpacks/delight-optimized/catalog.json", import.meta.url), "utf8"));
+const catalog = JSON.parse(await readFile(new URL("../modpacks/delight-optimized/refresh/26.3/catalog.json", import.meta.url), "utf8"));
 const url = process.env.BLOOM_TEST_URL || "http://127.0.0.1:1420";
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true });
 const page = await browser.newPage({ viewport: { width: 1240, height: 860 }, colorScheme: "dark" });
@@ -89,7 +89,7 @@ try {
   for (const name of ["26.4", "26.3", "1.21.11 · New"]) await choices.getByRole("button", { name, exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await page.getByRole("heading", { name: pack.name }).waitFor();
-  await page.getByText("Minecraft’s default backend", { exact: true }).waitFor();
+  await page.getByText(pack.summary, { exact: true }).waitFor();
   await page.getByText("Voxel coordinate cache on by default", { exact: true }).waitFor();
   await page.getByText(`${catalog.defaults.renderDistance} render · ${catalog.defaults.simulationDistance} simulation`, { exact: true }).waitFor();
   await page.getByText("Fixture rendering GPU · OpenGL", { exact: true }).waitFor();
