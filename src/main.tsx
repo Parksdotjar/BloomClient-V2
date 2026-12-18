@@ -3185,7 +3185,7 @@ function ContentDownloadRow({ task, position, onCancel, onDismiss }: { task: Con
 
 type DownloadSection = "Downloading" | "Queued" | "Completed" | "Stopped";
 
-function DownloadsPage({ section, download, contentTasks, onCancelContent, onDismissContent, instances, completed, missingMods, motion, onClear, onCancel, onDismissMissing }: { section: DownloadSection; contentTasks: ContentDownload[]; onCancelContent: (id: string) => void; onDismissContent: (id: string) => void; motion: boolean; download: DownloadViewState; instances: InstanceDraft[]; completed: CompletedDownload[]; missingMods: string[]; onClear: (ids: string[]) => void; onCancel: () => void; onDismissMissing: () => void }) {
+function DownloadsPage({ section, download, launchBusy, onPlay, contentTasks, onCancelContent, onDismissContent, instances, completed, missingMods, motion, onClear, onCancel, onDismissMissing }: { section: DownloadSection; launchBusy: boolean; onPlay: (instance: InstanceDraft) => void; contentTasks: ContentDownload[]; onCancelContent: (id: string) => void; onDismissContent: (id: string) => void; motion: boolean; download: DownloadViewState; instances: InstanceDraft[]; completed: CompletedDownload[]; missingMods: string[]; onClear: (ids: string[]) => void; onCancel: () => void; onDismissMissing: () => void }) {
   const filterTrigger = useRef<HTMLButtonElement>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -3195,9 +3195,10 @@ function DownloadsPage({ section, download, contentTasks, onCancelContent, onDis
   const types = { game: "Minecraft", mod: "Mods", resourcepack: "Resource packs", shaderpack: "Shaders" } as const;
   const filteredTasks = contentTasks.filter(task => matches(`${task.title} ${task.instanceName} ${task.version}`, types[contentKind(task)]));
   const history = completed.map(item => {
-    const image = item.instanceId && instances.find(row => row.id === item.instanceId)?.icon;
-    return image ? { ...item, iconUrl: image } : item;
-  }).filter(item => matches(`${item.name} ${item.targetName || ""} ${item.version}`, types[item.kind || "game"]));
+    const instance = instances.find(row => row.id === item.instanceId);
+    const pack = item.kind === "game" && instance?.featuredPack ? instance : undefined;
+    return { ...item, iconUrl: instance?.icon || item.iconUrl, pack };
+  }).filter(item => matches(`${item.name} ${item.targetName || ""} ${item.version} ${item.pack?.featuredPack?.version || ""}`, types[item.kind || "game"]));
   const isFiltered = Boolean(queryText) || kind !== "All types";
   const activeInstance = instances.find(instance => instance.id === download.instanceId);
   const gameTask = !download.taskKind || download.taskKind === "game";
@@ -3209,7 +3210,17 @@ function DownloadsPage({ section, download, contentTasks, onCancelContent, onDis
     .map((task, index) => ({ task, position: index + 1 }))
     .filter(({ task }) => matches(`${task.title} ${task.instanceName} ${task.version}`, types[contentKind(task)]));
   const stoppedContent = filteredTasks.filter(task => task.state === "error" || task.state === "cancelled");
-  const gameVisible = !download.launch && (download.active || failed) && matches(`${download.taskName || "Minecraft"} ${activeInstance?.name || ""}`, types[download.taskKind || "game"]);
+  // Keep the completed copy reachable after the progress indicator fades. Home keeps its pin.
+  const ready = !download.launch && gameTask && download.state === "complete" && download.instanceId
+    ? history.find(item => item.pack?.id === download.instanceId && (!download.completedAt || item.completedAt === download.completedAt))
+    : undefined;
+  const playPack = (instance?: InstanceDraft) => instance?.featuredPack && (
+    <button type="button" className="download-play-pack" disabled={launchBusy} onClick={() => onPlay(instance)}
+      title={instance.name} aria-label={`Play ${instance.name}, Minecraft ${instance.version}, pack ${instance.featuredPack.version}`}>
+      <Play size={15} />Play {instance.version} · {instance.featuredPack.version}
+    </button>
+  );
+  const gameVisible = !ready && !download.launch && (download.active || failed) && matches(`${download.taskName || "Minecraft"} ${activeInstance?.name || ""}`, types[download.taskKind || "game"]);
   const contentRow = (task: ContentDownload, position?: number) => <ContentDownloadRow key={task.id} task={task} position={position} onCancel={onCancelContent} onDismiss={onDismissContent} />;
   return <div className="downloads-page">
     <header className="downloads-heading"><h1>{section}</h1>
@@ -3226,6 +3237,11 @@ function DownloadsPage({ section, download, contentTasks, onCancelContent, onDis
     </section>}
     <div className="download-list" aria-label={section + " downloads"}>
       {(section === "Downloading" || section === "Stopped") && <>
+      {section === "Downloading" && ready && <div className="download-task completed-task">
+        {ready.iconUrl && <span className="download-task-icon has-artwork"><DownloadArtwork source={ready.iconUrl} /></span>}
+        <div className="download-task-main" role="status"><b>{ready.name}</b><small>Installed and ready to play</small></div>
+        {playPack(ready.pack)}
+      </div>}
       {gameVisible && (failed ? section === "Stopped" : section === "Downloading") && <div className={`download-task active-task ${failed ? "failed-task" : ""}`}>
         <span className={`download-task-icon ${activeArtwork ? "has-artwork" : ""}`}>{activeArtwork ? <DownloadArtwork source={activeArtwork} progress={download.state === "complete" || download.state === "running" ? 100 : download.progress} /> : gameTask ? <b className="instance-icon-fallback" aria-hidden="true">?</b> : download.taskKind === "mod" ? <Puzzle size={24} /> : download.taskKind === "resourcepack" ? <PackageOpen size={24} /> : <Cuboid size={24} />}</span>
         <div className="download-task-main"><div className="download-task-title"><div><b>{download.taskName || activeInstance?.name || "Minecraft"}</b><small>{download.taskKind && download.taskKind !== "game" ? `${download.taskVersion || (download.taskKind === "mod" ? "Fabric mod" : download.taskKind === "resourcepack" ? "Resource pack" : "Shader")} • Installing to ${activeInstance?.name || "instance"}` : activeInstance ? `${activeInstance.version} • ${activeInstance.loader}` : "Preparing instance"}</small></div><span>{Math.round(download.progress)}%</span></div><div className="download-linear"><i style={{ width: `${download.progress}%` }} /></div></div>
@@ -3233,12 +3249,14 @@ function DownloadsPage({ section, download, contentTasks, onCancelContent, onDis
         <div className="download-task-status"><b>{status}</b><small title={download.message}>{download.message || "Preparing files"}{download.message === "Loading assets" && <i className="loading-dots" />}</small></div>{["installing", "launching"].includes(download.state) && <button className="cancel-download" onClick={onCancel} aria-label="Cancel task" title="Cancel download"><CloseIcon size={17} /></button>}
       </div>}
       {section === "Downloading" ? activeContent.map(task => contentRow(task)) : stoppedContent.map(task => contentRow(task))}
-      {section === "Downloading" && !activeContent.length && !(gameVisible && !failed) && <p className="downloads-list-empty" role="status">{isFiltered ? "No matching active downloads" : "No active downloads"}</p>}
+      {section === "Downloading" && !ready && !activeContent.length && !(gameVisible && !failed) && <p className="downloads-list-empty" role="status">{isFiltered ? "No matching active downloads" : "No active downloads"}</p>}
       {section === "Stopped" && !stoppedContent.length && !(gameVisible && failed) && <p className="downloads-list-empty" role="status">{isFiltered ? "No matching stopped downloads" : "No stopped downloads"}</p>}
       </>}
       {section === "Queued" && (queuedContent.length ? queuedContent.map(({ task, position }) => contentRow(task, position)) : <p className="downloads-list-empty" role="status">{isFiltered ? "No matching queued downloads" : "The queue is empty."}</p>)}
       {section === "Completed" && <DownloadHistory items={history} filtered={isFiltered} motion={motion} onClear={() => onClear(history.map(item => item.id))} renderItem={item => <div className="download-task completed-task">
-        <span className={`download-task-icon ${item.iconUrl ? "has-artwork" : ""}`}>{item.iconUrl ? <DownloadArtwork source={item.iconUrl} /> : (!item.kind || item.kind === "game") ? <b className="instance-icon-fallback" aria-hidden="true">?</b> : item.kind === "mod" ? <Puzzle size={22} /> : item.kind === "resourcepack" ? <PackageOpen size={22} /> : <Cuboid size={22} />}</span><div className="download-task-main"><b>{item.name}</b><small>{item.kind && item.kind !== "game" ? `${item.version ? item.version + " • " : ""}Installed to ${item.targetName}` : `${item.version} • ${item.loader || "Vanilla"}`}</small></div><span className="completed-time">Completed {new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(-Math.max(1, Math.round((Date.now() - item.completedAt) / 60000)), "minute")}</span><button type="button" className="remove-history" aria-label={`Remove ${item.name} from history`} title="Remove from history" onClick={() => onClear([item.id])}><Trash2 size={17}/></button>
+        <span className={`download-task-icon ${item.iconUrl ? "has-artwork" : ""}`}>{item.iconUrl ? <DownloadArtwork source={item.iconUrl} /> : (!item.kind || item.kind === "game") ? <b className="instance-icon-fallback" aria-hidden="true">?</b> : item.kind === "mod" ? <Puzzle size={22} /> : item.kind === "resourcepack" ? <PackageOpen size={22} /> : <Cuboid size={22} />}</span><div className="download-task-main"><b>{item.name}</b><small>{item.kind && item.kind !== "game" ? `${item.version ? item.version + " • " : ""}Installed to ${item.targetName}` : `${item.version} • ${item.loader || "Vanilla"}`}</small></div><span className="completed-time">Completed {new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(-Math.max(1, Math.round((Date.now() - item.completedAt) / 60000)), "minute")}</span>
+        {playPack(item.pack)}
+        <button type="button" className="remove-history" aria-label={`Remove ${item.name} from history`} title="Remove from history" onClick={() => onClear([item.id])}><Trash2 size={17}/></button>
       </div>} />}
     </div>
   </div>;
@@ -5091,7 +5109,9 @@ export function App() {
               : <p>Loading instances…</p>}
           </section>
         ) : page === "downloads" ? (
-          <DownloadsPage section={downloadSection} motion={motionEnabled} download={gameDownload} contentTasks={contentDownloads.tasks} onCancelContent={id => void contentDownloads.cancel(id).catch(error => showToolMessage(String(error), "error"))} onDismissContent={id => void contentDownloads.dismiss(id).catch(error => showToolMessage(String(error), "error"))} instances={displayInstances} completed={completedDownloads} missingMods={sharedPackMissingMods} onClear={ids => {
+          <DownloadsPage section={downloadSection} motion={motionEnabled} download={gameDownload}
+            launchBusy={launchBusy || playerInstalling || Boolean(modMaintenance.active)} onPlay={instance => void launch(instance)}
+            contentTasks={contentDownloads.tasks} onCancelContent={id => void contentDownloads.cancel(id).catch(error => showToolMessage(String(error), "error"))} onDismissContent={id => void contentDownloads.dismiss(id).catch(error => showToolMessage(String(error), "error"))} instances={displayInstances} completed={completedDownloads} missingMods={sharedPackMissingMods} onClear={ids => {
             const removed = new Set(ids);
             const remaining = completedDownloads.filter(item => !removed.has(item.id));
             localStorage.setItem("bloom-completed-downloads", JSON.stringify(remaining));

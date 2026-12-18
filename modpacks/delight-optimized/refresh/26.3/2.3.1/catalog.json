@@ -1,0 +1,338 @@
+{
+  "version": "2.3.1",
+  "minecraft": "26.3",
+  "loader": "0.20.1",
+  "defaults": {
+    "renderDistance": 16,
+    "simulationDistance": 8
+  },
+  "java": 25,
+  "editions": [
+    {
+      "id": "delightfully-optimized",
+      "label": "Delightfully Optimized",
+      "name": "Delightfully Optimized",
+      "summary": "Vulkan (native Minecraft renderer)",
+      "description": "Minecraft uses Vulkan with Sodium and Delight Adaptive Culling. Automatic display pacing can skip presentation of excess frames during uncapped play.",
+      "mods": [
+        {
+          "name": "Delight Optimizations",
+          "id": "delight-optimizations",
+          "version": "0.3.0-preview.4",
+          "filename": "delight-optimizations-26.3-0.3.0-preview.4.jar",
+          "size": 168224,
+          "license": "All rights reserved",
+          "source": null,
+          "mechanism": "Adds five video presets, Restore, an optional player render limit, frame pacing and cached voxel coordinate ranges."
+        },
+        {
+          "name": "Delight Adaptive Culling",
+          "id": "delight_adaptive_culling",
+          "version": "0.1.0-prototype.5",
+          "filename": "delight-adaptive-culling-26.3-prototype.5.jar",
+          "size": 28958,
+          "license": "All rights reserved",
+          "source": null,
+          "mechanism": "Reuses terrain visibility work and skips hidden geometry while keeping the configured render distance."
+        },
+        {
+          "name": "Sodium",
+          "id": "sodium",
+          "version": "mc26.3-0.9.3-fabric",
+          "filename": "sodium-fabric-0.9.3+mc26.3.jar",
+          "size": 1914989,
+          "license": "LicenseRef-Polyform-Shield-1.0.0",
+          "source": "https://modrinth.com/mod/sodium/version/tFcTKXDx",
+          "mechanism": "Rebuilds and submits terrain in batches and culls invisible geometry."
+        },
+        {
+          "name": "Lithium",
+          "id": "lithium",
+          "version": "mc26.3-0.26.4-fabric",
+          "filename": "lithium-fabric-0.26.4+mc26.3.jar",
+          "size": 921530,
+          "license": "LGPL-3.0-only",
+          "source": "https://modrinth.com/mod/lithium/version/Lal8mJGR",
+          "mechanism": "Optimizes vanilla simulation, including collision queries, entity ticking and chunk access."
+        },
+        {
+          "name": "FerriteCore",
+          "id": "ferritecore",
+          "version": "9.0.0-fabric",
+          "filename": "ferritecore-9.0.0-fabric.jar",
+          "size": 72677,
+          "license": "MIT",
+          "source": "https://modrinth.com/mod/ferrite-core/version/d5ddUdiB",
+          "mechanism": "Deduplicates model, block-state and other repeated data to reduce heap use."
+        },
+        {
+          "name": "AppleSkin",
+          "id": "appleskin",
+          "version": "3.0.10+mc26.3",
+          "filename": "appleskin-fabric-mc26.3-3.0.10.jar",
+          "size": 180194,
+          "license": "Unlicense",
+          "source": "https://modrinth.com/mod/appleskin/version/PHjDtQay",
+          "mechanism": "Food/hunger-related HUD improvements"
+        },
+        {
+          "name": "Architectury API",
+          "id": "architectury",
+          "version": "22.1.7+fabric",
+          "filename": "architectury-fabric-22.1.7.jar",
+          "size": 652866,
+          "license": "LGPL-3.0-only",
+          "source": "https://modrinth.com/mod/architectury-api/version/BqvOgTp1",
+          "mechanism": "An intermediary api aimed to ease developing multiplatform mods."
+        },
+        {
+          "name": "Cloth Config API",
+          "id": "cloth-config",
+          "version": "26.3.161+fabric",
+          "filename": "cloth-config-fabric-26.3.161.jar",
+          "size": 1135028,
+          "license": "LGPL-3.0-only",
+          "source": "https://modrinth.com/mod/cloth-config/version/x10ElkQ0",
+          "mechanism": "Configuration Library for Minecraft Mods"
+        },
+        {
+          "name": "Dynamic FPS",
+          "id": "dynamic_fps",
+          "version": "3.11.10",
+          "filename": "dynamic-fps-3.11.10+minecraft-26.3.0-fabric.jar",
+          "size": 189474,
+          "license": "MIT",
+          "source": "https://modrinth.com/mod/dynamic-fps/version/Jwq069rR",
+          "mechanism": "Reduce resource usage while Minecraft is in the background, idle, or on battery."
+        },
+        {
+          "name": "Entity Culling",
+          "id": "entityculling",
+          "version": "1.12.2",
+          "filename": "entityculling-fabric-1.12.2-mc26.3.jar",
+          "size": 1522839,
+          "license": "LicenseRef-tr7zw-Protective-License",
+          "source": "https://modrinth.com/mod/entityculling/version/42iHT1ru",
+          "mechanism": "Using async path-tracing to hide Block-/Entities that are not visible"
+        },
+        {
+          "name": "Fabric API",
+          "id": "fabric-api",
+          "version": "0.166.2+26.3",
+          "filename": "fabric-api-0.166.2+26.3.jar",
+          "size": 1797523,
+          "license": "Apache-2.0",
+          "source": "https://modrinth.com/mod/fabric-api/version/Zns5SSRA",
+          "mechanism": "Lightweight and modular API providing common hooks and intercompatibility measures utilized by mods using the Fabric toolchain."
+        },
+        {
+          "name": "ImmediatelyFast",
+          "id": "immediatelyfast",
+          "version": "1.17.1+26.3-fabric",
+          "filename": "ImmediatelyFast-Fabric-1.17.1+26.3.jar",
+          "size": 99586,
+          "license": "LGPL-3.0-or-later",
+          "source": "https://modrinth.com/mod/immediatelyfast/version/3MP9UR23",
+          "mechanism": "Speed up immediate mode rendering in Minecraft"
+        },
+        {
+          "name": "Mod Menu",
+          "id": "modmenu",
+          "version": "21.0.1",
+          "filename": "modmenu-21.0.1.jar",
+          "size": 862761,
+          "license": "MIT",
+          "source": "https://modrinth.com/mod/modmenu/version/xckkBHD5",
+          "mechanism": "Adds a mod menu to view the list of mods you have installed."
+        },
+        {
+          "name": "Mouse Tweaks",
+          "id": "mousetweaks",
+          "version": "26.3-2.31-fabric",
+          "filename": "MouseTweaks-fabric-mc26.3-2.31.jar",
+          "size": 74569,
+          "license": "BSD-3-Clause",
+          "source": "https://modrinth.com/mod/mouse-tweaks/version/LeMuMhLv",
+          "mechanism": "Enhances inventory management by adding various functions to the mouse buttons. "
+        },
+        {
+          "name": "Text Placeholder API",
+          "id": "placeholder-api",
+          "version": "3.2.0+26.3",
+          "filename": "placeholder-api-3.2.0+26.3.jar",
+          "size": 254959,
+          "license": "LGPL-3.0-only",
+          "source": "https://modrinth.com/mod/placeholder-api/version/lXytLqWj",
+          "mechanism": "Placeholder and Text manipulation library for your Minecraft mods."
+        },
+        {
+          "name": "Reese's Sodium Options",
+          "id": "reeses-sodium-options",
+          "version": "mc26.3-2.2.6+fabric",
+          "filename": "reeses-sodium-options-fabric-2.2.6+mc26.3.jar",
+          "size": 265955,
+          "license": "MIT",
+          "source": "https://modrinth.com/mod/reeses-sodium-options/version/VqOzCvaS",
+          "mechanism": "Alternative Options Menu for Sodium"
+        },
+        {
+          "name": "Sodium Extra",
+          "id": "sodium-extra",
+          "version": "mc26.3-0.9.6+fabric",
+          "filename": "sodium-extra-fabric-0.9.6+mc26.3.jar",
+          "size": 483057,
+          "license": "LGPL-3.0-only",
+          "source": "https://modrinth.com/mod/sodium-extra/version/OoLJ6law",
+          "mechanism": "A Sodium addon that adds features that shouldn't be in Sodium."
+        },
+        {
+          "id": "badoptimizations",
+          "name": "BadOptimizations",
+          "version": "3.0.2",
+          "filename": "BadOptimizations-3.0.2-26.1-4.jar",
+          "license": "ISC",
+          "source": "https://modrinth.com/mod/badoptimizations/version/Yvs8Kmgr",
+          "size": 75769,
+          "mechanism": "Caches renderer lookups and skips idle particle, toast and debug processing."
+        },
+        {
+          "id": "krypton",
+          "name": "Krypton",
+          "version": "0.3.2",
+          "filename": "krypton-0.3.2.jar",
+          "license": "LGPL-3.0-only",
+          "source": "https://modrinth.com/mod/krypton/version/UugdIYJw",
+          "size": 268849,
+          "mechanism": "Reduces CPU and allocation costs in the network stack, especially when receiving chunk packets."
+        },
+        {
+          "id": "moreculling",
+          "name": "More Culling",
+          "version": "1.9.2",
+          "filename": "moreculling-fabric-26.3-1.9.2.jar",
+          "license": "GPL-3.0-only",
+          "source": "https://modrinth.com/mod/moreculling/version/loquqFkT",
+          "size": 297119,
+          "mechanism": "Skips covered block faces and invisible item-frame geometry."
+        },
+        {
+          "id": "obe",
+          "name": "Optimized Block Entities [OBE]",
+          "version": "1.3.0",
+          "filename": "obe+26.3-1.3.0.jar",
+          "license": "LGPL-3.0-or-later",
+          "source": "https://modrinth.com/mod/obe/version/LIF9XTnx",
+          "size": 287039,
+          "mechanism": "Batches block-entity rendering and keeps animations on chests and shulker boxes."
+        },
+        {
+          "id": "particle_core",
+          "name": "Particle Core",
+          "version": "0.3.3+fix1+26.2",
+          "filename": "particle_core-0.3.3+fix1+26.2.jar",
+          "license": "MIT",
+          "source": "https://modrinth.com/mod/particle-core/version/NPLw1nMG",
+          "size": 141191,
+          "mechanism": "Culls off-screen particles and reduces lightmap lookups for visible particles."
+        },
+        {
+          "id": "fzzy_config",
+          "name": "Fzzy Config",
+          "version": "0.7.7+fix3+26.3",
+          "filename": "fzzy_config-0.7.7+fix3+26.3.jar",
+          "license": "LicenseRef-TDL-M",
+          "source": "https://modrinth.com/mod/fzzy-config/version/YkOumqzV",
+          "size": 2375413,
+          "mechanism": "Provides configuration support for Particle Core."
+        },
+        {
+          "id": "fabric-language-kotlin",
+          "name": "Fabric Language Kotlin",
+          "version": "1.14.4+kotlin.2.5.0",
+          "filename": "fabric-language-kotlin-1.14.4+kotlin.2.5.0.jar",
+          "license": "Apache-2.0",
+          "source": "https://modrinth.com/mod/fabric-language-kotlin/version/5gm6MHc3",
+          "size": 8344584,
+          "mechanism": "Provides the Fabric Kotlin runtime required by Particle Core and Fzzy Config."
+        },
+        {
+          "id": "asynclogger",
+          "name": "Async Logger",
+          "version": "2.2.3+26.1.2-fabric",
+          "filename": "asynclogger-2.2.3+26.1.2-fabric.jar",
+          "license": "LGPL-3.0-only",
+          "source": "https://modrinth.com/mod/asynclogger/version/3Klv7aWV",
+          "size": 584418,
+          "mechanism": "Moves logging work to a background queue during bursts of messages."
+        },
+        {
+          "id": "fastipping",
+          "name": "Fast IP Ping",
+          "version": "v1.0.13-mc26.3",
+          "filename": "fast-ip-ping-v1.0.13-mc26.3.jar",
+          "license": "LGPL-3.0-only",
+          "source": "https://modrinth.com/mod/fast-ip-ping/version/WdFuB5yN",
+          "size": 11323,
+          "mechanism": "Avoids a reverse DNS lookup for numeric server addresses in the server browser."
+        },
+        {
+          "id": "languagereload",
+          "name": "Language Reload",
+          "version": "1.7.8+26.3",
+          "filename": "language-reload-1.7.8+26.3.jar",
+          "license": "MIT",
+          "source": "https://modrinth.com/mod/language-reload/version/QVn4cccd",
+          "size": 79325,
+          "mechanism": "Reloads language data without a full resource reload when changing game language."
+        }
+      ],
+      "backend": "vulkan",
+      "optimizations": {
+        "uniformPalette": true,
+        "cubePointRanges": true
+      },
+      "archive": {
+        "filename": "delightfully-optimized.mrpack",
+        "size": 214707,
+        "sha512": "184a8776193023d08a4dff5761dcb43fe54125d822e1259f9c8214648637fbfe1ef3300a455a62728394fefbe843a03e5daccd0b9a06ef13eab69579ee737956"
+      },
+      "downloadBytes": 22893037,
+      "managedFiles": [
+        "config/badoptimizations.txt",
+        "config/delight-optimizations.properties",
+        "config/delight-presentation.properties",
+        "config/moreculling.toml",
+        "config/obe.json",
+        "config/particle_core_config.toml",
+        "mods/BadOptimizations-3.0.2-26.1-4.jar",
+        "mods/ImmediatelyFast-Fabric-1.17.1+26.3.jar",
+        "mods/MouseTweaks-fabric-mc26.3-2.31.jar",
+        "mods/appleskin-fabric-mc26.3-3.0.10.jar",
+        "mods/architectury-fabric-22.1.7.jar",
+        "mods/asynclogger-2.2.3+26.1.2-fabric.jar",
+        "mods/cloth-config-fabric-26.3.161.jar",
+        "mods/delight-adaptive-culling-26.3-prototype.5.jar",
+        "mods/delight-optimizations-26.3-0.3.0-preview.4.jar",
+        "mods/dynamic-fps-3.11.10+minecraft-26.3.0-fabric.jar",
+        "mods/entityculling-fabric-1.12.2-mc26.3.jar",
+        "mods/fabric-api-0.166.2+26.3.jar",
+        "mods/fabric-language-kotlin-1.14.4+kotlin.2.5.0.jar",
+        "mods/fast-ip-ping-v1.0.13-mc26.3.jar",
+        "mods/ferritecore-9.0.0-fabric.jar",
+        "mods/fzzy_config-0.7.7+fix3+26.3.jar",
+        "mods/krypton-0.3.2.jar",
+        "mods/language-reload-1.7.8+26.3.jar",
+        "mods/lithium-fabric-0.26.4+mc26.3.jar",
+        "mods/modmenu-21.0.1.jar",
+        "mods/moreculling-fabric-26.3-1.9.2.jar",
+        "mods/obe+26.3-1.3.0.jar",
+        "mods/particle_core-0.3.3+fix1+26.2.jar",
+        "mods/placeholder-api-3.2.0+26.3.jar",
+        "mods/reeses-sodium-options-fabric-2.2.6+mc26.3.jar",
+        "mods/sodium-extra-fabric-0.9.6+mc26.3.jar",
+        "mods/sodium-fabric-0.9.3+mc26.3.jar",
+        "options.txt"
+      ]
+    }
+  ]
+}

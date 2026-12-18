@@ -1,3 +1,23 @@
+## December 18, 2026 - Preset and update fixes
+
+Parks requested the four fixes from the private release review. The 2.6.x preview shortens stacked update labels and adds a versioned Play action to Downloads. This addresses accidentally playing the old instance after installing a copy. Manual changes show Custom. Reapply Preset returns to the last choice. Restore wins over simultaneous item and XP edits. A restart notice replaces forced in-world texture reloads for 26.x presets after a native crash during reload.
+
+## December 18, 2026 - Quality and Details
+
+Parks chose two short categories with grouped native controls. The private 2.5.x packs keep Quality, add rendering controls beneath the preset pair and expand Players into Details. Player Limit stays first. Performance and layout controls follow, including a compact optional graph of measured frame times. The new item and orb limits follow the five presets. Players retain their HUD, pacing and player limit choices when changing presets.
+
+## December 18, 2026 - Renderer sidebar correction
+
+Parks showed the 26.4 footer and clarified that Delight Optimizations belongs in the mod list beside Sodium, Optimized block entities and Sodium Extra. The previous entry opened a separate page and missed this requirement. The 2.4.x private packs replace it with native Quality and Players categories, matching option rows in the main panel, and renderer-owned Apply and Undo. On 1.21.11 the corresponding controls use VulkanMod's Delight group. The vanilla fallback remains available.
+
+## December 18, 2026 - In-game Delight Optimizations
+
+Parks requested a separate Video Settings section for an actual player rendering cap and the existing presets across all three packs. This replaces the directly embedded preset pair with one renderer-matched entry. The settings page groups Quality and Restore above Player Limit. The limit takes effect before player render-state extraction and survives switching or restoring quality. These changes are in the private preview.
+
+## December 17, 2026 - Delight Optimizations quality controls
+
+Parks asked for five broad graphics presets and a way back to the player's own settings. He then asked that each renderer match the rest of its menu. The private preview replaced generic buttons on the third-party screens with the VulkanMod selector and button and the flat Sodium controls. The vanilla fallback uses the game's native buttons. This change is specific to Video Settings. See the [pack source and tier matrix](modpacks/delight-optimized/refresh/source/README.md).
+
 ## December 12, 2026 - Module search and flight
 
 Parks requested automatic double-jump equipping over a chestplate, an All search scope and a full-size shulker preview. The module screen filters all categories using a native search field. The first capture placed controls too far from results, so filtered rows now sit under the field. Shulker Preview starts at 100% and respects saved choices.

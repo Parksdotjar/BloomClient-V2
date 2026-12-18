@@ -1,0 +1,6 @@
+# Byte-exact handoff inputs. Preserve historical resource line endings.
+*.java -text
+*.json -text
+*.properties -text
+*.py text eol=lf
+*.md text eol=lf

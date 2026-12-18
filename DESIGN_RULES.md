@@ -1,5 +1,13 @@
 # Delight Client Design Rules
 
+## December 18, 2026 - Updated modpack copies
+
+Keep one generated pack version suffix on updated copies. Preserve custom names and the Minecraft version. On Downloads offer Play with the game and pack versions for a completed featured install. Bind it to the exact instance and keep the Home selection under the player's control.
+
+## December 18, 2026 - In-game Delight Optimizations
+
+Show Delight Optimizations inside the renderer's mod list in Video Settings. Give it the same icon, name, version and category structure as neighboring entries in Sodium and Reese's. Use the shorter Delight group name in VulkanMod's narrow sidebar. Use exactly two short page names, Quality and Details. Group native rows in the main pane. Group the preset selector, Restore Settings and Reapply Preset on Quality. Show Custom when managed settings differ. Restore requires a backup and Reapply requires a prior preset. Place Frame Pacing and item and orb distances in a second Quality group. Group Player Limit, performance controls and layout separately on Details. Keep the graph and compact advanced readout optional. Unlimited is the default. Explain that players outside the limit can still attack. Use each renderer's Apply and Undo and reserve the separate native fallback screen for vanilla Video Settings.
+
 ## December 12, 2026 - In-game Tweaks
 
 For Delight Tweaks, render shulker previews from the vanilla container texture. Default to 100% size within the viewport. Use its continuous slot grid, native stack overlays and matching dye tint. Never tile outlined hotbar frames for this preview. Use vanilla controls and let Edit HUD position the pickup feed. Center the visible name and quantity on the item slot midpoint throughout motion and in the editor. Exclude the shadow and font line spacing. Keep filtered module controls near their labels under the native search field.

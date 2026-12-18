@@ -7,6 +7,14 @@
   border-color: color-mix(in srgb, var(--border) 70%, var(--muted));
   background: color-mix(in srgb, var(--panel) 96%, var(--theme-ink, #f1f4f1));
 }
+.downloads-page .download-play-pack {
+  display: inline-flex; align-items: center; gap: 7px; flex: none; padding: 8px 12px;
+  background: var(--control); color: var(--text); border: 1px solid var(--border);
+  border-radius: 7px; font-size: 13px; font-weight: 600; white-space: nowrap;
+}
+.downloads-page .download-play-pack:enabled:hover { background: var(--desktop-selection); }
+.downloads-page .download-play-pack:focus-visible { outline: 1px solid currentColor; }
+.downloads-page .download-play-pack:disabled { opacity: .48; cursor: default; }
 .download-history-list { min-height: 68px; }
 .download-section h2 > small { margin-left: 8px; color: var(--muted); font-size: 12px; font-weight: 500; }
 .content-download-task .cancel-download { display: grid; place-items: center; }

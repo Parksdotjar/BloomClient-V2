@@ -1,0 +1,1 @@
+{"required":true,"package":"org.delight.culling.mix","compatibilityLevel":"JAVA_25","client":["BatchEpoch","MeshTask","Output","Upload","Remove","Filter","View"],"injectors":{"defaultRequire":1}}
