@@ -1,0 +1,83 @@
+name: Prepare Windows builds
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/actions/rust-deps/**'
+      - '.github/actions/package-windows/**'
+      - '.github/workflows/prepare-windows.yml'
+      - '.github/workflows/release.yml'
+      - 'scripts/ci/**'
+
+permissions:
+  contents: read
+
+jobs:
+  dependencies:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 20
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - run: node --test tests/build-cache.test.mjs
+      - uses: ./.github/actions/rust-deps
+        id: deps
+        with:
+          profile: release
+          lookup: 'true'
+      - name: Precompile dependency graph without the launcher
+        if: steps.deps.outputs.hit != 'true'
+        run: node scripts/ci/prepare-rust.mjs release
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.deps.outputs.hit != 'true'
+        with:
+          key: ${{ steps.deps.outputs.key }}
+          path: ${{ steps.deps.outputs.paths }}
+
+  cosmetics:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - uses: ./.github/actions/cosmetics
+        with:
+          seed: 'true'
+
+  benchmark:
+    # Run the exact unsigned build on a fresh machine. No signing environment,
+    # no artifact publication and no tag or version changes.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [dependencies, cosmetics]
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/package-windows
+      - name: Validate the unsigned Windows payload
+        shell: pwsh
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim().TrimStart('v')
+          7z e release-handoff/installer.exe -oinspection -y bloomclient.exe
+          if ($LASTEXITCODE -ne 0) { throw "No Windows launcher payload" }
+          $exe = Get-Item inspection/bloomclient.exe
+          if ($exe.VersionInfo.ProductVersion -notin @($version, "$version.0")) { throw "Product version mismatch" }
+          node scripts/ci/check-payload.mjs

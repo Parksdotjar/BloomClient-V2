@@ -1,0 +1,11 @@
+{
+  "inputs": "5be6618cc969f9381c8ce67cfdeebfb6295016f591d462570f2415042c51545e",
+  "jars": {
+    "bloom-cosmetics-1.21.11.jar": "c453e86af0e074a3c0d3bf45cb844d1b832e400cde05dfb51e2df6df74b8342d",
+    "bloom-cosmetics-26.1.jar": "b83fde58621838d3f4e2ce765674ac8696ab56e96f169228e8cc05b9790ed31a",
+    "bloom-cosmetics-26.2.jar": "08c6ff32c44c56a931959bdf2c13623400567f110a4b6dadf26aeac9ac425723",
+    "bloom-cosmetics-26.3.jar": "dcc60d54b15de560c876c27fd858d89e46b1fd50cc985ba8cb31211600bb492a",
+    "bloom-cosmetics-26.4.jar": "fa495dd00e42dfed276792439b952159dcffc47353c32f58fd7aa048db077526",
+    "player-animation-library.jar": "22cdff52da8655583c4e1b01cc645c7a5945b54c45f2d60c91b490ce509c9c0d"
+  }
+}
