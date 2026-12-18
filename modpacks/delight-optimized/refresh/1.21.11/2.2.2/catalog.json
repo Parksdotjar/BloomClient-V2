@@ -1,0 +1,182 @@
+{
+  "version": "2.2.2",
+  "minecraft": "1.21.11",
+  "java": 21,
+  "loader": "0.20.1",
+  "defaults": {
+    "renderDistance": 12,
+    "simulationDistance": 6
+  },
+  "editions": [
+    {
+      "id": "delightfully-optimized",
+      "label": "Delightfully Optimized",
+      "name": "Delightfully Optimized",
+      "summary": "VulkanMod (Vulkan 1.2 or newer)",
+      "description": "VulkanMod handles terrain with the Vulkan graphics API. Requires Vulkan 1.2 or newer. Automatic display pacing can skip presentation of excess frames during uncapped play.",
+      "mods": [
+        {
+          "name": "Delight Optimizations",
+          "id": "delight-optimizations",
+          "version": "0.3.0-preview.2",
+          "filename": "delight-optimizations-1.21.11-0.3.0-preview.2.jar",
+          "size": 149730,
+          "license": "All rights reserved",
+          "source": null,
+          "mechanism": "Adds five video quality presets with Restore, pacing for uncapped play and cached voxel coordinate ranges."
+        },
+        {
+          "name": "Lithium",
+          "id": "lithium",
+          "version": "mc1.21.11-0.21.4-fabric",
+          "filename": "lithium-fabric-0.21.4+mc1.21.11.jar",
+          "size": 900462,
+          "license": "LGPL-3.0-only",
+          "source": "https://modrinth.com/mod/lithium/version/Ow7wA0kG",
+          "mechanism": "Optimizes vanilla simulation, including collision queries, entity ticking and chunk access."
+        },
+        {
+          "name": "FerriteCore",
+          "id": "ferritecore",
+          "version": "8.2.0-fabric",
+          "filename": "ferritecore-8.2.0-fabric.jar",
+          "size": 80138,
+          "license": "MIT",
+          "source": "https://modrinth.com/mod/ferrite-core/version/Ii0gP3D8",
+          "mechanism": "Deduplicates model, block-state and other repeated data to reduce heap use."
+        },
+        {
+          "name": "Entity Culling",
+          "id": "entityculling",
+          "version": "1.12.3",
+          "filename": "entityculling-fabric-1.12.3-mc1.21.11.jar",
+          "size": 1546562,
+          "license": "LicenseRef-tr7zw-Protective-License",
+          "source": "https://modrinth.com/mod/entityculling/version/TEVSrwME",
+          "mechanism": "Using async path-tracing to hide Block-/Entities that are not visible"
+        },
+        {
+          "name": "Fabric API",
+          "id": "fabric-api",
+          "version": "0.141.7+1.21.11",
+          "filename": "fabric-api-0.141.7+1.21.11.jar",
+          "size": 2426111,
+          "license": "Apache-2.0",
+          "source": "https://modrinth.com/mod/fabric-api/version/aBAd8A8F",
+          "mechanism": "Lightweight and modular API providing common hooks and intercompatibility measures utilized by mods using the Fabric toolchain."
+        },
+        {
+          "name": "Dynamic FPS",
+          "id": "dynamic_fps",
+          "version": "3.11.6",
+          "filename": "dynamic-fps-3.11.6+minecraft-1.21.11-fabric.jar",
+          "size": 219961,
+          "license": "MIT",
+          "source": "https://modrinth.com/mod/dynamic-fps/version/Fab7e5Th",
+          "mechanism": "Reduce resource usage while Minecraft is in the background, idle, or on battery."
+        },
+        {
+          "name": "Mouse Tweaks",
+          "id": "mousetweaks",
+          "version": "1.21.11-2.30-fabric",
+          "filename": "MouseTweaks-fabric-mc1.21.11-2.30.jar",
+          "size": 75618,
+          "license": "BSD-3-Clause",
+          "source": "https://modrinth.com/mod/mouse-tweaks/version/i1duwnJl",
+          "mechanism": "Enhances inventory management by adding various functions to the mouse buttons. "
+        },
+        {
+          "id": "vulkanmod",
+          "name": "VulkanMod",
+          "version": "0.6.8+1.21.11",
+          "filename": "VulkanMod-0.6.8+1.21.11.jar",
+          "license": "LGPL-3.0-only",
+          "source": "https://modrinth.com/mod/vulkanmod/version/hWKRTXbQ",
+          "size": 20160952,
+          "mechanism": "Replaces the OpenGL renderer with Vulkan on Minecraft 1.21.11."
+        },
+        {
+          "id": "krypton",
+          "name": "Krypton",
+          "version": "0.2.10",
+          "filename": "krypton-0.2.10.jar",
+          "license": "LGPL-3.0-only",
+          "source": "https://modrinth.com/mod/krypton/version/O9LmWYR7",
+          "size": 270195,
+          "mechanism": "Reduces CPU and allocation costs in the network stack, especially when receiving chunk packets."
+        },
+        {
+          "id": "moreculling",
+          "name": "More Culling",
+          "version": "1.6.2",
+          "filename": "moreculling-fabric-1.21.11-1.6.2.jar",
+          "license": "GPL-3.0-only",
+          "source": "https://modrinth.com/mod/moreculling/version/wOzykoLV",
+          "size": 340975,
+          "mechanism": "Skips covered block faces and invisible item-frame geometry."
+        },
+        {
+          "id": "cloth-config",
+          "name": "Cloth Config API",
+          "version": "21.11.169+fabric",
+          "filename": "cloth-config-21.11.169-fabric.jar",
+          "license": "LGPL-3.0-only",
+          "source": "https://modrinth.com/mod/cloth-config/version/H5PKdRcX",
+          "size": 1149266,
+          "mechanism": "Provides the configuration API required by More Culling."
+        },
+        {
+          "id": "obe",
+          "name": "Optimized Block Entities [OBE]",
+          "version": "1.2.19",
+          "filename": "obe+1.21.11-1.2.19.jar",
+          "license": "LGPL-3.0-or-later",
+          "source": "https://modrinth.com/mod/obe/version/dR6q9B7E",
+          "size": 283028,
+          "mechanism": "Batches block-entity rendering and keeps animations on chests and shulker boxes."
+        },
+        {
+          "id": "asynclogger",
+          "name": "Async Logger",
+          "version": "2.2.3+1.21.11-fabric",
+          "filename": "asynclogger-2.2.3+1.21.11-fabric.jar",
+          "license": "LGPL-3.0-only",
+          "source": "https://modrinth.com/mod/asynclogger/version/P5wu4rZ2",
+          "size": 596178,
+          "mechanism": "Moves logging work to a background queue during bursts of messages."
+        }
+      ],
+      "backend": "vulkan",
+      "optimizations": {
+        "cubePointRanges": true,
+        "uniformPalette": false
+      },
+      "archive": {
+        "filename": "delightfully-optimized.mrpack",
+        "size": 158407,
+        "sha512": "bb2fe0876cdd3e18446fcb664229bd69ebf0b1bac450199778567f1c4121aba27a16d865d9c3fe3ce8f07c1a33c52508c271986f52d3e529ef555c2c9adf9267"
+      },
+      "downloadBytes": 28049446,
+      "managedFiles": [
+        "config/delight-optimizations.properties",
+        "config/delight-presentation.properties",
+        "config/moreculling.toml",
+        "config/obe.json",
+        "mods/MouseTweaks-fabric-mc1.21.11-2.30.jar",
+        "mods/VulkanMod-0.6.8+1.21.11.jar",
+        "mods/asynclogger-2.2.3+1.21.11-fabric.jar",
+        "mods/cloth-config-21.11.169-fabric.jar",
+        "mods/delight-optimizations-1.21.11-0.3.0-preview.2.jar",
+        "mods/dynamic-fps-3.11.6+minecraft-1.21.11-fabric.jar",
+        "mods/entityculling-fabric-1.12.3-mc1.21.11.jar",
+        "mods/fabric-api-0.141.7+1.21.11.jar",
+        "mods/ferritecore-8.2.0-fabric.jar",
+        "mods/krypton-0.2.10.jar",
+        "mods/lithium-fabric-0.21.4+mc1.21.11.jar",
+        "mods/moreculling-fabric-1.21.11-1.6.2.jar",
+        "mods/obe+1.21.11-1.2.19.jar",
+        "options.txt"
+      ]
+    }
+  ]
+}

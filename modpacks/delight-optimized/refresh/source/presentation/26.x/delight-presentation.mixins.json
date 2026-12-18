@@ -1,0 +1,12 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "org.delight.presentation.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "SwapPacing", "HudExtractor", "PlayerRenderLimit",
+    "SodiumVideoPresets",
+    "VanillaVideoPresets",
+    "SodiumAssetReload"
+  ]
+}

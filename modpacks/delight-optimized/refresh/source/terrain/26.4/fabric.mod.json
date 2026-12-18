@@ -1,0 +1,10 @@
+{
+ "schemaVersion":1,
+ "id":"delight_adaptive_culling",
+ "name":"Delight Adaptive Culling (private prototype)",
+ "version":"0.1.0-prototype.5",
+ "environment":"client",
+ "mixins":["adaptive.mixins.json"],
+ "depends":{"minecraft":"26.4","sodium":"=0.9.4+mc26.4","java":">=25","fabricloader":">=0.20.1"},
+ "breaks":{"iris":"*","nvidium":"*"}
+}

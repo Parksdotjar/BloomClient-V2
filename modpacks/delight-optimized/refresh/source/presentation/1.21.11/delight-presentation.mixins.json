@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "org.delight.presentation.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["SwapPacing", "PlayerRenderLimit", "PerformanceHud", "OffscreenTarget", "VulkanVideoPresets", "VanillaVideoPresets"]
+}

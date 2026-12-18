@@ -3183,6 +3183,18 @@ fn extract_pack_overrides(pack: &featured_packs::Archive, destination: &std::pat
 mod override_tests {
     use super::*;
     #[test]
+    fn featured_packs_update_name_keeps_custom_text_and_one_release() {
+        for name in ["Duels (NA)", "Duels (NA) (2.4.2)", "Duels (NA) (2.1.0) (2.4.2) "] {
+            assert_eq!(featured_copy_name(name, "26.4", "2.5.2"), "Duels (NA) (2.5.2)");
+        }
+        assert_eq!(featured_copy_name("Sky (26.4)", "26.4", "2.5.2"), "Sky (26.4) (2.5.2)");
+        assert_eq!(featured_copy_name("A (1.0.0) B", "26.4", "2.5.2"), "A (1.0.0) B (2.5.2)");
+        for name in ["PvP (1.21.11)", "PvP (1.21.11) (2.1.1) (2.4.0)"] {
+            assert_eq!(featured_copy_name(name, "1.21.11", "2.5.0"), "PvP (1.21.11) (2.5.0)");
+        }
+    }
+
+    #[test]
     fn generic_overrides_respect_downloads_and_shared_budget() {
         use std::io::Write;
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
@@ -3288,6 +3300,20 @@ fn import_fabric_pack(
     import_pack_with_source(app,state,pack,icon,previous,parent,legacy_share,None)
 }
 
+// Each update creates a new copy. Older launchers could stack generated suffixes.
+fn featured_copy_name(previous: &str, game: &str, release: &str) -> String {
+    let mut name = previous.trim_end();
+    while let Some((prefix, suffix)) = name.strip_suffix(')').and_then(|s| s.rsplit_once(" (")) {
+        if suffix == game { break; }
+        let Ok(version) = semver::Version::parse(suffix) else { break };
+        if prefix.trim().is_empty() || !version.pre.is_empty() || !version.build.is_empty() {
+            break;
+        }
+        name = prefix.trim_end();
+    }
+    format!("{name} ({release})")
+}
+
 fn import_pack_with_source(
     app: tauri::AppHandle, state: &LauncherState, pack: featured_packs::Archive, icon: Option<String>,
     previous: Option<InstanceConfig>, parent: Option<std::path::PathBuf>, legacy_share: bool,
@@ -3364,8 +3390,8 @@ fn import_pack_with_source(
         visible: true,
         shortcut: false,
     };
-    if let Some(old) = &previous {
-        config.name = format!("{} ({})", old.name, index["versionId"].as_str().unwrap_or_default());
+    if let (Some(old), Some(release)) = (&previous, &config.featured_pack) {
+        config.name = featured_copy_name(&old.name, &old.version, &release.version);
         config.memory = old.memory;
         config.java = old.java.clone();
         config.jvm_arguments = old.jvm_arguments.clone();
@@ -5048,6 +5074,7 @@ async fn launch_minecraft(
                 .position(|arg| version.main_class.as_deref() == Some(arg.as_str()))
                 .ok_or("Minecraft launch metadata did not include a main class.")?;
             let mut args = command.args;
+            featured_packs::append_graphics_backend(&config, &mut args);
             let quick_play = portal::supports_quick_play(&version);
             if let Some(target) = &portal_target {
                 if !quick_play { return Err("This Minecraft version does not support direct play. Open the instance to play normally.".into()); }

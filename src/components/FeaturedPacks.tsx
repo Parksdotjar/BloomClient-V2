@@ -2,9 +2,9 @@ import { Select } from "../main";
 import { CaretRightIcon as ChevronRight, DownloadIcon as Download, ArrowSquareOutIcon as ExternalLink, CircleNotchIcon as LoaderCircle } from "../launcher-icons";
 import { useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import pack263 from "../../modpacks/delight-optimized/catalog.json";
-import pack264 from "../../modpacks/delight-optimized/26.4/catalog.json";
-import legacy from "../../modpacks/delight-optimized/1.21.11/catalog.json";
+import pack263 from "../../modpacks/delight-optimized/refresh/26.3/catalog.json";
+import pack264 from "../../modpacks/delight-optimized/refresh/26.4/catalog.json";
+import legacy from "../../modpacks/delight-optimized/refresh/1.21.11/catalog.json";
 import { formatBytes } from "../services/format-bytes";
 import { userError } from "../services/user-error";
 
@@ -103,7 +103,7 @@ export function FeaturedPackReview({ edition, onChoose, renderer, error, ...acti
       <div><dt>Minecraft</dt><dd>Java Edition {edition.minecraft}</dd></div>
       <div><dt>Fabric Loader</dt><dd>{edition.loader}</dd></div>
       <div><dt>Java</dt><dd>{edition.java}</dd></div>
-      <div><dt>Graphics</dt><dd>{edition.minecraft === "1.21.11" ? "OpenGL" : edition.backend === "default" ? "Minecraft’s default backend" : edition.summary}</dd></div>
+      <div><dt>Graphics</dt><dd>{edition.backend === "vulkan" ? edition.summary : "Minecraft’s default backend"}</dd></div>
       <div><dt>Chunk distances</dt><dd>{edition.defaults.renderDistance} render · {edition.defaults.simulationDistance} simulation</dd></div>
       <div><dt>Delight features</dt><dd>{edition.optimizations.cubePointRanges ? "Voxel coordinate cache on by default"
         : edition.optimizations.uniformPalette ? "Uniform palettes managed by Lithium" : "Off by default · opt-in"}</dd></div>

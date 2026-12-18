@@ -29,69 +29,229 @@ impl Edition {
     }
 }
 
-const BUNDLED_PACK: &[u8] =
-    include_bytes!("../../modpacks/delight-optimized/archives/delightfully-optimized.mrpack");
+// Catalog installs select by game. Repairs and byte-identical disk imports
+// must still resolve to the exact release originally installed.
+pub(super) struct Bundle {
+    game: &'static str,
+    version: &'static str,
+    bytes: &'static [u8],
+    #[cfg(test)]
+    catalog: &'static [u8],
+}
 
-const PACK_264: &[u8] = include_bytes!("../../modpacks/delight-optimized/26.4/archives/delightfully-optimized.mrpack");
-const PACK_12111: &[u8] = include_bytes!("../../modpacks/delight-optimized/1.21.11/delightfully-optimized.mrpack");
+const CURRENT: &[Bundle] = &[
+    Bundle {
+        game: "26.3",
+        version: "2.6.1",
+        bytes: include_bytes!("../../modpacks/delight-optimized/refresh/26.3/delightfully-optimized.mrpack"),
+        #[cfg(test)]
+        catalog: include_bytes!("../../modpacks/delight-optimized/refresh/26.3/catalog.json"),
+    },
+    Bundle {
+        game: "26.4",
+        version: "2.6.2",
+        bytes: include_bytes!("../../modpacks/delight-optimized/refresh/26.4/delightfully-optimized.mrpack"),
+        #[cfg(test)]
+        catalog: include_bytes!("../../modpacks/delight-optimized/refresh/26.4/catalog.json"),
+    },
+    Bundle {
+        game: "1.21.11",
+        version: "2.6.0",
+        bytes: include_bytes!("../../modpacks/delight-optimized/refresh/1.21.11/delightfully-optimized.mrpack"),
+        #[cfg(test)]
+        catalog: include_bytes!("../../modpacks/delight-optimized/refresh/1.21.11/catalog.json"),
+    },
+];
+
+const ARCHIVED: &[Bundle] = &[
+    Bundle {
+        game: "26.3",
+        version: "2.5.1",
+        bytes: include_bytes!("../../modpacks/delight-optimized/refresh/26.3/2.5.1/delightfully-optimized.mrpack"),
+        #[cfg(test)]
+        catalog: include_bytes!("../../modpacks/delight-optimized/refresh/26.3/2.5.1/catalog.json"),
+    },
+    Bundle {
+        game: "26.4",
+        version: "2.5.2",
+        bytes: include_bytes!("../../modpacks/delight-optimized/refresh/26.4/2.5.2/delightfully-optimized.mrpack"),
+        #[cfg(test)]
+        catalog: include_bytes!("../../modpacks/delight-optimized/refresh/26.4/2.5.2/catalog.json"),
+    },
+    Bundle {
+        game: "1.21.11",
+        version: "2.5.0",
+        bytes: include_bytes!("../../modpacks/delight-optimized/refresh/1.21.11/2.5.0/delightfully-optimized.mrpack"),
+        #[cfg(test)]
+        catalog: include_bytes!("../../modpacks/delight-optimized/refresh/1.21.11/2.5.0/catalog.json"),
+    },
+    Bundle {
+        game: "26.3",
+        version: "2.4.1",
+        bytes: include_bytes!("../../modpacks/delight-optimized/refresh/26.3/2.4.1/delightfully-optimized.mrpack"),
+        #[cfg(test)]
+        catalog: include_bytes!("../../modpacks/delight-optimized/refresh/26.3/2.4.1/catalog.json"),
+    },
+    Bundle {
+        game: "26.4",
+        version: "2.4.2",
+        bytes: include_bytes!("../../modpacks/delight-optimized/refresh/26.4/2.4.2/delightfully-optimized.mrpack"),
+        #[cfg(test)]
+        catalog: include_bytes!("../../modpacks/delight-optimized/refresh/26.4/2.4.2/catalog.json"),
+    },
+    Bundle {
+        game: "1.21.11",
+        version: "2.4.0",
+        bytes: include_bytes!("../../modpacks/delight-optimized/refresh/1.21.11/2.4.0/delightfully-optimized.mrpack"),
+        #[cfg(test)]
+        catalog: include_bytes!("../../modpacks/delight-optimized/refresh/1.21.11/2.4.0/catalog.json"),
+    },
+    Bundle {
+        game: "26.3",
+        version: "2.3.1",
+        bytes: include_bytes!("../../modpacks/delight-optimized/refresh/26.3/2.3.1/delightfully-optimized.mrpack"),
+        #[cfg(test)]
+        catalog: include_bytes!("../../modpacks/delight-optimized/refresh/26.3/2.3.1/catalog.json"),
+    },
+    Bundle {
+        game: "26.4",
+        version: "2.3.2",
+        bytes: include_bytes!("../../modpacks/delight-optimized/refresh/26.4/2.3.2/delightfully-optimized.mrpack"),
+        #[cfg(test)]
+        catalog: include_bytes!("../../modpacks/delight-optimized/refresh/26.4/2.3.2/catalog.json"),
+    },
+    Bundle {
+        game: "1.21.11",
+        version: "2.3.0",
+        bytes: include_bytes!("../../modpacks/delight-optimized/refresh/1.21.11/2.3.0/delightfully-optimized.mrpack"),
+        #[cfg(test)]
+        catalog: include_bytes!("../../modpacks/delight-optimized/refresh/1.21.11/2.3.0/catalog.json"),
+    },
+    Bundle {
+        game: "26.3",
+        version: "2.2.0",
+        bytes: include_bytes!("../../modpacks/delight-optimized/refresh/26.3/2.2.0/delightfully-optimized.mrpack"),
+        #[cfg(test)]
+        catalog: include_bytes!("../../modpacks/delight-optimized/refresh/26.3/2.2.0/catalog.json"),
+    },
+    Bundle {
+        game: "26.4",
+        version: "2.2.1",
+        bytes: include_bytes!("../../modpacks/delight-optimized/refresh/26.4/2.2.1/delightfully-optimized.mrpack"),
+        #[cfg(test)]
+        catalog: include_bytes!("../../modpacks/delight-optimized/refresh/26.4/2.2.1/catalog.json"),
+    },
+    Bundle {
+        game: "1.21.11",
+        version: "2.2.3",
+        bytes: include_bytes!("../../modpacks/delight-optimized/refresh/1.21.11/2.2.3/delightfully-optimized.mrpack"),
+        #[cfg(test)]
+        catalog: include_bytes!("../../modpacks/delight-optimized/refresh/1.21.11/2.2.3/catalog.json"),
+    },
+    Bundle {
+        game: "1.21.11",
+        version: "2.2.2",
+        bytes: include_bytes!("../../modpacks/delight-optimized/refresh/1.21.11/2.2.2/delightfully-optimized.mrpack"),
+        #[cfg(test)]
+        catalog: include_bytes!("../../modpacks/delight-optimized/refresh/1.21.11/2.2.2/catalog.json"),
+    },
+    Bundle {
+        game: "26.3",
+        version: "2.0.0",
+        bytes: include_bytes!("../../modpacks/delight-optimized/archives/delightfully-optimized.mrpack"),
+        #[cfg(test)]
+        catalog: include_bytes!("../../modpacks/delight-optimized/catalog.json"),
+    },
+    Bundle {
+        game: "26.4",
+        version: "2.1.0",
+        bytes: include_bytes!("../../modpacks/delight-optimized/26.4/archives/delightfully-optimized.mrpack"),
+        #[cfg(test)]
+        catalog: include_bytes!("../../modpacks/delight-optimized/26.4/catalog.json"),
+    },
+    Bundle {
+        game: "1.21.11",
+        version: "2.1.1",
+        bytes: include_bytes!("../../modpacks/delight-optimized/1.21.11/delightfully-optimized.mrpack"),
+        #[cfg(test)]
+        catalog: include_bytes!("../../modpacks/delight-optimized/1.21.11/catalog.json"),
+    },
+];
 
 pub(super) trait ArchiveReader: Read + Seek {}
 impl<T: Read + Seek> ArchiveReader for T {}
 pub(super) enum Archive {
     File(PathBuf),
-    Bundled(Edition),
-    Optimized264,
-    Optimized12111,
+    Bundled(&'static Bundle),
 }
 
 impl Archive {
     pub(super) fn edition(&self) -> Option<Edition> {
         match self {
             Self::File(_) => None,
-            Self::Bundled(id) => Some(*id),
-            Self::Optimized264 | Self::Optimized12111 => Some(Edition::DelightfullyOptimized),
+            Self::Bundled(_) => Some(Edition::DelightfullyOptimized),
         }
     }
 
-    fn for_release(edition: Edition, version: &str) -> Self {
-        match (edition, version) {
-            (Edition::DelightfullyOptimized, "2.1.0") => Self::Optimized264,
-            (Edition::DelightfullyOptimized, "2.1.1") => Self::Optimized12111,
-            _ => Self::Bundled(edition),
+    fn current(game: &str) -> Result<Self, String> {
+        CURRENT.iter()
+            .find(|bundle| bundle.game == game)
+            .map(Self::Bundled)
+            .ok_or_else(|| "Choose a supported Delight pack version.".into())
+    }
+
+    fn for_release(edition: Edition, version: &str) -> Result<Self, String> {
+        if edition != Edition::DelightfullyOptimized {
+            return Err("This older pack needs its original archive for repair.".into());
         }
+        CURRENT.iter()
+            .chain(ARCHIVED)
+            .find(|bundle| bundle.version == version)
+            .map(Self::Bundled)
+            .ok_or_else(|| "This release needs its original archive for repair.".into())
     }
 
     pub(super) fn from_path(path: PathBuf) -> Self {
         // An identical downloaded copy gets the same launch policy as a catalog install.
         if let Ok(size) = fs::metadata(&path).map(|m| m.len()) {
-            for (expected, pack) in [
-                (BUNDLED_PACK, Self::Bundled(Edition::DelightfullyOptimized)),
-                (PACK_264, Self::Optimized264),
-                (PACK_12111, Self::Optimized12111),
-            ] {
-                if size != expected.len() as u64 { continue; }
-                let mut bytes = Vec::with_capacity(expected.len());
+            for bundle in CURRENT.iter().chain(ARCHIVED) {
+                if size != bundle.bytes.len() as u64 {
+                    continue;
+                }
+                let mut bytes = Vec::with_capacity(bundle.bytes.len());
                 if fs::File::open(&path)
                     .and_then(|f| f.take(size + 1).read_to_end(&mut bytes))
-                    .is_ok() && bytes == expected
+                    .is_ok()
+                    && bytes == bundle.bytes
                 {
-                    return pack;
+                    return Self::Bundled(bundle);
                 }
             }
         }
         Self::File(path)
     }
+
     pub(super) fn open(&self) -> Result<zip::ZipArchive<Box<dyn ArchiveReader>>, String> {
         let reader: Box<dyn ArchiveReader> = match self {
             Self::File(path) => Box::new(fs::File::open(path).map_err(|e| e.to_string())?),
-            Self::Bundled(Edition::DelightfullyOptimized) => Box::new(Cursor::new(BUNDLED_PACK)),
-            Self::Optimized264 => Box::new(Cursor::new(PACK_264)),
-            Self::Optimized12111 => Box::new(Cursor::new(PACK_12111)),
-            Self::Bundled(_) => {
-                return Err("This older pack needs its original archive for repair.".into())
-            }
+            Self::Bundled(bundle) => Box::new(Cursor::new(bundle.bytes)),
         };
         crate::open_pack_zip(reader)
+    }
+
+    fn copy_embedded_mod(
+        &self,
+        file: &PlayerFile,
+        output: impl std::io::Write,
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
+        let mut archive = self.open()?;
+        let mut path = format!("client-overrides/mods/{}", file.file_name);
+        if !archive.file_names().any(|name| name == path) {
+            path = format!("overrides/mods/{}", file.file_name);
+        }
+        let entry = archive.by_name(&path).map_err(|e| e.to_string())?;
+        crate::workspace_install::verified_copy(entry, output, file, cancel)
     }
 }
 
@@ -155,7 +315,7 @@ impl Release {
                     .into(),
             });
         }
-        let mut archive = Archive::for_release(edition, &version).open()?;
+        let mut archive = Archive::for_release(edition, &version)?.open()?;
         for i in 0..archive.len() {
             let member = archive.by_index(i).map_err(|e| e.to_string())?;
             let Some(path) = member
@@ -239,6 +399,22 @@ impl Release {
     }
 }
 
+// 1.21.11 relies on VulkanMod. Only these native Vulkan releases accept
+// Minecraft's backend flag, even when a player carries over their old options.
+pub(super) fn append_graphics_backend(config: &crate::InstanceConfig, args: &mut Vec<String>) {
+    let Some(pack) = &config.featured_pack else {
+        return;
+    };
+    if pack.edition == Edition::DelightfullyOptimized
+        && matches!(
+            (config.version.as_str(), pack.version.as_str()),
+            ("26.3", "2.2.0" | "2.3.1" | "2.4.1" | "2.5.1" | "2.6.1") | ("26.4", "2.2.1" | "2.3.2" | "2.4.2" | "2.5.2" | "2.6.2")
+        )
+    {
+        args.extend(["--graphicsBackend".to_string(), "VULKAN".to_string()]);
+    }
+}
+
 pub(super) fn before_play(config: &crate::InstanceConfig) -> Result<(), String> {
     let Some(pack) = &config.featured_pack else {
         return Ok(());
@@ -254,10 +430,13 @@ pub(super) fn repair(config: &crate::InstanceConfig, cancel: &AtomicBool) -> Res
     if pack.verify_mods(game).is_ok() {
         return Ok(());
     }
-    let source = Archive::for_release(pack.edition, &pack.version);
-    let (index, _, _, _) = crate::read_fabric_pack_index(&source)?;
+    let source = Archive::for_release(pack.edition, &pack.version)?;
+    let (index, _, game_version, _) = crate::read_fabric_pack_index(&source)?;
     let trusted = Release::from_archive(pack.edition, &index)?;
-    if trusted.version != pack.version || trusted.managed_hashes() != pack.managed_hashes() {
+    if game_version != config.version
+        || trusted.version != pack.version
+        || trusted.managed_hashes() != pack.managed_hashes()
+    {
         return Err("This build carries a different curated release. Restore the original archive or install an updated copy.".into());
     }
     let folder = game.join("mods");
@@ -309,11 +488,7 @@ pub(super) fn repair(config: &crate::InstanceConfig, cancel: &AtomicBool) -> Res
         if file.download_url.is_some() {
             crate::workspace_install::download_verified_modrinth(&client, dst, file, cancel)?;
         } else {
-            let mut archive = source.open()?;
-            let entry = archive
-                .by_name(&format!("client-overrides/mods/{}", file.file_name))
-                .map_err(|e| e.to_string())?;
-            crate::workspace_install::verified_copy(entry, dst, file, cancel)?;
+            source.copy_embedded_mod(file, dst, cancel)?;
         }
     }
     if cancel.load(Ordering::SeqCst) {
@@ -588,12 +763,7 @@ pub(crate) async fn import_featured_modpack(
         })
         .transpose()?;
     let game = minecraft_version.as_deref().unwrap_or("26.3");
-    let archive = match game {
-        "26.3" => Archive::Bundled(edition),
-        "26.4" => Archive::Optimized264,
-        "1.21.11" => Archive::Optimized12111,
-        _ => return Err("Choose a supported Delight pack version.".into()),
-    };
+    let archive = Archive::current(game)?;
     let parent = if let Some(old) = &previous {
         if old.version != game {
             return Err("Install a different Minecraft version as a separate instance.".into());
@@ -651,49 +821,104 @@ mod tests {
 
     #[test]
     fn archives_match_catalog_and_identical_disk_imports_use_curated_policy() {
-        let catalog: serde_json::Value = serde_json::from_slice(include_bytes!(
-            "../../modpacks/delight-optimized/catalog.json"
-        ))
-        .unwrap();
         let fixture = Fixture::new();
         let disk = fixture.0.join("renamed.mrpack");
-        for edition in [Edition::DelightfullyOptimized] {
-            fs::write(&disk, BUNDLED_PACK).unwrap();
-            assert!(
-                matches!(Archive::from_path(disk.clone()), Archive::Bundled(id) if id == edition)
+        let edition = Edition::DelightfullyOptimized;
+        for bundle in CURRENT.iter().chain(ARCHIVED) {
+            let catalog: serde_json::Value = serde_json::from_slice(bundle.catalog).unwrap();
+            let data = &catalog["editions"][0];
+            assert_eq!(data["id"], edition.slug());
+            assert_eq!(catalog["minecraft"], bundle.game);
+            assert_eq!(catalog["version"], bundle.version);
+            assert_eq!(
+                format!("{:x}", Sha512::digest(bundle.bytes)),
+                data["archive"]["sha512"].as_str().unwrap()
             );
-            let data = catalog["editions"]
+
+            fs::write(&disk, bundle.bytes).unwrap();
+            let imported = Archive::from_path(disk.clone());
+            assert_eq!(imported.edition(), Some(edition));
+            let (index, name, game, loader) = crate::read_fabric_pack_index(&imported).unwrap();
+            assert_eq!(name, data["name"]);
+            assert_eq!(game, bundle.game);
+            assert_eq!(loader, catalog["loader"]);
+            let release = Release::from_archive(edition, &index).unwrap();
+            assert_eq!(release.version, bundle.version);
+            assert_eq!(release.mods.len(), data["mods"].as_array().unwrap().len());
+            let mut managed = data["managedFiles"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .find(|e| e["id"] == edition.slug())
-                .unwrap();
+                .map(|v| v.as_str().unwrap())
+                .collect::<Vec<_>>();
+            managed.sort_unstable();
             assert_eq!(
-                format!("{:x}", Sha512::digest(BUNDLED_PACK)),
-                data["archive"]["sha512"].as_str().unwrap()
+                release.managed_hashes().keys().map(String::as_str).collect::<Vec<_>>(),
+                managed
             );
-            let pack = Archive::Bundled(edition);
-            let (index, name, game, loader) = crate::read_fabric_pack_index(&pack).unwrap();
-            assert_eq!(name, data["name"]);
-            assert_eq!(game, "26.3");
-            assert_eq!(loader, "0.20.1");
-            let release = Release::from_archive(edition, &index).unwrap();
-            assert_eq!(release.version, catalog["version"]);
-            assert_eq!(release.mods.len(), data["mods"].as_array().unwrap().len());
-            assert_eq!(
-                release.managed_hashes().keys().collect::<Vec<_>>(),
-                data["managedFiles"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|v| v.as_str().unwrap())
-                    .collect::<Vec<_>>()
-            );
-            let mut altered = BUNDLED_PACK.to_vec();
+
+            let mut altered = bundle.bytes.to_vec();
             altered[0] ^= 1;
             fs::write(&disk, altered).unwrap();
             assert!(matches!(Archive::from_path(disk.clone()), Archive::File(_)));
         }
+    }
+
+    #[test]
+    fn current_packs_upgrade_archived_versions_without_reusing_release_ids() {
+        let mut pins = std::collections::HashSet::new();
+        for bundle in CURRENT.iter().chain(ARCHIVED) {
+            // Repair looks up packs by release alone, across all game versions.
+            assert!(pins.insert(bundle.version), "Duplicate pack {}", bundle.version);
+            let version = semver::Version::parse(bundle.version).unwrap();
+            assert!(version.pre.is_empty() && version.build.is_empty());
+            let mut matches = CURRENT.iter().filter(|current| current.game == bundle.game);
+            let current = matches.next().unwrap();
+            assert!(matches.next().is_none());
+            if current.version != bundle.version {
+                assert!(semver::Version::parse(current.version).unwrap() > version);
+            }
+        }
+    }
+
+    #[test]
+    fn catalog_installs_use_current_releases_and_repairs_use_exact_pins() {
+        let edition = Edition::DelightfullyOptimized;
+        let cancel = AtomicBool::new(false);
+        for bundle in CURRENT {
+            let pack = Archive::current(bundle.game).unwrap();
+            let (index, _, game, _) = crate::read_fabric_pack_index(&pack).unwrap();
+            assert_eq!(game, bundle.game);
+            assert_eq!(index["versionId"], bundle.version);
+        }
+        for bundle in CURRENT.iter().chain(ARCHIVED) {
+            let source = Archive::for_release(edition, bundle.version).unwrap();
+            let (mut index, _, game, _) = crate::read_fabric_pack_index(&source).unwrap();
+            assert_eq!(game, bundle.game);
+            assert_eq!(index["versionId"], bundle.version);
+
+            // Exercise every first-party jar and config without network downloads.
+            index["files"] = serde_json::json!([]);
+            let release = Release::from_archive(edition, &index).unwrap();
+            let fixture = Fixture::new();
+            crate::extract_pack_overrides(&source, &fixture.0).unwrap();
+            release.verify_install(&fixture.0).unwrap();
+            assert!(release.defaults.keys().any(|path| path.starts_with("config/")));
+            assert!(!release.mods.is_empty());
+            for file in &release.mods {
+                assert_eq!(file.source, "delight");
+                fs::remove_file(fixture.0.join("mods").join(&file.file_name)).unwrap();
+            }
+            assert!(release.verify_mods(&fixture.0).is_err());
+            for file in &release.mods {
+                let output = fs::File::create_new(fixture.0.join("mods").join(&file.file_name)).unwrap();
+                source.copy_embedded_mod(file, output, &cancel).unwrap();
+            }
+            release.verify_install(&fixture.0).unwrap();
+        }
+        assert!(Archive::current("unknown").is_err());
+        assert!(Archive::for_release(edition, "2.9.9").is_err());
+        assert!(Archive::for_release(Edition::Nvidia, "2.2.0").is_err());
     }
 
     #[test]
@@ -717,6 +942,39 @@ mod tests {
     }
 
     #[test]
+    fn only_new_native_vulkan_releases_request_the_game_backend() {
+        let fixture = Fixture::new();
+        let mut release = Release {
+            edition: Edition::DelightfullyOptimized,
+            version: String::new(),
+            mods: Vec::new(),
+            defaults: BTreeMap::new(),
+        };
+        for bundle in CURRENT.iter().chain(ARCHIVED) {
+            release.version = bundle.version.into();
+            let mut config = example_config(&fixture.0, &release);
+            config.version = bundle.game.into();
+            let mut args = vec!["main".to_owned()];
+            append_graphics_backend(&config, &mut args);
+            if matches!(bundle.version, "2.2.0" | "2.2.1" | "2.3.1" | "2.3.2" | "2.4.1" | "2.4.2" | "2.5.1" | "2.5.2" | "2.6.1" | "2.6.2") {
+                assert_eq!(args, ["main", "--graphicsBackend", "VULKAN"]);
+            } else {
+                assert_eq!(args, ["main"]);
+            }
+        }
+        release.version = "2.2.1".into();
+        let mut config = example_config(&fixture.0, &release);
+        let mut args = Vec::new();
+        append_graphics_backend(&config, &mut args);
+        config.version = "26.4".into();
+        config.featured_pack.as_mut().unwrap().edition = Edition::Nvidia;
+        append_graphics_backend(&config, &mut args);
+        config.featured_pack = None;
+        append_graphics_backend(&config, &mut args);
+        assert!(args.is_empty());
+    }
+
+    #[test]
     fn personal_files_never_transfer_instance_authority() {
         let f = Fixture::new();
         let old = f.0.join("old");
@@ -731,11 +989,44 @@ mod tests {
     }
 
     #[test]
+    fn vulkan_update_keeps_custom_options_and_only_the_new_optimization_jar() {
+        let fixture = Fixture::new();
+        let old = fixture.0.join("previous");
+        let new = fixture.0.join("updated");
+        let edition = Edition::DelightfullyOptimized;
+        let extract = |source: Archive, dir: &Path| {
+            let (mut index, _, game, _) = crate::read_fabric_pack_index(&source).unwrap();
+            assert_eq!(game, "1.21.11");
+            index["files"] = serde_json::json!([]);
+            let release = Release::from_archive(edition, &index).unwrap();
+            crate::extract_pack_overrides(&source, dir).unwrap();
+            release.verify_install(dir).unwrap();
+            release
+        };
+        let previous = extract(Archive::for_release(edition, "2.2.2").unwrap(), &old);
+        let next = extract(Archive::current("1.21.11").unwrap(), &new);
+        let mut config = example_config(&old, &previous);
+        config.version = "1.21.11".into();
+        let backup = "config/delight-quality-restore.json";
+        fs::write(old.join(backup), b"original settings").unwrap();
+        fs::write(old.join("options.txt"), b"custom controls").unwrap();
+        carry_over(&config, &next, &new, &AtomicBool::new(false)).unwrap();
+        for dir in [&old, &new] {
+            assert_eq!(fs::read(dir.join(backup)).unwrap(), b"original settings");
+            assert_eq!(fs::read(dir.join("options.txt")).unwrap(), b"custom controls");
+        }
+        previous.verify_mods(&old).unwrap();
+        next.verify_mods(&new).unwrap();
+        assert!(!new.join("mods").join(&previous.mods[0].file_name).exists());
+        assert!(!old.join("mods").join(&next.mods[0].file_name).exists());
+    }
+
+    #[test]
     fn verified_install_and_updates_preserve_personal_files_and_detect_conflicts() {
         let fixture = Fixture::new();
         let old = fixture.0.join("old");
         let staged = fixture.0.join("new");
-        let pack = Archive::Bundled(Edition::DelightfullyOptimized);
+        let pack = Archive::for_release(Edition::DelightfullyOptimized, "2.0.0").unwrap();
         crate::extract_pack_overrides(&pack, &old).unwrap();
         crate::extract_pack_overrides(&pack, &staged).unwrap();
         let (mut index, _, _, _) = crate::read_fabric_pack_index(&pack).unwrap();
@@ -823,7 +1114,7 @@ mod tests {
         let fixture = Fixture::new();
         let source = fixture.0.join("previous");
         let staging = fixture.0.join("staging");
-        let archive = Archive::Bundled(Edition::DelightfullyOptimized);
+        let archive = Archive::for_release(Edition::DelightfullyOptimized, "2.0.0").unwrap();
         crate::extract_pack_overrides(&archive, &source).unwrap();
         crate::extract_pack_overrides(&archive, &staging).unwrap();
         let (mut index, ..) = crate::read_fabric_pack_index(&archive).unwrap();
