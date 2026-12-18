@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { rustKey, cosmeticsKey } from '../scripts/ci/keys.mjs';
+import { verifyOutputs } from '../scripts/ci/prepare-rust.mjs';
 import { names, copyVerified } from '../scripts/ci/cosmetics.mjs';
 
 test('release version reuse is restricted to matching compiler, flags, dependency graph and checksums', () => {
@@ -51,4 +52,20 @@ test('a corrupt, missing or unreviewed JAR cannot install partially or bless its
     for(const file of names) assert.equal(readFileSync(join(dest,file),'utf8'),file);
     assert.equal(readFileSync(join(dest,names[0].replace('.jar','.sha256')),'utf8'),pins[names[0]]);
   } finally { rmSync(temp,{recursive:true,force:true}); }
+});
+
+test('both Cargo layouts keep dependencies and reject leftover launcher units', () => {
+  for (const legacy of [true, false]) {
+    const root = mkdtempSync(join(tmpdir(), 'delight-cargo-'));
+    try {
+      const lib = legacy ? 'deps' : 'build/tauri/hash/out';
+      const app = legacy ? '.fingerprint/bloomclient-abc' : 'build/bloomclient/hash/out';
+      for (const dir of [lib, app, 'build']) mkdirSync(join(root, dir), {recursive:true});
+      assert.throws(() => verifyOutputs(root), /Missing compiled/);
+      writeFileSync(join(root, lib, 'libtauri.rlib'), 'dependency');
+      verifyOutputs(root);
+      writeFileSync(join(root, app, 'anything'), 'launcher');
+      assert.throws(() => verifyOutputs(root), /application output/);
+    } finally { rmSync(root,{ recursive:true, force:true }); }
+  }
 });
