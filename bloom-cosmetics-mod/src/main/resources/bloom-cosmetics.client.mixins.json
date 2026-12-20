@@ -5,6 +5,8 @@
   "client": [
     "AbstractClientPlayerEntityMixin",
     "CapeLayerMixin",
+    "ElytraLayerMixin",
+    "HelmetLayerMixin",
     "TweaksPickupMixin",
     "TweaksContainerMixin",
     "TweaksInputMixin",

@@ -20,6 +20,7 @@ export type PlayerPreviewProps = {
   animation?: CapeAnimation | null;
   model?: Gear;
   additional?: Gear;
+  third?: Gear;
 };
 
 export function DelightPlayerPreview(props: PlayerPreviewProps) {
@@ -37,6 +38,7 @@ function PlayerCanvas(props: PlayerPreviewProps) {
     motion = true,
     model,
     additional,
+    third,
     texture,
     animation,
   } = props;
@@ -114,6 +116,7 @@ function PlayerCanvas(props: PlayerPreviewProps) {
     const gear: CosmeticSelection[] = [];
     if (selected.model) gear.push({ kind: "model", ...selected.model });
     if (selected.additional) gear.push({ kind: "model", ...selected.additional });
+    if (selected.third) gear.push({ kind: "model", ...selected.third });
     if (selected.texture) gear.push({ kind: "cloak", texture: selected.texture, animation: selected.animation });
     setAssetState("loading");
     viewer.setVisible(true);
@@ -122,6 +125,7 @@ function PlayerCanvas(props: PlayerPreviewProps) {
       .then(() => {
         if (!live) return;
         if (current.current.model) viewer.setColors(0, current.current.model.colors);
+        if (current.current.third) viewer.setColors(2, current.current.third.colors);
         if (current.current.additional) viewer.setColors(1, current.current.additional.colors);
         setAssetState("ready");
       })
@@ -136,6 +140,8 @@ function PlayerCanvas(props: PlayerPreviewProps) {
   }, [
     model?.item.id,
     model?.item.revision,
+    third?.item.id,
+    third?.item.revision,
     additional?.item.id,
     additional?.item.revision,
     texture,
@@ -150,8 +156,9 @@ function PlayerCanvas(props: PlayerPreviewProps) {
   ]);
   useEffect(() => {
     if (model) target.current?.setColors(0, model.colors);
+    if (third) target.current?.setColors(2, third.colors);
     if (additional) target.current?.setColors(1, additional.colors);
-  }, [model?.colors, additional?.colors]);
+  }, [model?.colors, additional?.colors, third?.colors]);
 
   const failed = graphicsFailed || assetState === "error";
   const label = model
@@ -159,7 +166,7 @@ function PlayerCanvas(props: PlayerPreviewProps) {
       ? "Live hat preview"
       : model.item.slot === "back"
         ? "Live back cosmetic preview"
-        : "Live wing preview"
+        : model.item.slot === "buddy" ? "Live shoulder buddy preview" : "Live wing preview"
     : "Drag to rotate, scroll to zoom";
   const surface = (
     <div

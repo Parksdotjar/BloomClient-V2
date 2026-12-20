@@ -32,25 +32,29 @@ import net.minecraft.client.renderer.texture.OverlayTexture;
 
 //? if <26.1 {
 final class DelightWingLayer extends FeatureRenderer<PlayerEntityRenderState, PlayerEntityModel> {
+    private final DelightWings source;
     private final boolean hat;
-    DelightWingLayer(FeatureRendererContext<PlayerEntityRenderState, PlayerEntityModel> context, boolean hat) {
+    private final java.util.Map<Object, HatBounce> motion = new java.util.WeakHashMap<>();
+    DelightWingLayer(FeatureRendererContext<PlayerEntityRenderState, PlayerEntityModel> context, DelightWings source) {
         super(context);
-        this.hat = hat;
+        this.source = source;
+        this.hat = source == DelightWings.hats();
     }
 
     @SuppressWarnings("unchecked")
     static void register() {
         LivingEntityFeatureRendererRegistrationCallback.EVENT.register((entityType, renderer, helper, context) -> {
             if (renderer instanceof PlayerEntityRenderer player) {
-                helper.register(new DelightWingLayer(player, false));
-                helper.register(new DelightWingLayer(player, true));
+                helper.register(new DelightWingLayer(player, DelightWings.get()));
+                helper.register(new DelightWingLayer(player, DelightWings.hats()));
+                helper.register(new DelightWingLayer(player, DelightWings.buddies()));
             }
         });
     }
 
     @Override
     public void render(MatrixStack matrices, OrderedRenderCommandQueue queue, int light, PlayerEntityRenderState state, float limbAngle, float limbDistance) {
-        DelightWings.Equipped asset = equipped(state.id, hat);
+        DelightWings.Equipped asset = equipped(state.id, source);
         if (asset == null) return;
         matrices.push();
         try {
@@ -61,39 +65,44 @@ final class DelightWingLayer extends FeatureRenderer<PlayerEntityRenderState, Pl
             else matrices.translate(0, -5, -2);
             long milliseconds = System.nanoTime() / 1_000_000L;
             var animated = asset.model().pose(milliseconds);
+            var bounce = asset.reactive() ? bounce(motion, state.id, state.age) : HatBounce.Motion.REST;
             for (var batch : asset.model().batches()) {
                 var texture = asset.textures().get(batch.texture());
                 if (texture == null) continue;
-                var transform = animated[batch.matrix()];
+                var transform = displaced(animated[batch.matrix()], batch.bounce(), bounce);
                 int tint = (asset.model().defaults() != null && batch.color() != null && !"fixed".equals(batch.tint())) ? batch.accentColor(asset.colors(), asset.model().defaults(), milliseconds) : 0xff000000 | batch.rgb(asset.colors());
                 queue.submitCustom(matrices, RenderLayers.entityCutoutNoCull(texture), (entry, consumer) ->
                     emit(batch.vertices(), transform, (point, normal, u, v) ->
                         consumer.vertex(entry, point.x, point.y, point.z).color(tint)
-                            .texture(u, v).overlay(OverlayTexture.DEFAULT_UV).light(light)
+                            .texture(u, v).overlay(OverlayTexture.DEFAULT_UV).light(batch.packedLight(light))
                             .normal(entry, normal.x, normal.y, normal.z)));
             }
         } finally { matrices.pop(); }
     }
 //?} else {
 /*final class DelightWingLayer extends RenderLayer<AvatarRenderState, PlayerModel> {
+    private final DelightWings source;
     private final boolean hat;
-    DelightWingLayer(RenderLayerParent<AvatarRenderState, PlayerModel> context, boolean hat) {
+    private final java.util.Map<Object, HatBounce> motion = new java.util.WeakHashMap<>();
+    DelightWingLayer(RenderLayerParent<AvatarRenderState, PlayerModel> context, DelightWings source) {
         super(context);
-        this.hat = hat;
+        this.source = source;
+        this.hat = source == DelightWings.hats();
     }
 
     static void register() {
         LivingEntityRenderLayerRegistrationCallback.EVENT.register((entityType, renderer, helper, context) -> {
             if (renderer instanceof AvatarRenderer<?> player) {
-                helper.register(new DelightWingLayer(player, false));
-                helper.register(new DelightWingLayer(player, true));
+                helper.register(new DelightWingLayer(player, DelightWings.get()));
+                helper.register(new DelightWingLayer(player, DelightWings.hats()));
+                helper.register(new DelightWingLayer(player, DelightWings.buddies()));
             }
         });
     }
 
     @Override
     public void submit(PoseStack matrices, SubmitNodeCollector queue, int light, AvatarRenderState state, float limbAngle, float limbDistance) {
-        DelightWings.Equipped asset = equipped(state.id, hat);
+        DelightWings.Equipped asset = equipped(state.id, source);
         if (asset == null) return;
         matrices.pushPose();
         try {
@@ -104,15 +113,16 @@ final class DelightWingLayer extends FeatureRenderer<PlayerEntityRenderState, Pl
             else matrices.translate(0, -5, -2);
             long milliseconds = System.nanoTime() / 1_000_000L;
             var animated = asset.model().pose(milliseconds);
+            var bounce = asset.reactive() ? bounce(motion, state.id, state.ageInTicks) : HatBounce.Motion.REST;
             for (var batch : asset.model().batches()) {
                 var texture = asset.textures().get(batch.texture());
                 if (texture == null) continue;
-                var transform = animated[batch.matrix()];
+                var transform = displaced(animated[batch.matrix()], batch.bounce(), bounce);
                 int tint = (asset.model().defaults() != null && batch.color() != null && !"fixed".equals(batch.tint())) ? batch.accentColor(asset.colors(), asset.model().defaults(), milliseconds) : 0xff000000 | batch.rgb(asset.colors());
                 queue.submitCustomGeometry(matrices, RenderTypes.entityCutout(texture), (entry, consumer) ->
                     emit(batch.vertices(), transform, (point, normal, u, v) ->
                         consumer.addVertex(entry, point).setColor(tint)
-                            .setUv(u, v).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(entry, normal)));
+                            .setUv(u, v).setOverlay(OverlayTexture.NO_OVERLAY).setLight(batch.packedLight(light)).setNormal(entry, normal)));
             }
         } finally { matrices.popPose(); }
     }
@@ -122,7 +132,12 @@ final class DelightWingLayer extends FeatureRenderer<PlayerEntityRenderState, Pl
         return equipped(entityId, false);
     }
 
-    private static DelightWings.Equipped equipped(int entityId, boolean hat) {
+    static DelightWings.Equipped equipped(int entityId, boolean hat) {
+        return equipped(entityId, hat ? DelightWings.hats() : DelightWings.get());
+    }
+
+    private static DelightWings.Equipped equipped(int entityId, DelightWings source) {
+        boolean hat = source == DelightWings.hats();
         MinecraftClient client = MinecraftClient.getInstance();
         //? if <26.1 {
         if (client.world == null || !(client.world.getEntityById(entityId) instanceof AbstractClientPlayerEntity player)) return null;
@@ -130,12 +145,44 @@ final class DelightWingLayer extends FeatureRenderer<PlayerEntityRenderState, Pl
         /*if (client.world == null || !(client.world.getEntity(entityId) instanceof AbstractClientPlayerEntity player)) return null;
         *///?}
         if (player.isInvisible()) return null;
+        if (hat) {
+            var slot = net.minecraft.entity.EquipmentSlot.HEAD;
+            var head = player.getEquippedStack(slot);
+            // Keep skulls and pumpkins intact. Other players retain the vanilla armor silhouette.
+            //? if <26.1 {
+            boolean armor = !head.isEmpty() && net.minecraft.client.render.entity.feature.ArmorFeatureRenderer.hasModel(head, slot);
+            //?} else {
+            /*boolean armor = !head.isEmpty() && net.minecraft.client.renderer.entity.layers.HumanoidArmorLayer.shouldRender(head, slot);
+            *///?}
+            if (!EquipmentVisibility.showHat(player == client.player, head.isEmpty(), armor)) return null;
+        }
+        return source.forPlayer(BloomCosmeticsRuntime.stableIdentity(client, player), player == client.player);
+    }
+
+    // Weak wearer keys prevent retained worlds and entity-ID reuse across sessions.
+    private static HatBounce.Motion bounce(java.util.Map<Object, HatBounce> motion, int entityId, float age) {
+        MinecraftClient client = MinecraftClient.getInstance();
         //? if <26.1 {
-        if (hat && !player.getEquippedStack(net.minecraft.entity.EquipmentSlot.HEAD).isEmpty()) return null;
+        if (client.world == null || !(client.world.getEntityById(entityId) instanceof AbstractClientPlayerEntity player)) return HatBounce.Motion.REST;
         //?} else {
-        /*if (hat && !player.getItemBySlot(net.minecraft.entity.EquipmentSlot.HEAD).isEmpty()) return null;
+        /*if (client.world == null || !(client.world.getEntity(entityId) instanceof AbstractClientPlayerEntity player)) return HatBounce.Motion.REST;
         *///?}
-        return (hat ? DelightWings.hats() : DelightWings.get()).forPlayer(BloomCosmeticsRuntime.stableIdentity(client, player), player == client.player);
+        if (player.hasVehicle()) {
+            motion.remove(player);
+            return HatBounce.Motion.REST;
+        }
+        //? if <26.1 {
+        float yaw = player.getHeadYaw();
+        //?} else {
+        /*float yaw = player.getYHeadRot();
+        *///?}
+        return motion.computeIfAbsent(player, ignored -> new HatBounce())
+            .sample(age, player.getX(), player.getY(), player.getZ(), player.isOnGround(), yaw);
+    }
+
+    private static Matrix4f displaced(Matrix4f shared, float weight, HatBounce.Motion motion) {
+        if (weight == 0 || motion == HatBounce.Motion.REST) return shared;
+        return new Matrix4f(shared).translateLocal(weight * motion.side(), weight * motion.up(), 0);
     }
 
     private interface VertexWriter { void write(Vector3f point, Vector3f normal, float u, float v); }

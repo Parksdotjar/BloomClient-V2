@@ -1,20 +1,21 @@
 import { strFromU8, unzipSync } from "fflate";
 import { invoke } from "./invoke";
 
-export type CosmeticCategory = "wings" | "hats" | "back";
+export type CosmeticCategory = "wings" | "hats" | "back" | "buddies";
 export type Tint = "left" | "right" | "trim" | "rightOuter" | "plunger";
 export type WingColors = Record<Exclude<Tint, "rightOuter" | "plunger">, string> & { rightOuter?: string; plunger?: string };
-export type WingRevision = { id: string; revision: string; name: string; defaults: WingColors; previewRevision?: string; slot?: "hat" | "back" };
+export type WingRevision = { id: string; revision: string; name: string; defaults: WingColors; previewRevision?: string; slot?: "hat" | "back" | "buddy" };
 export type WingOffer = WingRevision & { owned: boolean; configured?: WingColors | null };
 export type EquippedWing = Pick<WingRevision, "id" | "revision"> & { colors: WingColors };
 export type WingCatalog = { items: WingOffer[]; equipped?: EquippedWing | null; localPreview?: boolean };
 export type WingBatch = { matrix: number; texture: string; tint: Tint | "fixed"; color?: string; shineRow?: number; vertices: number[] };
 export type WingRuntime = {
-  id: string; duration: number; slot?: "hat" | "back";
+  id: string; duration: number; slot?: "hat" | "back" | "buddy";
   frames: { time: number; matrices: number[][] }[];
   batches: WingBatch[];
 };
 export const cosmeticColorLabels = {
+  buddies: { left: "Scarf", right: "Wool", trim: "Feet" },
   back: { left: "Needle tip", right: "Nozzle", trim: "Casing", rightOuter: "Liquid", plunger: "Plunger" },
   wings: { left: "Left wing", right: "Right wing", trim: "Metal trim" },
   hats: { left: "Left inner ear", trim: "Left outer ear", right: "Right inner ear", rightOuter: "Right outer ear" },

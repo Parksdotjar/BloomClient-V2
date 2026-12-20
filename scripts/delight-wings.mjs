@@ -38,7 +38,7 @@ export function readWing(bytes) {
   const wing = JSON.parse(strFromU8(files['wing.json']));
   need(wing.format === 1 && typeof wing.id === 'string' && id.test(wing.id), 'Unsupported wing format or ID.');
   need(typeof wing.name === 'string' && !!wing.name.trim() && wing.name.length <= 120, 'Invalid wing name.');
-  need(wing.slot === undefined || wing.slot === 'hat' || wing.slot === 'back', 'Invalid cosmetic slot.');
+  need(wing.slot === undefined || wing.slot === 'hat' || wing.slot === 'back' || wing.slot === 'buddy', 'Invalid cosmetic slot.');
   const palette = wing.slot === 'back' ? [...tints, 'rightOuter', 'plunger'] : wing.slot === 'hat' ? [...tints, 'rightOuter'] : tints;
   need(Object.keys(wing.defaults ?? {}).length === palette.length && palette.every(tint => /^#[a-fA-F0-9]{6}$/.test(wing.defaults[tint])), 'Invalid wing color controls.');
   need(Number.isInteger(wing.duration) && wing.duration >= 1 && wing.duration <= 10000, 'Invalid flap duration.');
@@ -55,6 +55,9 @@ export function readWing(bytes) {
   need(Array.isArray(wing.batches) && wing.batches.length >= 2 && wing.batches.length <= 300, 'Invalid wing batches.');
   let vertices = 0;
   for (const batch of wing.batches) {
+    need(batch.fullBright === undefined || typeof batch.fullBright === 'boolean', 'Invalid light override.');
+    need(batch.bounce === undefined || (wing.slot === 'hat' && Number.isFinite(batch.bounce) &&
+      batch.bounce >= 0 && batch.bounce <= 1), 'Invalid hat bounce weight.');
     need(Number.isInteger(batch.matrix) && batch.matrix >= 0 && batch.matrix < matrixCount &&
       (palette.includes(batch.tint) || batch.tint === 'fixed' && /^#[a-fA-F0-9]{6}$/.test(batch.color)), 'Invalid wing batch binding.');
     if (wing.slot === 'back') {

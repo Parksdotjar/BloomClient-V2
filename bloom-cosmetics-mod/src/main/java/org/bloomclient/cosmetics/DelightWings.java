@@ -23,11 +23,18 @@ public final class DelightWings {
     private static final UUID PREVIEW_PLAYER = UUID.nameUUIDFromBytes(
         "OfflinePlayer:DelightPreview".getBytes(StandardCharsets.UTF_8));
     private static final String PREVIEW_BASE = "http://127.0.0.1:19192";
-    private static final DelightWings INSTANCE = new DelightWings(false);
-    private static final DelightWings HATS = new DelightWings(true);
+    private static final DelightWings INSTANCE = new DelightWings("wings");
+    private static final DelightWings HATS = new DelightWings("hats");
+    private static final DelightWings BUDDIES = new DelightWings("buddies");
+    private final String category;
     private final boolean hat;
 
-    private DelightWings(boolean hat) { this.hat = hat; }
+    private DelightWings(String category) {
+        this.category = category;
+        this.hat = "hats".equals(category);
+    }
+
+    static DelightWings buddies() { return BUDDIES; }
     private final boolean localPreview = "1".equals(System.getenv("DELIGHT_WINGS_GAME_PREVIEW"));
     private final ConcurrentHashMap<UUID, Long> observed = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, CompletableFuture<Renderable>> loaded = new ConcurrentHashMap<>();
@@ -43,8 +50,8 @@ public final class DelightWings {
 
     private record Selection(String uuid, String id, String revision, DelightWingData.Colors colors) {}
     private record Response(List<Selection> items) {}
-    private record Renderable(DelightWingData.Model model, Map<String, Identifier> textures) {}
-    record Equipped(DelightWingData.Model model, Map<String, Identifier> textures, DelightWingData.Colors colors) {}
+    private record Renderable(DelightWingData.Model model, Map<String, Identifier> textures, boolean reactive) {}
+    record Equipped(DelightWingData.Model model, Map<String, Identifier> textures, DelightWingData.Colors colors, boolean reactive) {}
 
     public static DelightWings get() { return INSTANCE; }
     static DelightWings hats() { return HATS; }
@@ -53,11 +60,25 @@ public final class DelightWings {
         return DelightWingLayer.equipped(entityId) != null;
     }
 
+    private static final EquipmentVisibility VISIBILITY = new EquipmentVisibility();
+
+    public static boolean replacesElytra(int entityId) {
+        var asset = DelightWingLayer.equipped(entityId);
+        return asset != null && asset.model().slot() == null; // The back slot shares this loader.
+    }
+
+    public static boolean hidesHelmet(int entityId) {
+        var player = net.minecraft.client.MinecraftClient.getInstance().player;
+        if (player == null || player.getId() != entityId) return false;
+        var asset = DelightWingLayer.equipped(entityId, true);
+        return asset != null && VISIBILITY.hideHelmet(asset.model().id());
+    }
+
     public void start() {
         try {
             Map<String, DelightWingData.Item> matching = new HashMap<>();
             DelightWingData.catalog().forEach((key, item) -> {
-                if (item.hat() == hat) matching.put(key, item);
+                if (item.hat() == hat && "buddy".equals(item.slot()) == (this == BUDDIES)) matching.put(key, item);
             });
             catalog = Map.copyOf(matching);
         }
@@ -74,10 +95,11 @@ public final class DelightWings {
         CompletableFuture<Renderable> future = selected == null ? null : loaded.get(selected.revision);
         if (future == null || !future.isDone() || future.isCompletedExceptionally()) return null;
         Renderable asset = future.getNow(null);
-        return asset == null ? null : new Equipped(asset.model, asset.textures, selected.colors);
+        return asset == null ? null : new Equipped(asset.model, asset.textures, selected.colors, asset.reactive);
     }
 
     private void refresh() {
+        if (hat) VISIBILITY.refresh(System.getenv("DELIGHT_HAT_VISIBILITY"));
         refresh(liveEquipment, BloomCosmeticsRuntime.API_BASE, BloomCosmeticsRuntime.activePlayers(observed));
         if (localPreview) refresh(previewEquipment, PREVIEW_BASE, List.of(PREVIEW_PLAYER));
     }
@@ -89,7 +111,7 @@ public final class DelightWings {
             source.refreshing.set(false);
             return;
         }
-        String remoteUrl = BloomCosmeticsRuntime.equippedUrl(hat ? "hats" : "wings", players);
+        String remoteUrl = BloomCosmeticsRuntime.equippedUrl(category, players);
         String url = base + remoteUrl.substring(BloomCosmeticsRuntime.API_BASE.length());
         final var request = BloomCosmeticsRuntime.get(url, "application/json", 5);
         CapeHttp.get(request, 64 * 1024)
@@ -139,7 +161,8 @@ public final class DelightWings {
             return all.thenApply(unused -> {
                 Map<String, Identifier> result = new HashMap<>();
                 textures.forEach((name, future) -> result.put(name, future.join()));
-                return new Renderable(asset.model(), Map.copyOf(result));
+                return new Renderable(asset.model(), Map.copyOf(result),
+                    asset.model().batches().stream().anyMatch(batch -> batch.bounce() > 0));
             });
         } catch (IOException | RuntimeException error) {
             LOG.warn("Could not load a validated wing revision");

@@ -10,6 +10,22 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class DelightModelCosmeticsTest {
     @Test
+    void santaHatKeepsTrimFixedAndBothPomLayersTogether() throws Exception {
+        var item = DelightWingData.catalog().values().stream()
+            .filter(entry -> entry.hat() && entry.id().equals("santa-hat")).findFirst().orElseThrow();
+        var model = DelightWingData.read(item).model();
+        var moving = new HashSet<String>();
+        var rigid = new HashSet<String>();
+        for (var batch : model.batches()) {
+            if (batch.bounce() == 1) moving.add(batch.tint());
+            if (batch.bounce() == 0) rigid.add(batch.tint());
+        }
+        assertEquals(Set.of("trim", "rightOuter"), moving);
+        assertTrue(rigid.containsAll(moving));
+        assertTrue(model.batches().stream().anyMatch(batch -> batch.bounce() > 0 && batch.bounce() < 1));
+    }
+
+    @Test
     void bundledBunnyEarsLoadWithFourIndependentColorRegions() throws Exception {
         var hat = DelightWingData.catalog().values().stream()
             .filter(item -> item.id().equals("bunny-ears") && item.hat())

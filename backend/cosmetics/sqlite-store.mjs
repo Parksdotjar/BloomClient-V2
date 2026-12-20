@@ -58,7 +58,8 @@ export class SqliteCosmeticsStore {
       CREATE TABLE IF NOT EXISTS cape_shop_settings(id INTEGER PRIMARY KEY CHECK(id=1),featured_id TEXT REFERENCES capes(id));
       CREATE TABLE IF NOT EXISTS cape_migrations(id TEXT PRIMARY KEY);`);
     this.wings = new WingStorage(this.db, work => this.transaction(work));
-    this.hats = new WingStorage(this.db, work => this.transaction(work), true);
+    this.hats = new WingStorage(this.db, work => this.transaction(work), 'hats');
+    this.buddies = new WingStorage(this.db, work => this.transaction(work), 'buddies');
     this.partnerPages = new PartnerPages(this);
     this.transaction(() => {
       if(this.db.prepare('SELECT 1 FROM cape_migrations WHERE id=?').get('owned-locker-v1'))return;

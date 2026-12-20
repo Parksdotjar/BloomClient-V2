@@ -769,21 +769,22 @@
   width: 27px; height: 29px; color: var(--muted); background: transparent;
 }
 .instance-nav-list { display: grid; gap: 2px; }
-.desktop-instance-link { border-radius: 9px; }
+.desktop-instance-link { --instance-size: 35px; border-radius: 9px; }
 .desktop-instance-link:has(.instance-row-action) { grid-template-columns: minmax(0, 1fr) 28px; }
 .desktop-redesign .instance-nav-name {
-  display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 35px;
-  padding: 0 8px; border: 0; border-radius: 5px; background: transparent; color: var(--text);
+  display: flex; align-items: center; gap: 6px; min-width: 0; min-height: var(--instance-size);
+  grid-area: 1 / 1; appearance: none; padding: 0 8px 0 0; border: 0; border-radius: inherit; background: transparent; color: var(--text);
   text-align: left; font: inherit; font-size: 14px;
 }
 .desktop-instance-link:not([data-launching]):is(:hover, :focus-within, :has([aria-current="page"])),
 .folder-section-heading:is(:hover, :focus-within) {
   background: var(--desktop-selection);
 }
-.desktop-redesign .instance-nav-name { grid-area: 1 / 1; appearance: none; border-radius: inherit; padding-inline-start: 4px; gap: 6px; }
 .desktop-instance-link .instance-row-action { grid-area: 1 / 2; align-self: stretch; height: auto; z-index: 1; }
-.instance-nav-name :is(svg, img), .shot-navigation .shot-instance > :is(svg, img) { flex: none; width: 29px; height: 29px; }
-.desktop-redesign .instance-nav-name img, .shot-navigation .shot-instance > img, .launcher-instance-picker .picker-choices img { object-fit: cover; border-radius: 8px; }
+.instance-nav-name :is(svg, img) { flex: none; width: var(--instance-size); height: var(--instance-size); }
+.shot-navigation .shot-instance > :is(svg, img) { flex: none; width: 29px; height: 29px; }
+.desktop-redesign .instance-nav-name img { object-fit: cover; border-radius: inherit; }
+.shot-navigation .shot-instance > img, .launcher-instance-picker .picker-choices img { object-fit: cover; border-radius: 8px; }
 .instance-nav-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .instance-nav-filters { display: grid; gap: 6px; margin: 0 0 8px; }

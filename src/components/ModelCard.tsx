@@ -76,7 +76,7 @@ export default function ModelCard({ item, colors }: { item: WingRevision; colors
         (Math.max(size.y / 2, size.x / (2 * camera.aspect)) / Math.tan((camera.fov * Math.PI) / 360)) * 1.12 +
         size.z / 2;
       camera.position.copy(center);
-      camera.position.z += (item.slot === "hat" ? 1 : -1) * Math.max(5, distance);
+      camera.position.z += (item.slot === "hat" || item.slot === "buddy" ? 1 : -1) * Math.max(5, distance);
       camera.lookAt(center);
       camera.updateProjectionMatrix();
       card.invalidate();
