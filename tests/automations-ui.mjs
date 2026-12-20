@@ -350,6 +350,7 @@ try {
             throw Error("unexpected request");
           }
           if (cmd === "get_saved_minecraft_profile") return player;
+          if (cmd === "search_modrinth_content") return {items:[],total:0,offset:0,limit:50};
           if (cmd === "list_instances") return view.library;
           if (cmd === "get_minecraft_launch_status") return { state: "idle", progress: 0 };
           if (cmd === "list_minecraft_accounts") return { activeId: player.id, accounts: [player] };

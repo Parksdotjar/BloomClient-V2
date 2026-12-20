@@ -31,6 +31,7 @@ await page.addInitScript(() => {
     async invoke(command, args) {
       window.toolbarTest.calls.push({ command, args });
       if (command === "list_instances") return instances;
+      if (command === "instance_health") return {findings:[{level:"error",code:"mod.missing",title:"Addon needs missing",detail:"Missing provider",advice:"Check disabled mods first.",dependency:"missing"}],undo:null};
       if (command === "inspect_dependencies") return [
         { id:"base",file:"base.jar",name:"Base",needs:[],warnings:[] },
         { id:"addon",file:"addon.jar",name:"Addon",needs:["base","missing"],warnings:["Needs missing"] }
@@ -516,9 +517,9 @@ try {
   await page.keyboard.press("Escape");
   await page.locator(".desktop-instance-link").getByRole("button",{name:"Fabric",exact:true}).click({button:"right"});
   await page.getByRole("button",{name:"Spawn",exact:true}).click({timeout:5000});
-  await page.getByRole("dialog",{name:"Check mods · Fabric"}).getByText("Needs missing").waitFor({timeout:5000});
+  await page.getByText("Addon needs missing",{exact:true}).waitFor({timeout:5000});
   assert.equal(await page.evaluate(()=>window.toolbarTest.calls.some(c=>c.command==="launch_minecraft")),false);
-  await page.getByText("Try launching anyway").click();
+  await page.getByRole("button",{name:"Play anyway",exact:true}).click();
   await page.waitForFunction(()=>window.toolbarTest.calls.some(c=>c.command==="launch_minecraft"));
   assert.deepEqual(await page.evaluate(()=>window.toolbarTest.calls.find(c=>c.command==="launch_minecraft").args.portalTarget),{kind:"world",target:"Spawn"});
   console.log("Right-click Quick launch and preflight preserved the world target");
