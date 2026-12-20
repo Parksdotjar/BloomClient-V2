@@ -3,8 +3,6 @@ import { invoke } from "./invoke";
 import type { FollowUpdate } from "./follow-updates";
 import { userError } from "./user-error";
 
-export type ModDuplicate = { modId: string; name: string; candidates: { fileName: string; sha512: string }[] };
-export type ModDuplicateReport = { conflicts: ModDuplicate[]; archived: number; restorableFiles?: string[] };
 export type ModMaintenanceIssue = {
   fileName: string | null;
   message: string;
@@ -12,8 +10,6 @@ export type ModMaintenanceIssue = {
 };
 
 export const isModAdvisory = (issue: ModMaintenanceIssue) => issue.kind === "update" || issue.kind === "catalog";
-export const isModDuplicateIssue = (issue: ModMaintenanceIssue) =>
-  issue.kind === "duplicate" || (issue.kind === undefined && issue.message.startsWith("Multiple enabled files provide"));
 
 export type ModMaintenanceReport = {
   installedReleases?: Record<string, { projectId: string; versionId: string; size: number }>;
@@ -39,7 +35,7 @@ export function hasCompatibleModUpdates(report?: ModMaintenanceReport) {
 export function modMaintenanceNeedsAttention(entry?: ModMaintenanceEntry) {
   const report = entry?.report;
   return Boolean(entry?.scanError || entry?.applyError || (report &&
-    (!report.complete || report.issues.some(issue => !isModAdvisory(issue)) || report.repairsAvailable || report.dependencyIssues.length)));
+    (!report.complete || report.issues.some(issue => !isModAdvisory(issue)&&issue.kind!=="duplicate") || report.repairsAvailable || report.dependencyIssues.length)));
 }
 
 type InstanceRuntime = { version: string; loader: string; loaderVersion?: string | null };
@@ -173,13 +169,18 @@ export function useModMaintenance(
     return () => window.removeEventListener("online", onOnline);
   }, [checkAll]);
 
-  const requestUpdate = useCallback((id: string) => {
+  const updateSelections = useRef(new Map<string, string[] | undefined>());
+  const requestUpdate = useCallback((id: string, files?: string[]) => {
+    if (writing.current === id || updateSelections.current.has(id)) return;
+    updateSelections.current.set(id, files);
     setQueued(current => current.includes(id) || writing.current === id ? current : [...current, id]);
   }, []);
 
   useEffect(() => {
     const [instanceId] = queued;
     if (!instanceId || writesBlocked || active || writing.current) return;
+    const selectedFiles = updateSelections.current.get(instanceId);
+    updateSelections.current.delete(instanceId);
     writing.current = instanceId;
     setActive(instanceId);
     setQueued(current => current.filter(id => id !== instanceId));
@@ -187,7 +188,7 @@ export function useModMaintenance(
 
     void (async () => {
       try {
-        const result = await invoke<{ applied: boolean; skipped: ModMaintenanceIssue[] }>("update_instance_mods", { instanceId });
+        const result = await invoke<{ applied: boolean; skipped: ModMaintenanceIssue[] }>("update_instance_mods", selectedFiles ? { instanceId, selectedFiles } : { instanceId });
         if (result.applied) {
           setEntries(previous => ({ ...previous, [instanceId]: { ...previous[instanceId], revision: (previous[instanceId]?.revision ?? 0) + 1 } }));
           callbacks.current.onApplied(instanceId);

@@ -66,6 +66,13 @@ const CURRENT: &[Bundle] = &[
 const ARCHIVED: &[Bundle] = &[
     Bundle {
         game: "26.3",
+        version: "2.6.3-shaders.1",
+        bytes: include_bytes!("../../modpacks/delight-optimized/refresh/26.3/shaders-preview/delightfully-optimized.mrpack"),
+        #[cfg(test)]
+        catalog: include_bytes!("../../modpacks/delight-optimized/refresh/26.3/shaders-preview/catalog.json"),
+    },
+    Bundle {
+        game: "26.3",
         version: "2.5.1",
         bytes: include_bytes!("../../modpacks/delight-optimized/refresh/26.3/2.5.1/delightfully-optimized.mrpack"),
         #[cfg(test)]
@@ -182,13 +189,31 @@ pub(super) trait ArchiveReader: Read + Seek {}
 impl<T: Read + Seek> ArchiveReader for T {}
 pub(super) enum Archive {
     File(PathBuf),
+    Modrinth(VerifiedPack),
     Bundled(&'static Bundle),
 }
 
+// Only the catalog downloader supplies the expected size and SHA-512.
+// Keep the same immutable bytes for index parsing, preflight and extraction.
+pub(super) struct VerifiedPack(Vec<u8>);
+
 impl Archive {
+    pub(super) fn from_modrinth(input: impl Read, size: u64, hash: &str) -> Result<Self, String> {
+        if !(1..=crate::PACK_ARCHIVE_LIMIT).contains(&size) || !crate::valid_pack_digest(hash, 128) {
+            return Err("Invalid Modrinth archive size or checksum.".into());
+        }
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(size as usize + 1).map_err(|_| "Insufficient memory for this modpack.")?;
+        input.take(size + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        if bytes.len() as u64 != size || !format!("{:x}", Sha512::digest(&bytes)).eq_ignore_ascii_case(hash) {
+            return Err("The modpack differs from the selected Modrinth release. Please retry.".into());
+        }
+        Ok(Self::Modrinth(VerifiedPack(bytes)))
+    }
+
     pub(super) fn edition(&self) -> Option<Edition> {
         match self {
-            Self::File(_) => None,
+            Self::File(_) | Self::Modrinth(_) => None,
             Self::Bundled(_) => Some(Edition::DelightfullyOptimized),
         }
     }
@@ -231,14 +256,16 @@ impl Archive {
         Self::File(path)
     }
 
-    pub(super) fn open(&self) -> Result<zip::ZipArchive<Box<dyn ArchiveReader>>, String> {
-        let reader: Box<dyn ArchiveReader> = match self {
+    pub(super) fn open(&self) -> Result<zip::ZipArchive<Box<dyn ArchiveReader + '_>>, String> {
+        let reader: Box<dyn ArchiveReader + '_> = match self {
+            Self::Modrinth(pack) => Box::new(Cursor::new(pack.0.as_slice())),
             Self::File(path) => Box::new(fs::File::open(path).map_err(|e| e.to_string())?),
             Self::Bundled(bundle) => Box::new(Cursor::new(bundle.bytes)),
         };
         crate::open_pack_zip(reader)
     }
 
+    #[cfg(test)]
     fn copy_embedded_mod(
         &self,
         file: &PlayerFile,
@@ -315,7 +342,8 @@ impl Release {
                     .into(),
             });
         }
-        let mut archive = Archive::for_release(edition, &version)?.open()?;
+        let source = Archive::for_release(edition, &version)?;
+        let mut archive = source.open()?;
         for i in 0..archive.len() {
             let member = archive.by_index(i).map_err(|e| e.to_string())?;
             let Some(path) = member
@@ -395,7 +423,7 @@ impl Release {
                 return Err(format!("Pack setting {name} failed verification."));
             }
         }
-        crate::mod_duplicates::verify_staged_mods(&game.join("mods"))
+        crate::instance_health::verify_staged_mods(&game.join("mods"))
     }
 }
 
@@ -408,7 +436,7 @@ pub(super) fn append_graphics_backend(config: &crate::InstanceConfig, args: &mut
     if pack.edition == Edition::DelightfullyOptimized
         && matches!(
             (config.version.as_str(), pack.version.as_str()),
-            ("26.3", "2.2.0" | "2.3.1" | "2.4.1" | "2.5.1" | "2.6.1") | ("26.4", "2.2.1" | "2.3.2" | "2.4.2" | "2.5.2" | "2.6.2")
+            ("26.3", "2.2.0" | "2.3.1" | "2.4.1" | "2.5.1" | "2.6.1" | "2.6.3-shaders.1") | ("26.4", "2.2.1" | "2.3.2" | "2.4.2" | "2.5.2" | "2.6.2")
         )
     {
         args.extend(["--graphicsBackend".to_string(), "VULKAN".to_string()]);
@@ -420,95 +448,6 @@ pub(super) fn before_play(config: &crate::InstanceConfig) -> Result<(), String> 
         return Ok(());
     };
     pack.verify_mods(crate::readable_instance_root(config, true)?)
-}
-
-pub(super) fn repair(config: &crate::InstanceConfig, cancel: &AtomicBool) -> Result<(), String> {
-    let Some(pack) = &config.featured_pack else {
-        return Ok(());
-    };
-    let game = crate::readable_instance_root(config, true)?;
-    if pack.verify_mods(game).is_ok() {
-        return Ok(());
-    }
-    let source = Archive::for_release(pack.edition, &pack.version)?;
-    let (index, _, game_version, _) = crate::read_fabric_pack_index(&source)?;
-    let trusted = Release::from_archive(pack.edition, &index)?;
-    if game_version != config.version
-        || trusted.version != pack.version
-        || trusted.managed_hashes() != pack.managed_hashes()
-    {
-        return Err("This build carries a different curated release. Restore the original archive or install an updated copy.".into());
-    }
-    let folder = game.join("mods");
-    fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-    if crate::instance_actions::linked(&fs::symlink_metadata(&folder).map_err(|e| e.to_string())?) {
-        return Err("Cannot repair mods inside a linked directory.".into());
-    }
-    let mut missing = Vec::new();
-    for file in &trusted.mods {
-        let path = folder.join(&file.file_name);
-        if fs::symlink_metadata(folder.join(format!("{}.disabled", file.file_name))).is_ok() {
-            return Err(format!(
-                "{} has a disabled copy. Move it aside before repairing.",
-                file.file_name
-            ));
-        }
-        match fs::symlink_metadata(&path) {
-            Ok(meta)
-                if meta.is_file()
-                    && !crate::instance_actions::linked(&meta)
-                    && content_transfer::hash(&path)? == file.sha512 =>
-            {
-                ()
-            }
-            Ok(_) => {
-                return Err(format!(
-                    "{} changed. Move it aside and choose Repair again.",
-                    file.file_name
-                ))
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => missing.push(file),
-            Err(e) => return Err(e.to_string()),
-        }
-    }
-    let temp = game.join(format!(".delight-repair-{}", uuid::Uuid::new_v4()));
-    let _cleanup = crate::workspace_install::Pending::create(temp.clone())?;
-    let client = reqwest::blocking::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(std::time::Duration::from_secs(15))
-        .timeout(std::time::Duration::from_secs(180))
-        .user_agent("DelightClient/FeaturedPacks")
-        .build()
-        .map_err(|e| e.to_string())?;
-    for file in &missing {
-        if cancel.load(Ordering::SeqCst) {
-            return Err("__cancelled__".into());
-        }
-        let dst = fs::File::create_new(temp.join(&file.file_name)).map_err(|e| e.to_string())?;
-        if file.download_url.is_some() {
-            crate::workspace_install::download_verified_modrinth(&client, dst, file, cancel)?;
-        } else {
-            source.copy_embedded_mod(file, dst, cancel)?;
-        }
-    }
-    if cancel.load(Ordering::SeqCst) {
-        return Err("__cancelled__".into());
-    }
-    for file in missing {
-        // Never replace something the user added while the repair was downloading.
-        let staged = temp.join(&file.file_name);
-        let destination = folder.join(&file.file_name);
-        if fs::hard_link(&staged, &destination).is_err() {
-            let input = fs::File::open(staged).map_err(|e| e.to_string())?;
-            let dst = fs::File::create_new(&destination)
-                .map_err(|e| format!("Could not restore {}: {e}", file.file_name))?;
-            if let Err(error) = crate::workspace_install::verified_copy(input, dst, file, cancel) {
-                let _ = fs::remove_file(destination);
-                return Err(error);
-            }
-        }
-    }
-    trusted.verify_mods(game)
 }
 
 /// A curated update builds a separate instance. Carry local changes into the
@@ -620,7 +559,7 @@ pub(crate) fn copy_personal(
             );
         }
     }
-    crate::mod_duplicates::verify_staged_mods(&target.join("mods"))
+    crate::instance_health::verify_staged_mods(&target.join("mods"))
 }
 
 // Java FileChannel uses byte-range locks. On Unix, flock is a different lock family.
@@ -750,6 +689,7 @@ pub(crate) async fn import_featured_modpack(
     state: tauri::State<'_, crate::LauncherState>,
     edition: Edition,
     minecraft_version: Option<String>,
+    shader_preview: Option<bool>,
     previous_instance_id: Option<String>,
     game_directory: Option<String>,
 ) -> Result<String, String> {
@@ -763,7 +703,14 @@ pub(crate) async fn import_featured_modpack(
         })
         .transpose()?;
     let game = minecraft_version.as_deref().unwrap_or("26.3");
-    let archive = Archive::current(game)?;
+    let archive = if shader_preview.unwrap_or(false) {
+        if game != "26.3" || previous.is_some() {
+            return Err("Install the shaders preview as a separate 26.3 instance.".into());
+        }
+        Archive::for_release(edition, "2.6.3-shaders.1")?
+    } else {
+        Archive::current(game)?
+    };
     let parent = if let Some(old) = &previous {
         if old.version != game {
             return Err("Install a different Minecraft version as a separate instance.".into());
@@ -871,11 +818,19 @@ mod tests {
             // Repair looks up packs by release alone, across all game versions.
             assert!(pins.insert(bundle.version), "Duplicate pack {}", bundle.version);
             let version = semver::Version::parse(bundle.version).unwrap();
-            assert!(version.pre.is_empty() && version.build.is_empty());
+            if bundle.version == "2.6.3-shaders.1" {
+                assert_eq!(bundle.game, "26.3");
+                assert_eq!(version.pre.as_str(), "shaders.1");
+            } else {
+                assert!(version.pre.is_empty());
+            }
+            assert!(version.build.is_empty());
             let mut matches = CURRENT.iter().filter(|current| current.game == bundle.game);
             let current = matches.next().unwrap();
             assert!(matches.next().is_none());
-            if current.version != bundle.version {
+            if bundle.version == "2.6.3-shaders.1" {
+                assert_eq!(current.version, "2.6.1");
+            } else if current.version != bundle.version {
                 assert!(semver::Version::parse(current.version).unwrap() > version);
             }
         }
@@ -956,7 +911,7 @@ mod tests {
             config.version = bundle.game.into();
             let mut args = vec!["main".to_owned()];
             append_graphics_backend(&config, &mut args);
-            if matches!(bundle.version, "2.2.0" | "2.2.1" | "2.3.1" | "2.3.2" | "2.4.1" | "2.4.2" | "2.5.1" | "2.5.2" | "2.6.1" | "2.6.2") {
+            if matches!(bundle.version, "2.2.0" | "2.2.1" | "2.3.1" | "2.3.2" | "2.4.1" | "2.4.2" | "2.5.1" | "2.5.2" | "2.6.1" | "2.6.3-shaders.1" | "2.6.2") {
                 assert_eq!(args, ["main", "--graphicsBackend", "VULKAN"]);
             } else {
                 assert_eq!(args, ["main"]);

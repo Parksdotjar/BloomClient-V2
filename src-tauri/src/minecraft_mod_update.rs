@@ -717,7 +717,7 @@ fn install_copy_at(
             fs::hard_link(stage.0.join(&file.file_name), mods.join(&file.file_name))
                 .map_err(|e| e.to_string())?;
         }
-        crate::mod_duplicates::verify_staged_mods(&mods)?;
+        crate::instance_health::verify_staged_mods(&mods)?;
         if cancel.load(Ordering::SeqCst) {
             return Err("__cancelled__".into());
         }

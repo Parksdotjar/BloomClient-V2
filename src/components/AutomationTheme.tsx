@@ -2,6 +2,12 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import { listThemes, isThemeChange, type Theme } from "../services/launcher-themes";
 import { AutomationSelect } from "./AutomationSelect";
 import type { Rule } from "./automation-catalog";
+const Profile = createContext<string | undefined>(undefined);
+export function useAutomationProfile() {
+  const profile = useContext(Profile);
+  if (!profile) throw Error("Automations requires a signed-in profile.");
+  return profile;
+}
 const Catalog = createContext<Theme[] | undefined>(undefined);
 export function ThemeCatalog({ profile, children }: { profile: string; children: ReactNode }) {
   const [items, set] = useState<Theme[]>();
@@ -30,7 +36,7 @@ export function ThemeCatalog({ profile, children }: { profile: string; children:
       window.removeEventListener("focus", refresh);
     };
   }, [profile]);
-  return <Catalog.Provider value={items}>{children}</Catalog.Provider>;
+  return <Profile.Provider value={profile}><Catalog.Provider value={items}>{children}</Catalog.Provider></Profile.Provider>;
 }
 export function ThemeName({ id }: { id: string }) {
   const items = useContext(Catalog);

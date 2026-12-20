@@ -19,8 +19,19 @@ pub(super) fn resume(player: &str, token: &str, step: bool) -> R<()> {
         .send(step)
         .map_err(|_| "Run ended.".into())
 }
-fn label(player: &str) -> String {
-    format!("{}{}", window::PREFIX, player)
+// Only an open inline editor can receive a breakpoint.
+static EDITOR: Mutex<Option<String>> = Mutex::new(None);
+pub(super) fn editor(player: &str, active: bool) -> R<()> {
+    let mut current = EDITOR.lock().map_err(|_| "Debugger unavailable.")?;
+    if active {
+        *current = Some(player.to_owned());
+    } else if current.as_deref() == Some(player) {
+        *current = None;
+    }
+    Ok(())
+}
+fn connected(player: &str) -> bool {
+    EDITOR.lock().is_ok_and(|id| id.as_deref() == Some(player))
 }
 pub(super) fn trace(
     ctx: &actions::Context<'_>,
@@ -29,7 +40,8 @@ pub(super) fn trace(
     detail: &str,
     token: &str,
 ) {
-    let _=ctx.app.emit_to(label(ctx.player),"automation-trace",json!({"rule":ctx.rule.id,"name":ctx.rule.name,"block":n.id,"kind":n.kind,"state":state,"detail":detail.chars().take(512).collect::<String>(),"token":token}));
+    if !connected(ctx.player) { return; }
+    let _=ctx.app.emit_to("main","automation-trace",json!({"profile":ctx.player,"rule":ctx.rule.id,"name":ctx.rule.name,"block":n.id,"kind":n.kind,"state":state,"detail":detail.chars().take(512).collect::<String>(),"token":token}));
 }
 pub(super) fn before(
     ctx: &actions::Context<'_>,
@@ -37,7 +49,7 @@ pub(super) fn before(
     input: &str,
     step: bool,
 ) -> R<bool> {
-    if !(n.breakpoint || step) || ctx.app.get_webview_window(&label(ctx.player)).is_none() {
+    if !(n.breakpoint || step) || !connected(ctx.player) {
         trace(ctx, n, "Running", input, "");
         return Ok(false);
     }
@@ -53,7 +65,7 @@ pub(super) fn before(
     let result = (|| loop {
         (ctx.check)()?;
         if start.elapsed() > Duration::from_secs(120)
-            || ctx.app.get_webview_window(&label(ctx.player)).is_none()
+            || !connected(ctx.player)
         {
             return Err("Stopped at breakpoint.".into());
         }

@@ -13,6 +13,7 @@
     "windows": [
       {
         "title": "Delight Client",
+        "create": false,
         "width": 1600,
         "height": 960,
         "minWidth": 900,

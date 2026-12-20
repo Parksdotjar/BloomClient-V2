@@ -63,6 +63,15 @@ await page.addInitScript(() => {
         }
         return structuredClone(queue);
       }
+      if (command === "adjust_content_download") {
+        const task=queue.tasks.find(t=>t.id===args.taskId);
+        if(args.action==="first"){
+          queue.tasks.splice(queue.tasks.indexOf(task),1);
+          queue.tasks.splice(1,0,task);
+        }else task.paused=args.action==="pause";
+        task.revision=++queue.revision; test.save();
+        return structuredClone(queue);
+      }
       if (command === "cancel_content_download") {
         const task = queue.tasks.find(task => task.id === args.taskId);
         test.transition(task.id, task.state === "queued" ? "cancelled" : "cancelling");
@@ -106,6 +115,14 @@ try {
   assert.equal(await queueRows().count(), 1);
   assert.equal(await page.locator('[data-state="installing"]').count(), 1);
   await section("Queued"); assert.equal(await page.locator('[data-state="queued"]').count(), 3);
+  const priority=await page.locator('[data-state="queued"] .download-task-main b').allTextContents();
+  assert.equal(await row("Delta").getByRole("button",{name:"Move down Delta"}).count(),0);
+  await page.getByRole("button",{name:"Pause Delta",exact:true}).click();
+  await row("Delta").getByText("Paused").waitFor();
+  await page.getByRole("button",{name:"Resume Delta",exact:true}).click();
+  await page.getByRole("button",{name:"Move to front Delta",exact:true}).click();
+  await queueRows().first().getByText("Delta",{exact:true}).waitFor();
+  for(const title of priority.slice(0,2).reverse())await page.getByRole("button",{name:"Move to front "+title,exact:true}).click();
   const search = page.getByRole("searchbox",{name:"Search downloads"});
   await search.fill("Delta"); assert.equal(await queueRows().count(),1);
   await row("Delta").getByText("Queued · 3").waitFor();

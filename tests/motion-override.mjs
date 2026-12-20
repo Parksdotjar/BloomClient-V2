@@ -28,7 +28,7 @@ function fixture() {
 
   let next = 0;
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
-  const label = location.pathname === "/automations.html" ? "automations-" + player.id : "main";
+  const label = "main";
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label }, currentWebview: { label } },
     transformCallback: () => ++next,
@@ -149,20 +149,18 @@ try {
   await navigate("Performance", false);
   await navigate("Appearance", false);
 
-  // A second WebView must follow settings changes without reloading or changing the system signal.
-  const editor = await context.newPage();
-  editor.setDefaultTimeout(10000);
-  editor.on("pageerror", error => errors.push(error.message));
-  await editor.route("**/*", route => route.request().url().startsWith(origin + "/") ? route.continue() : route.abort());
-  await editor.addInitScript(fixture);
-  await editor.emulateMedia({ reducedMotion: "reduce" });
-  await editor.goto(origin + "/automations.html");
-  await button("Create routine", editor).waitFor();
-  await editor.locator('html[data-animations="off"]').waitFor();
+  // Automations follows the same main-window motion settings.
+  async function editorMotion(enabled) {
+    await navigate("Automations", enabled);
+    await button("Create routine").waitFor();
+    await page.locator('.au-inline[data-motion="'+enabled+'"]').waitFor();
+    await navigate("Appearance", enabled);
+  }
+  await editorMotion(false);
   await ignore.click();
   await motion(true);
-  await editor.locator('html[data-animations="on"]').waitFor();
-  assert(await editor.evaluate(() => window.systemPreference.matches));
+  await editorMotion(true);
+  assert(await page.evaluate(() => window.systemPreference.matches));
   const font = button("Interface font");
   await font.click();
   const menu = page.locator(".select-menu-portal");
@@ -183,8 +181,7 @@ try {
   await systemPreference(true, true);
   await ignore.click();
   await motion(false);
-  await editor.locator('html[data-animations="off"]').waitFor();
-  await editor.close();
+  await editorMotion(false);
   await systemPreference(false, true);
   await systemPreference(true, false);
 

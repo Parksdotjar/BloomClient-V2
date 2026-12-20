@@ -1,0 +1,13 @@
+{
+  "api": 1,
+  "id": "example.break-time",
+  "name": "Break Time",
+  "version": "1.0.0",
+  "rules": [
+    {
+      "event": "session.after",
+      "minutes": 45,
+      "text": "You’ve played for {minutes} minutes. Time to stretch?"
+    }
+  ]
+}

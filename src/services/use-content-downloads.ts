@@ -7,6 +7,7 @@ export type ContentDownload = {
   id: string; instanceId: string; instanceName: string; projectId: string;
   category: "mods" | "resourcepacks" | "shaderpacks";
   title: string; version: string; iconUrl?: string | null;
+  paused?: boolean;
   state: "queued" | "installing" | "cancelling" | "installed" | "cancelled" | "error";
   message: string; progress: number; downloadedBytes: number; totalBytes: number; bytesPerSecond: number;
   completedAt?: number | null; revision: number;
@@ -89,6 +90,7 @@ export function useContentDownloads(options: {
     const timer = window.setTimeout(() => updateClock(value => value + 1), remaining + 1);
     return () => window.clearTimeout(timer);
   }, [completedUntil]);
-  const current = tasks.find(task => task.state === "installing" || task.state === "cancelling") || tasks.find(task => task.state === "queued");
-  return { tasks, enqueue, cancel, dismiss, current: current || (Date.now() < completedUntil ? lastInstalled : undefined) };
+  const current = tasks.find(task => task.state === "installing" || task.state === "cancelling") || tasks.find(task => task.state === "queued" && !task.paused);
+  const adjust = async (taskId: string, action: string) => accept(await invoke<QueueSnapshot>("adjust_content_download", { taskId, action }));
+  return { tasks, enqueue, cancel, dismiss, adjust, current: current || (Date.now() < completedUntil ? lastInstalled : undefined) };
 }

@@ -1,6 +1,0 @@
-{
-  "identifier": "automation-events",
-  "description": "Listen for local automation refreshes and world selections.",
-  "windows": ["automations-*"],
-  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
-}

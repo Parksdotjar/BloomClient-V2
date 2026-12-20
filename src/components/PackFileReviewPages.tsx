@@ -59,13 +59,12 @@ function useReviewWrite(onBusy: (busy: boolean) => void) {
   return { busy, write };
 }
 
-export function DuplicateResolutionPage({ choice, instanceId, loader, onBusy, onResolved, instanceMods = false }: {
+export function DuplicateResolutionPage({ choice, instanceId, loader, onBusy, onResolved }: {
   choice: DuplicateChoice;
   instanceId: string;
   loader: string;
   onBusy: (busy: boolean) => void;
   onResolved: () => void;
-  instanceMods?: boolean;
 }) {
   const id = useId();
   const [keepFileName, setKeepFileName] = useState("");
@@ -74,7 +73,7 @@ export function DuplicateResolutionPage({ choice, instanceId, loader, onBusy, on
   const resolve = () => {
     if (!keepFileName || busy) return;
     setError("");
-    void write(() => invoke(instanceMods ? "choose_mod_version" : "resolve_pack_mod_conflict", {
+    void write(() => invoke("resolve_pack_mod_conflict", {
       instanceId, modId: choice.modId, keepFileName,
       candidates: choice.candidates.map(({ fileName, sha512 }) => ({ fileName, sha512 })),
     }), onResolved, reason => setError(userError(reason)));
@@ -82,10 +81,10 @@ export function DuplicateResolutionPage({ choice, instanceId, loader, onBusy, on
 
   return <PackFileReviewPage title="Choose version" action={
     <button type="button" className="instance-play ceramic-action pack-workspace-action" disabled={busy || !keepFileName} onClick={resolve}>
-      {instanceMods ? busy ? "Archiving…" : "Keep this version" : busy ? "Disabling…" : "Disable other versions"}
+      {busy ? "Disabling…" : "Disable other versions"}
     </button>
   }>
-    <p>{instanceMods ? "The other versions are moved to a local backup." : "The other versions stay in this instance, disabled."}</p>
+    <p>{"The other versions stay in this instance, disabled."}</p>
     {error && <p className="pack-publication-error" role="alert">{error}</p>}
     <div className="pack-contents-panel instance-content-list-shell">
       <fieldset className="pack-file-review-versions" disabled={busy}>
@@ -100,7 +99,7 @@ export function DuplicateResolutionPage({ choice, instanceId, loader, onBusy, on
             <input className="pack-file-review-choice" type="radio" name={id} value={candidate.fileName}
               aria-label={[candidate.version, candidate.fileName].filter(Boolean).join(" · ")}
               checked={keepFileName === candidate.fileName} onChange={() => setKeepFileName(candidate.fileName)} />
-            {keepFileName && <span>{keepFileName === candidate.fileName ? "Keep enabled" : instanceMods ? "Back up" : "Disable"}</span>}
+            {keepFileName && <span>{keepFileName === candidate.fileName ? "Keep enabled" : "Disable"}</span>}
           </InstalledContentRow>)}
         </ul>
       </fieldset>

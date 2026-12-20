@@ -9,7 +9,7 @@ const browser = await chromium.launch({
 });
 const url = process.env.BLOOM_TEST_URL || "http://127.0.0.1:1420";
 
-function mockNative({ theme, duplicateFixture = false, downgradeFixture = false }) {
+function mockNative({ theme, downgradeFixture = false }) {
   localStorage.setItem("bloom-onboarding-complete-v1", "complete");
   if (!localStorage.getItem("bloom-settings")) {
     localStorage.setItem("bloom-settings", JSON.stringify({
@@ -32,16 +32,6 @@ function mockNative({ theme, duplicateFixture = false, downgradeFixture = false 
     meadow: [mod("FerriteCore", "ferritecore.jar", "7.0.2"), sodium, disabled],
     river: [mod("Explorer HUD", "explorer-hud.jar", "1.0")],
   };
-  if (duplicateFixture) {
-    files.river.push(...Array.from({ length: 55 }, (_, index) => mod(`A mod ${index}`, `a-${index}.jar`, "1.0")));
-    files.river.push(mod("Fabric API", "fabric-api-old.jar", "1.0"), mod("Fabric API", "fabric-api-new.jar", "2.0"));
-  }
-  const conflict = {
-    modId: "fabric-api", name: "Fabric API",
-    candidates: [{ fileName: "fabric-api-old.jar", sha512: "1".repeat(128) }, { fileName: "fabric-api-new.jar", sha512: "2".repeat(128) }],
-  };
-  const conflicts = id => duplicateFixture && id === "river" && files.river.some(file => file.fileName === "fabric-api-old.jar") ? [conflict] : [];
-  const archiveOld = () => { files.river = files.river.filter(file => file.fileName !== "fabric-api-old.jar"); };
   const test = window.modMaintenanceTest = {
     calls: [], updated: false, repaired: false, releaseApply: null, releaseRepair: null, failRiverCheck: false,
     repairNeedsEnable: false, releaseUpdateCheck: null, gameRunning: false,
@@ -58,18 +48,8 @@ function mockNative({ theme, duplicateFixture = false, downgradeFixture = false 
     async invoke(command, args = {}) {
       test.calls.push({ command, args });
       switch (command) {
-        case "get_notifications": return conflicts("river").length ? [{
-          id: "duplicate-fixture", kind: "modUpdateFailed", modId: "fabric-api", instanceId: "river",
-          instanceName: "River", createdAt: Date.now(), available: true, read: false, required: false,
-        }] : [];
-        case "check_mod_duplicates": return { conflicts: conflicts(args.instanceId), archived: 0, restorableFiles: [] };
-        case "choose_mod_version":
-          assertChosen(args);
-          archiveOld();
-          return { conflicts: [], archived: 1, restorableFiles: ["fabric-api-new.jar"] };
-        case "keep_newest_mod_versions":
-          archiveOld();
-          return { archived: 1, remaining: 0, errors: [] };
+        case "get_notifications": return [];
+        case "instance_health": return {findings:[],undo:null};
         case "list_instances": return instances;
         case "get_minecraft_releases": return downgradeFixture ? [{ id: "26.4" }, { id: "26.3" }, { id: "1.21.11" }, { id: "1.21.1" }] : [{ id: "1.21.2" }, { id: "1.21.1" }];
         case "preview_minecraft_mod_update": {
@@ -175,11 +155,6 @@ function mockNative({ theme, duplicateFixture = false, downgradeFixture = false 
       }
     },
   };
-  function assertChosen(args) {
-    if (args.instanceId !== "river" || args.modId !== "fabric-api" || args.keepFileName !== "fabric-api-new.jar") {
-      throw new Error("Wrong duplicate choice");
-    }
-  }
 }
 
 async function checkMaintenance(theme, viewport) {
@@ -288,10 +263,18 @@ async function checkMaintenance(theme, viewport) {
     assert.equal(await page.getByRole("dialog").count(), 0);
 
     await toolbar.getByRole("searchbox").or(toolbar.getByRole("textbox")).fill("unmatched filter");
-    await updateAll("Meadow");
+    const expectedMeadow = theme === "light" ? {instanceId:"meadow",selectedFiles:["ferritecore.jar"]} : {instanceId:"meadow"};
+    if(theme==="light"){
+      await showMenu("Meadow");
+      await button("Manage mods",menu("Meadow")).click();
+      const manage=page.getByRole("dialog",{name:"Manage mods"});
+      await manage.getByRole("button",{name:/FerriteCore/}).click();
+      await manage.screenshot({path:"logs/manage-selected.png"});
+      await button("Update · 1",manage).click();
+    } else await updateAll("Meadow");
     await page.waitForFunction(() => window.modMaintenanceTest.releaseApply !== null);
     await expectUpdating("Meadow");
-    assert.deepEqual(await writes(), [{ instanceId: "meadow" }]);
+    assert.deepEqual(await writes(), [expectedMeadow]);
     assert.equal(await page.getByRole("dialog").count(), 0);
     if (theme === "light") await page.evaluate(() => { window.modMaintenanceTest.failInventoryRefresh = true; });
     await page.evaluate(() => window.modMaintenanceTest.releaseApply());
@@ -317,8 +300,6 @@ async function checkMaintenance(theme, viewport) {
 
     await openInstance("River");
     await row("Explorer HUD").waitFor();
-    await button("Mod issues", toolbar).hover();
-    await page.getByRole("group", { name: "Mod issues" }).getByText("Explorer HUD requires Fabric API.").waitFor();
     await page.evaluate(() => {
       window.modMaintenanceTest.gameRunning = true;
       window.dispatchEvent(new Event("focus"));
@@ -328,7 +309,7 @@ async function checkMaintenance(theme, viewport) {
     await showMenu("River");
     await button("Update queued", menu("River")).and(page.locator(":disabled")).waitFor();
     await page.keyboard.press("Escape");
-    assert.deepEqual(await writes(), [{ instanceId: "meadow" }], "An active game defers all mod writes");
+    assert.deepEqual(await writes(), [expectedMeadow], "An active game defers all mod writes");
     await openInstance("Meadow");
     await page.evaluate(() => {
       window.modMaintenanceTest.gameRunning = false;
@@ -337,7 +318,7 @@ async function checkMaintenance(theme, viewport) {
     await page.waitForFunction(() => window.modMaintenanceTest.releaseRepair !== null);
     await openInstance("River");
     await expectUpdating("River");
-    assert.deepEqual(await writes(), [{ instanceId: "meadow" }, { instanceId: "river" }]);
+    assert.deepEqual(await writes(), [expectedMeadow, { instanceId: "river" }]);
     await page.evaluate(() => window.modMaintenanceTest.releaseRepair());
     await waitForCheckCount(4);
     await row("Fabric API").getByText("0.116.7", { exact: true }).waitFor();
@@ -372,11 +353,10 @@ async function checkMaintenance(theme, viewport) {
         arrow.left > status.left && arrow.right <= button.getBoundingClientRect().right;
     }), "Results keep instance artwork and title on the left, with room for status and navigation");
     await attentionResult.click();
-    await button("Mod issues", toolbar).hover();
-    await page.getByRole("group", { name: "Mod issues" }).getByText("The mod catalog is temporarily unavailable.").waitFor();
+    await page.getByText("The mod catalog is temporarily unavailable.",{exact:true}).waitFor();
     await page.evaluate(() => { window.modMaintenanceTest.failRiverCheck = false; });
     await button("Check again").click();
-    await row("Explorer HUD").getByText("Explorer HUD requires Fabric API.", { exact: true }).waitFor();
+    await waitForCheckCount(3);
     assert.equal(await button("Review dependencies").count(), 0);
     assert.deepEqual(await checkedIds(), ["meadow", "river", "river"]);
 
@@ -426,37 +406,6 @@ async function checkMaintenance(theme, viewport) {
   } catch (error) {
     if (errors.length) console.error(`Renderer errors in ${theme}:`, errors);
     throw error;
-  } finally {
-    await page.close();
-  }
-}
-
-async function checkDuplicateRouting() {
-  const page = await browser.newPage({ viewport: { width: 900, height: 680 }, reducedMotion: "reduce" });
-  page.setDefaultTimeout(9000);
-  try {
-    await page.route("**/*", route => route.request().url().startsWith(url) ? route.continue() : route.abort());
-    await page.addInitScript(mockNative, { theme: "light", duplicateFixture: true });
-    await page.goto(url);
-    await page.getByRole("button", { name: /^Notifications/ }).click();
-    await page.getByRole("button", { name: /^Attention needed, River · fabric-api/ }).click();
-    const choose = page.getByRole("button", { name: "Choose version for Fabric API", exact: true });
-    await choose.waitFor();
-    assert.equal(await choose.count(), 1, "A duplicate group is represented by one action even beyond the first page");
-    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Choose version for Fabric API");
-    const issues = page.getByRole("button", { name: "Mod issues", exact: true });
-    await issues.hover();
-    await page.getByText("Review duplicate versions in Mods.", { exact: true }).waitFor();
-    await choose.click();
-    const review = page.getByRole("region", { name: "Choose version", exact: true });
-    await review.getByRole("radio", { name: /fabric-api-new.jar/ }).check();
-    await review.getByRole("button", { name: "Keep this version", exact: true }).click();
-    await review.waitFor({ state: "hidden" });
-    assert.ok(await page.evaluate(() => window.modMaintenanceTest.calls.some(call => call.command === "choose_mod_version")));
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByRole("button", { name: "Updates", exact: true }).click();
-    await page.getByRole("button", { name: "Keep newest compatible versions", exact: true }).click();
-    await page.getByText("Older copies moved to local backups.", { exact: true }).waitFor();
   } finally {
     await page.close();
   }
@@ -528,7 +477,6 @@ async function checkDowngrade(theme, viewport) {
 try {
   await checkDowngrade("oled", { width: 1440, height: 900 });
   await checkDowngrade("light", { width: 900, height: 680 });
-  await checkDuplicateRouting();
   await checkMaintenance("oled", { width: 1440, height: 900 });
   await checkMaintenance("light", { width: 900, height: 680 });
   console.log("Mod maintenance passed in OLED and minimum-size Light. Verified cached rows and refresh, startup opt-out, global and per-instance checks, inline errors, direct updates, waiting for game exit, preserving disabled dependencies, and the separate Minecraft version setting.");

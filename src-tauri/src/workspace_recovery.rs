@@ -229,7 +229,7 @@ fn activate_repair(
     if repair_entries(&game, release, cancel)? != entries {
         return Err("The local files changed during repair. Try again.".into());
     }
-    crate::mod_duplicates::verify_mod_changes(&game.join("mods"), &incoming.join("mods"),
+    crate::instance_health::verify_mod_changes(&game.join("mods"), &incoming.join("mods"),
         entries.iter().filter_map(|entry| {
             let file = &release.manifest.files[entry.index];
             (file.category == "mods").then(|| file.file_name.trim_end_matches(".disabled").to_ascii_lowercase())

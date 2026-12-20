@@ -1,3 +1,5 @@
+import { QuickLaunch } from "./InstanceTools";
+import type { PortalTarget } from "../services/portal";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CheckIcon as Check, FolderIcon as Folder, BoxArrowDownIcon as FolderInput, FolderOpenIcon as FolderOpen, PencilIcon as Pencil, ArrowsOutLineVerticalIcon as UnfoldVertical, XIcon as X } from "../launcher-icons";
 import type { FolderChange, InstanceFolderCache } from "../services/use-instance-folders";
@@ -8,7 +10,8 @@ type Item = FolderDragItem & { loader: string };
 type Editor = { kind: "create"; ids: string[] } | { kind: "rename"; folderId: string } | { kind: "move"; instance: Item };
 const collapseKey = "delight-instance-folders-collapsed";
 
-export function InstanceFolders<T extends Item>({ cache, instances, query, loader, createOpen, onCloseCreate, renderInstance }: {
+export function InstanceFolders<T extends Item>({ cache, instances, query, loader, createOpen, onCloseCreate, renderInstance, play }: {
+  play?: (id:string,target:PortalTarget)=>void;
   cache: InstanceFolderCache; instances: T[]; query: string; loader: string; createOpen: boolean; onCloseCreate: () => void;
   renderInstance: (instance: T, organize: () => void) => ReactNode;
 }) {
@@ -151,9 +154,10 @@ export function InstanceFolders<T extends Item>({ cache, instances, query, loade
     </nav>
     <span className="instance-folder-sr" role="status">{announcement}</span>
     {drag.overlay}
-    {editor?.kind === "move" && <dialog ref={dialog} className="instance-folder-dialog" aria-labelledby="folder-editor-title" onCancel={e => { e.preventDefault(); closeEditor(); }} onClick={e => { if (e.target === e.currentTarget) closeEditor(); }}>
-      <header><h2 id="folder-editor-title">Move {editor.instance.name}</h2><button onClick={closeEditor} disabled={busy} aria-label="Close"><X size={18}/></button></header>
+    {editor?.kind === "move" && <dialog ref={dialog} className="instance-folder-dialog" aria-label={"Move "+editor.instance.name} onCancel={e => { e.preventDefault(); closeEditor(); }} onClick={e => { if (e.target === e.currentTarget) closeEditor(); }}>
+      <header><h2 id="folder-editor-title">{editor.instance.name}</h2><button onClick={closeEditor} disabled={busy} aria-label="Close"><X size={18}/></button></header>
       <div className="instance-folder-destinations">
+        {play && <QuickLaunch id={editor.instance.id} play={target=>{closeEditor();play(editor.instance.id,target)}}/>}
         <button disabled={busy || !ready} onClick={async () => { if (await move(editor.instance, null)) closeEditor(); }}><FolderInput size={16}/><span>Outside folders</span>{!assigned.has(editor.instance.id) && <Check size={15}/>}</button>
         {folders.map(f => <button key={f.id} disabled={busy || !ready} onClick={async () => { if (await move(editor.instance, f.id)) closeEditor(); }}><Folder size={16}/><span>{f.name}</span>{f.instanceIds.includes(editor.instance.id) && <Check size={15}/>}</button>)}
         <button disabled={busy || !ready} onClick={() => showEditor({ kind: "create", ids: [editor.instance.id] })}>New folder</button>

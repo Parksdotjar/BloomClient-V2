@@ -1,0 +1,12 @@
+{
+  "api": 1,
+  "id": "example.instance-info",
+  "name": "Instance Info",
+  "version": "1.0.0",
+  "rules": [
+    {
+      "event": "instance.summary",
+      "text": "{loader} · Minecraft {version} · {memoryMB} MB"
+    }
+  ]
+}

@@ -71,6 +71,15 @@ async function request(server,auth,device,g,name,query,extra,modsOnly=false){
        if(!s.data)return failure("Delight could not retrieve the requested details.");
        g.lastUsed=auth.now();
        if(!isSearch){
+         if(d.expanded && s.data.inventory){
+           const items=s.data.inventory;
+           d.inventories??=new Map();
+           d.inventories.set(s.scope,{
+             enabled:Object.fromEntries(items.map(i=>[i.id,i.enabled])),
+             projects:Object.fromEntries(items.filter(i=>i.project).map(i=>[i.project,i.enabled?"enabled":"disabled"])),
+             partial:items.length<s.data.mods+s.data.disabled
+           });
+         }
          if(modsOnly){
            if(!s.data.inventory)return failure("Cannot read this Fabric inventory safely.");
            auth.record(g,"Listed mods");

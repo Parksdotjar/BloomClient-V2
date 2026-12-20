@@ -2657,6 +2657,10 @@ body,
 .instance-workspace { padding: 20px 18px 34px; min-height: 100%; }
 .instance-hero-panel, .instance-manager { border: 1px solid var(--border); border-radius: 13px; background: var(--panel); }
 .instance-workspace { position: relative; }
+.extension-summaries {display:flex;flex-wrap:wrap;gap:8px 18px;max-height:84px;overflow:auto;margin:6px 0;font-size:13px}
+.extension-summaries span {display:flex;align-items:center;gap:8px;overflow-wrap:anywhere;min-width:0;color:var(--text)}
+.extension-summaries svg {flex:none}
+.extension-summaries b {font-weight:600}
 .content-drop-overlay { position: absolute; z-index: 40; top: 225px; right: 0; bottom: 0; left: 0; display: grid; place-items: center; overflow: hidden; border-radius: 13px; background: color-mix(in srgb, var(--page) 86%, transparent); backdrop-filter: blur(4px); color: var(--theme-ink, #fff); pointer-events: none; animation: content-drop-overlay-in 180ms ease-out both; }
 .content-drop-symbol { color: var(--theme-ink, #fff); filter: drop-shadow(0 4px 9px var(--theme-shadow, #000c)); animation: content-drop-symbol-in 260ms cubic-bezier(.2,.78,.2,1) both; }
 @keyframes content-drop-overlay-in { from { opacity: 0; } to { opacity: 1; } }

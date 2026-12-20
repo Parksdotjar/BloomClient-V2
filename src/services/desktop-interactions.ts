@@ -5,6 +5,11 @@ const preventBrowserMenu = (event: Event) => {
 };
 
 const preventInspectorShortcut = (event: KeyboardEvent) => {
+  if (document.querySelector(".au-inline") && (
+    ["F5","F6","BrowserBack","BrowserForward","BrowserHome","BrowserRefresh"].includes(event.key) ||
+    (event.altKey && ["ArrowLeft","ArrowRight","Home"].includes(event.key)) ||
+    ((event.ctrlKey || event.metaKey) && ["l","r","o","n","p","s","t","w","u","h"].includes(event.key.toLowerCase()))
+  )) event.preventDefault();
   if (event.target instanceof Element && event.target.closest("[data-recording-shortcut]")) return;
   const key = event.key.toLowerCase();
   const inspector = ["i", "j", "c"].includes(key);

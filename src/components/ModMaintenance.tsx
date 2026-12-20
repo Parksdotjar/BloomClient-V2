@@ -1,13 +1,10 @@
-import { useEffect, useId, useRef, useState } from "react";
 import { ArrowRightIcon as ArrowRight, CubeIcon as Cuboid, ArrowClockwiseIcon as RotateCw } from "../launcher-icons";
-import { hasCompatibleModUpdates, isModAdvisory, isModDuplicateIssue, modMaintenanceNeedsAttention, type ModMaintenance, type ModMaintenanceEntry } from "../services/mod-maintenance";
+import { hasCompatibleModUpdates, modMaintenanceNeedsAttention, type ModMaintenance, type ModMaintenanceEntry } from "../services/mod-maintenance";
 import { InstanceContentIssue } from "./InstanceContentIssue";
 import type { FollowUpdate } from "../services/follow-updates";
 import { hasUpdate } from "../services/follow-updates";
 import { CatalogArtwork } from "./CatalogFeedRow";
 import { SettingsRow } from "./SettingsRow";
-import { invoke } from "../services/invoke";
-import { userError } from "../services/user-error";
 import "./mod-maintenance.css";
 
 export function ModMaintenanceSettings({ maintenance, instances, libraryReady, followUpdates, onOpenInstance }: {
@@ -18,25 +15,6 @@ export function ModMaintenanceSettings({ maintenance, instances, libraryReady, f
   onOpenInstance: (id: string, release: boolean) => void;
 }) {
   const { entries, sweeping, lastCheck } = maintenance;
-  const [cleaning, setCleaning] = useState(false);
-  const [cleanupResult, setCleanupResult] = useState<{ message: string; details?: string }>();
-  const clean = async () => {
-    setCleaning(true);
-    setCleanupResult(undefined);
-    try {
-      const result = await invoke<{ archived: number; remaining: number; errors: string[] }>("keep_newest_mod_versions");
-      const message = result.archived ? "Older copies moved to local backups." :
-        result.remaining || result.errors.length ? "Some versions need attention." : "No duplicate versions found.";
-      setCleanupResult({
-        message: result.archived && result.remaining ? message + " Check Notifications for remaining conflicts." : message,
-        details: result.errors.join("\n") || undefined,
-      });
-    } catch (error) {
-      setCleanupResult({ message: "Couldn’t check duplicate versions.", details: userError(error) });
-    } finally {
-      setCleaning(false);
-    }
-  };
   const time = lastCheck ? new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "short" }).format(lastCheck.at) : "";
   const instanceResults = instances.flatMap(instance => {
     const entry = entries[instance.id];
@@ -73,13 +51,6 @@ export function ModMaintenanceSettings({ maintenance, instances, libraryReady, f
         })}
       </ul>}
     </div>}
-    <SettingsRow title="Duplicate mods" description="Keep the newest compatible versions across your instances and back up older copies.">
-      <button type="button" className="settings-action" disabled={!libraryReady || cleaning || Boolean(maintenance.active)}
-        onClick={() => void clean()}>{cleaning ? "Checking versions…" : "Keep newest compatible versions"}</button>
-    </SettingsRow>
-    {cleanupResult && (cleanupResult.details
-      ? <InstanceContentIssue title={cleanupResult.message} details={cleanupResult.details} />
-      : <p className="instance-mod-maintenance-result" role="status">{cleanupResult.message}</p>)}
   </>;
 }
 
@@ -121,62 +92,4 @@ export function InstanceModMaintenance({ entry, disabled, onCheck, onReview }: {
       {problem && !checking && <InstanceContentIssue {...problem} />}
     </div>
   </section>;
-}
-
-export function ModMaintenanceIssues({ entry, hasDuplicates, retry }: {
-  entry?: ModMaintenanceEntry;
-  hasDuplicates?: boolean;
-  retry: () => void;
-}) {
-  const panel = useId();
-  const root = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
-  const [pinned, setPinned] = useState(false);
-  const problem = maintenanceIssue(entry);
-  const canRetry = Boolean(problem || (entry?.report && !entry.report.complete));
-  const issues = entry?.report?.issues ?? [];
-  const duplicates = hasDuplicates ?? issues.some(isModDuplicateIssue);
-  const reasons = [...new Set([
-    ...(problem ? [problem.title, ...(problem.details ? [problem.details] : [])] : []),
-    ...(duplicates ? ["Review duplicate versions in Mods."] : []),
-    ...issues.filter(issue => !isModAdvisory(issue) && !isModDuplicateIssue(issue)).map(issue => issue.message),
-    ...(entry?.report?.dependencyIssues ?? []),
-  ])];
-  useEffect(() => {
-    if (!open) return;
-    const dismiss = (event: PointerEvent) => {
-      if (event.target instanceof Node && !root.current?.contains(event.target)) {
-        setOpen(false); setPinned(false);
-      }
-    };
-    document.addEventListener("pointerdown", dismiss);
-    return () => document.removeEventListener("pointerdown", dismiss);
-  }, [open]);
-  if (!reasons.length && !canRetry) return null;
-  return <div ref={root} className="mod-issues-trigger-wrap" onPointerEnter={() => setOpen(true)}
-    onPointerLeave={() => { if (!pinned && !root.current?.contains(document.activeElement)) setOpen(false); }}
-    onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) { setOpen(false); setPinned(false); } }}
-    onKeyDown={event => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      trigger.current?.focus();
-      setOpen(false); setPinned(false);
-    }}>
-    <button ref={trigger} type="button" className="mod-issues-trigger" aria-label="Mod issues" aria-controls={panel}
-      aria-expanded={open} onFocus={() => setOpen(true)}
-      onClick={() => { setOpen(!pinned); setPinned(!pinned); }}>
-      <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">
-        <path fill="currentColor" d="M9.55 3.55a2.8 2.8 0 0 1 4.9 0l8.17 14.52a2.6 2.6 0 0 1-2.27 3.88H3.65a2.6 2.6 0 0 1-2.27-3.88Z"/>
-        <path d="M12 8v5" stroke="#111" strokeWidth="2.35" strokeLinecap="round"/>
-        <circle cx="12" cy="16.75" r="1.2" fill="#111"/>
-      </svg>
-    </button>
-    {open && <div id={panel} className="mod-issues-popover" role="group" aria-label="Mod issues">
-      <ul>{(reasons.length ? reasons : ["The mods check is incomplete."]).map(reason => <li key={reason}>{reason}</li>)}</ul>
-      {canRetry && <button type="button" className="settings-action" onClick={retry} disabled={entry?.checking}>
-        <RotateCw size={14} />{entry?.checking ? "Checking\u2026" : "Check again"}
-      </button>}
-    </div>}
-  </div>;
 }

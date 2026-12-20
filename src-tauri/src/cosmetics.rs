@@ -771,7 +771,7 @@ pub fn set_file_enabled(
     }
     let source = folder.join(file);
     if enabled && file.ends_with(".disabled") {
-        crate::mod_duplicates::verify_enable(&folder, &source)?;
+        crate::instance_health::verify_enable(&folder, &source)?;
     }
     let target = folder.join(if enabled {
         record.file.clone()

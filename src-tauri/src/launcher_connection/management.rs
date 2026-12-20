@@ -41,7 +41,7 @@ pub(super) enum Task {
         preferences: Value,
     },
 }
-fn target(root: &Path, src: &Source) -> Result<InstanceConfig, ()> {
+pub(super) fn target(root: &Path, src: &Source) -> Result<InstanceConfig, ()> {
     let mut matches = crate::list_instances_blocking()
         .map_err(|_| ())?
         .into_iter()

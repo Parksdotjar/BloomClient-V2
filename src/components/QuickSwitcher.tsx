@@ -10,13 +10,22 @@ export type SwitchTarget = {
     kind: "instance" | "page" | "setting";
     run: () => void;
 };
-export function QuickSwitcher({ targets }: {
+export function QuickSwitcher({ targets, indexMods }: {
+    indexMods?: (current:()=>boolean)=>Promise<void>;
     targets: () => SwitchTarget[];
 }) {
     const bindings = useContext(ShortcutContext);
     const [open, setOpen] = useState(false);
     const [query, setQuery] = useState("");
     const [selected, setSelected] = useState(0);
+    const [, refresh] = useState(0);
+    const indexing = open && query.trim().length >= 2;
+    useEffect(()=>{
+        if (!indexing || !indexMods) return;
+        let live=true;
+        const timer=window.setTimeout(()=>void indexMods(()=>live).then(()=>{if(live)refresh(n=>n+1)}),120);
+        return ()=>{live=false; window.clearTimeout(timer)};
+    },[indexing,indexMods]);
     const dialog = useRef<HTMLDialogElement>(null);
     const input = useRef<HTMLInputElement>(null);
     const previous = useRef<HTMLElement | null>(null);
@@ -63,7 +72,7 @@ export function QuickSwitcher({ targets }: {
         if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom)
             close();
     } }}>
-    <div className="switcher-search"><Search size={21}/><input ref={input} role="combobox" aria-label="Search instances, pages and settings" aria-expanded="true" aria-controls="switcher-results" aria-activedescendant={results[active] ? `switch-result-${active}` : undefined} autoComplete="off" placeholder="Where to?" value={query} onChange={event => { setQuery(event.target.value); setSelected(0); }} onKeyDown={event => {
+    <div className="switcher-search"><Search size={21}/><input ref={input} role="combobox" aria-label="Search instances, pages and settings" aria-expanded="true" aria-controls="switcher-results" aria-activedescendant={results[active] ? `switch-result-${active}` : undefined} autoComplete="off" placeholder="Search instances, mods, settings and actions…" value={query} onChange={event => { setQuery(event.target.value); setSelected(0); }} onKeyDown={event => {
             if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                 event.preventDefault();
                 setSelected((active + (event.key === "ArrowDown" ? 1 : -1) + results.length) % (results.length || 1));

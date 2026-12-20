@@ -39,8 +39,10 @@ await page.addInitScript(({ minecraft, version }) => {
         case "plugin:event|listen": (state.listeners[args.event] ??= []).push(state.callbacks[args.handler]); return next++;
         case "search_modrinth_content":
           state.searched = true;
+          if (state.holdSearch) await new Promise(resolve => { state.finishSearch = resolve; });
           if (state.offline) throw new Error("Modrinth is offline");
           return { items: [{ provider: "Modrinth", projectId: "test-pack", title: "Fabulously Optimized", summary: "Community catalog result", slug: "fabulously-optimized", gameVersion: minecraft, fileSize: 1024 }], offset: 0, limit: 50, total: 1 };
+        case "list_modrinth_modpack_releases": state.review = args.projectId; return [];
         case "import_featured_modpack": {
           state.imports.push(args);
           if (state.fail) { state.fail = false; throw new Error("Could not install this pack"); }
@@ -87,7 +89,10 @@ try {
   await button("Supported Minecraft version").click();
   const choices = page.getByRole("dialog", { name: "Supported Minecraft version" });
   for (const name of ["26.4", "26.3", "1.21.11 · New"]) await choices.getByRole("button", { name, exact: true }).waitFor();
-  await page.keyboard.press("Escape");
+  await choices.getByRole("button", {name:"26.3 · Shaders preview",exact:true}).click();
+  await button("Install Delightfully Optimized (Shaders Preview)").click({trial:true});
+  await button("Supported Minecraft version").click();
+  await choices.getByRole("button",{name:"26.3",exact:true}).click();
   await page.getByRole("heading", { name: pack.name }).waitFor();
   await page.getByText(pack.summary, { exact: true }).waitFor();
   await page.getByText("Voxel coordinate cache on by default", { exact: true }).waitFor();
@@ -152,10 +157,25 @@ try {
   }
   await button("Import from GitHub").waitFor();
   assert.equal(await button("Open player link").count(), 0);
-  await page.evaluate(() => { window.packTest.offline = false; });
+  await page.evaluate(() => { window.packTest.offline = false; window.packTest.holdSearch = true; });
   await button("Add from Modrinth").click();
+  const bar = page.locator(".pack-placeholder").first();
+  await bar.waitFor();
+  await page.waitForFunction(() => !!window.packTest.finishSearch);
+  assert.equal(await bar.evaluate(el => getComputedStyle(el, "::after").animationName), "catalog-sweep");
+  await page.screenshot({path:"logs/modpacks-loading.png"});
+  const pitch = await bar.evaluate(el => el.nextElementSibling.offsetTop - el.offsetTop);
+  await page.evaluate(() => window.packTest.finishSearch());
   await button("Choose a version of Fabulously Optimized").waitFor();
+  assert.equal(await bar.count(), 0);
+  assert.equal(await page.locator(".modrinth-results li").first().evaluate(el => el.offsetHeight), pitch);
   assert.equal(await shelf.count(), 0);
+  await button("View Fabulously Optimized on Modrinth").click();
+  const preview = page.getByRole("dialog",{name:"Peek · modrinth.com"});
+  await preview.getByRole("button",{name:"Choose a version of Fabulously Optimized"}).click();
+  await page.waitForFunction(()=>window.packTest.review==="test-pack");
+  await preview.waitFor({state:"hidden"});
+  await page.getByRole("heading",{name:"Fabulously Optimized"}).waitFor();
   assert.deepEqual(errors, []);
   console.log("Featured packs passed: version/search filtering, offline discovery, locked details, install failure/retry, native progress, renamed installed instance and updated-copy selection. Native calls are fixtures.");
 } finally { await browser.close(); }

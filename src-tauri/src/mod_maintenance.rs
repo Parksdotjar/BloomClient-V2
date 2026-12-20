@@ -807,14 +807,6 @@ pub(super) fn commit_updates(
     commit_journal(root, journal, &stage.0)
 }
 
-pub(crate) fn archive_duplicate_mods(config: &InstanceConfig, originals: BTreeMap<String, String>) -> Result<(), String> {
-    if originals.is_empty() {
-        return Ok(());
-    }
-    let root = crate::readable_instance_root(config, true)?;
-    commit_journal(root, Journal { originals, incoming: BTreeMap::new(), runtime: None, github: None }, root).map(|_| ())
-}
-
 pub(crate) fn commit_github(
     config: &InstanceConfig,
     next: &InstanceConfig,
@@ -986,6 +978,7 @@ fn preserve_compatible_updates(
 #[tauri::command]
 pub(crate) async fn update_instance_mods(
     app: tauri::AppHandle,
+    selected_files: Option<Vec<String>>,
     instance_id: String,
     state: tauri::State<'_, LauncherState>,
 ) -> Result<ModUpdateResult, String> {
@@ -995,6 +988,16 @@ pub(crate) async fn update_instance_mods(
     } else {
         (plan.updates, plan.replacements)
     };
+    if let Some(files) = selected_files {
+        let selected: BTreeSet<_> = files.into_iter().collect();
+        replacements.retain(|old, _| selected.contains(old));
+        if replacements.is_empty() || replacements.len() != selected.len() {
+            return Err("Available updates changed. Check for updates and review the selection again.".into());
+        }
+        selection.retain(|_, entry| entry.action.kind != "update"
+            || replacements.values().any(|name| name == &entry.file.file_name));
+        retain_required_updates(&mut selection, &Selection::new());
+    }
     if selection.is_empty() {
         return if plan.summary.complete {
             Ok(ModUpdateResult::default())
@@ -1105,6 +1108,7 @@ fn with_download<T>(
             title: title.into(),
             version: String::new(),
             icon_url: None,
+            paused: false,
             state: "installing".into(),
             message: "Preparing verified files".into(),
             progress: 0,
@@ -1207,6 +1211,30 @@ mod tests {
             },
             known,
         )
+    }
+
+    #[test]
+    fn adding_a_mod_checks_new_conflicts_but_not_unchanged_pairs() {
+        let addon = version("addon", "addon1", "", serde_json::json!([
+            {"project_id":"library","dependency_type":"required"}
+        ]));
+        let library = version("library", "lib1", "", serde_json::json!([
+            {"project_id":"legacy","dependency_type":"incompatible"}
+        ]));
+        let legacy = version("legacy", "legacy1", "", serde_json::json!([]));
+        let blocker = version("blocker", "blocker1", "", serde_json::json!([
+            {"project_id":"addon","dependency_type":"incompatible"}
+        ]));
+        let resolve = |files: &[&ModrinthVersion]| {
+            let (mut report, versions) = inventory(files);
+            tauri::async_runtime::block_on(catalog::resolve_additions(
+                &mut report, &versions, Selection::new(), BTreeSet::from(["addon1.jar".into()]),
+                &mut Catalog::default(), &[],
+            ))
+        };
+        assert!(resolve(&[&addon, &library, &legacy]).is_ok());
+        let message = resolve(&[&addon, &library, &legacy, &blocker]).err().unwrap();
+        assert!(message.contains("addon1.jar") && message.contains("blocker1.jar"));
     }
 
     #[test]

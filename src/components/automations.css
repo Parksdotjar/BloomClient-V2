@@ -106,7 +106,7 @@
 .au-foot,
 .au-dialog > footer,
 .au-tile header,
-.au-dialog .au-vars {
+.au-board .au-vars {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -290,17 +290,7 @@ dialog.au-dialog {
 .au-step svg {
   flex: none;
 }
-dialog.au-wide {
-  width: 100vw;
-  height: 100dvh;
-  max-height: none;
-  max-width: none;
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
-  border: none;
-  border-radius: 0;
-}
+
 .au-board {
   height: 100%;
   display: grid;
@@ -444,7 +434,7 @@ dialog.au-wide {
 .au-output:first-child button:not(.react-flow__controls-button) {
   color: var(--fg);
 }
-.au-dialog .au-vars {
+.au-board .au-vars {
   gap: 1px;
   flex-wrap: wrap;
 }
@@ -584,26 +574,6 @@ dialog.au-wide {
 }
 .au-tools .au-tabs {
   margin-right: auto;
-}
-.au-window-buttons {
-  display: flex;
-  gap: 2px;
-  align-items: center;
-  padding-left: 10px;
-  border-left: 1px solid var(--line);
-  margin-left: 5px;
-}
-.auto-ui .au-window-buttons button:not(.react-flow__controls-button) {
-  width: 34px;
-  padding: 0;
-  background: transparent;
-}
-.auto-ui .au-window-buttons button:not(.react-flow__controls-button):hover {
-  background: var(--hover);
-}
-.auto-ui .au-window-buttons button:last-child:hover {
-  background: #bc3030;
-  color: #fff;
 }
 .au-window .au-dialog button {
   font-family: inherit;
@@ -1035,3 +1005,95 @@ dialog.au-wide {
   background: white;
   color: black;
 }
+
+/* The launcher owns the frame, palette and navigation. */
+.au-window.au-inline {
+  --theme-surface: var(--desktop-canvas);
+  --theme-ink: var(--text);
+  background: transparent;
+  height: auto;
+  overflow: visible;
+  min-width: 0;
+  color-scheme: inherit;
+}
+.au-inline .auto-ui {
+  font-family: inherit;
+  --fill: color-mix(in srgb, var(--fg) 5%, var(--base));
+  --au-grid: color-mix(in srgb, var(--fg) 19%, var(--base));
+}
+.au-inline .au-home { max-width: none; padding: 0; gap: 14px; position: relative; }
+.au-inline .au-tools { position: static; padding: 0; background: transparent; flex-wrap: wrap; }
+.au-inline .au-library-actions[hidden] { display:none; }
+.au-inline .au-library-actions p { margin-right: auto; }
+.au-inline .au-row > div { flex: 1 1 170px; min-width: 0; }
+.au-inline .au-row, .au-inline .au-home details { background: var(--settings-panel); border-color: var(--settings-border); }
+.au-inline .au-first { position: relative; isolation: isolate; overflow: hidden; background: var(--base); min-height: clamp(250px, 45dvh, 510px); align-content: center; gap: 8px; }
+.au-inline .au-first canvas { z-index:-1; color: color-mix(in srgb, var(--fg) 11%, var(--base)); }
+.au-inline .au-first b { color: var(--fg); font-size: 17px; }
+.au-first .au-primary { margin-top: 10px; }
+.au-example { display: flex; align-items:center; margin-bottom: 10px; }
+.au-example span { display:grid; place-items:center; width:40px; height:40px; background:var(--fill); border:1px solid var(--line); color:var(--fg); border-radius:12px; }
+.au-example i { width:31px; height:1px; background:var(--muted); }
+.app-shell.desktop-redesign[data-settings-workspace][data-workspace-rail] > main.content:has(.au-inline .au-board) {
+  padding-inline: 12px 38px;
+}
+.desktop-redesign[data-settings-workspace] main.content:has(.au-inline .au-board) {
+  container-type: size;
+  padding-block: 8px 14px;
+}
+.desktop-redesign[data-settings-workspace] .settings-page:has(.au-board) { width:100%; max-width:none; }
+.settings-section:has(.au-inline .au-board) > .settings-section-heading { display:none !important; }
+.au-inline .au-board {
+  height: max(398px, 100cqh);
+  background: var(--base);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+  outline: none;
+  min-width: 0;
+  grid-template-columns:minmax(0,1fr);
+  position:relative;
+}
+.au-inline .au-head, .au-inline .au-foot { background:var(--fill); padding:10px 12px; }
+.au-inline .au-head { flex-wrap:wrap; gap:6px; }
+.au-inline .au-head input { flex:1 1 110px; width:auto; min-width:90px; background:transparent; font-weight:600; }
+.au-inline .au-head input:hover, .au-inline .au-head input:focus-visible { background:var(--base); }
+.au-inline .au-head > button:not(.au-primary), .au-inline .au-dry { background:var(--hover); border-radius:9px; }
+.au-inline .au-head > button:not(.au-primary):hover { background:var(--line); }
+.au-inline .au-graphbar button:not(.react-flow__controls-button) { padding:5px 7px; min-height:28px; }
+.au-inline .au-tile header .au-delete { width:26px; height:26px; background:transparent; color:var(--muted); }
+.au-inline .au-tile header .au-delete:hover { background:var(--line); color:var(--fg); }
+.au-inline .au-foot { padding-block:7px; font-size:11px; }
+.au-inline .au-debug { position:absolute; }
+.au-inline .au-board .au-debug { bottom:10px; }
+.au-inline.au-window[data-theme] .au-tile header { color:var(--fg); }
+.au-inline .au-tile header > svg:first-child { color:var(--muted); }
+.au-inline .au-graphbar, .au-inline .au-inspect { max-width:calc(100% - 28px); }
+.au-inline .au-graphbar { flex-wrap:wrap; }
+.au-inline .au-graphbar button:not(.react-flow__controls-button):hover { background:var(--hover); }
+@container (max-width: 800px) {
+  .au-inline .au-head kbd, .au-inline .react-flow__minimap { display:none; }
+  .au-inline .au-foot { justify-content:flex-end; }
+  .au-inline .au-foot .au-tip { display:none; }
+}
+@container (max-width: 600px) {
+  .au-inline .au-head input { flex-basis:calc(100% - 56px); }
+  .au-inline .au-head button:not(.react-flow__controls-button) { padding-inline:7px; }
+  .au-inline .au-head .au-primary { margin-left:auto; }
+  .au-inline .au-foot:not(:has(.au-message)) { display:none; }
+  .au-inline .au-board { grid-template-rows:auto minmax(0,1fr) auto; }
+}
+@keyframes au-rise { from { opacity:0; translate:0 7px; } to { opacity:1; translate:0 0; } }
+@keyframes au-arrive { from { opacity:0; scale:.94; translate:-9px 0; } to { opacity:1; scale:1; translate:0 0; } }
+.au-inline[data-motion=true] :is(.au-tools, .au-row, .au-library-actions, .au-head > *, .au-graphbar, .au-foot, .au-first > :not(canvas)) {
+  animation: au-rise 215ms cubic-bezier(.2,.7,.2,1) backwards;
+}
+.au-inline[data-motion=true] :is(.au-head > :nth-child(2), .au-library-actions, .au-first b) { animation-delay:35ms; }
+.au-inline[data-motion=true] :is(.au-head > :nth-child(3), .au-first p) { animation-delay:65ms; }
+.au-inline[data-motion=true] :is(.au-head > :nth-child(4), .au-first button) { animation-delay:95ms; }
+.au-inline[data-motion=true] .au-head > :nth-child(5) { animation-delay:125ms; }
+.au-inline[data-motion=true] :is(.au-head > :nth-child(6), .au-graphbar) { animation-delay:155ms; }
+.au-inline[data-motion=true] .au-foot { animation-delay:190ms; }
+.au-inline[data-motion=true] .au-tile { animation: au-arrive 235ms cubic-bezier(.2,.7,.2,1) backwards; transform-origin:left center; }
+.au-inline[data-motion=true] .react-flow__node:nth-child(2) .au-tile { animation-delay:65ms; }
+.au-inline[data-motion=true] .react-flow__node:nth-child(n+3) .au-tile { animation-delay:120ms; }

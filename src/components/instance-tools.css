@@ -1,0 +1,19 @@
+.instance-folder-dialog.instance-tools { width: min(610px,calc(100vw - 48px)); overflow:auto; font-size:13px; }
+.instance-tools header { margin-bottom:14px; }
+.instance-tools input { width:100%; padding:9px 12px; color:var(--text); background:var(--control); border:1px solid var(--border); border-radius:8px; }
+.instance-tools .tool-line,.instance-tools .tool-actions,.instance-tools .tool-list > button { display:flex; gap:8px; align-items:center; padding:10px 0; }
+.instance-tools .tool-actions { flex-wrap:wrap; }
+.instance-tools button { gap:6px; white-space:nowrap; }
+.instance-tools button:disabled { opacity:.45; cursor:default; }
+.instance-tools .tool-list { max-height:50vh; overflow:auto; margin-block:8px; }
+.instance-tools .tool-list > button,.instance-tools .tool-list .tool-line { width:100%; text-align:left; padding:10px; background:transparent; border:0; border-bottom:1px solid var(--border); }
+.instance-tools .tool-list > button:is(:hover,[aria-pressed=true]) { background:var(--desktop-selection); }
+.instance-tools .tool-list > button[aria-pressed=false] > svg { opacity:.15; }
+.instance-tools .tool-list > button[aria-pressed=true] > svg { color:var(--accent); }
+.instance-tools small { display:block; font-size:12px; line-height:1.5; color:var(--muted); }
+.instance-tools .tool-list span { flex:1; min-width:0; white-space:normal; overflow-wrap:anywhere; }
+.instance-tools [role=alert],.instance-tools .tool-warning { color:var(--text); white-space:pre-wrap; overflow-wrap:anywhere; }
+.instance-tools .tool-warning svg { color:#dfaa57; vertical-align:middle; }
+.queue-actions { display:flex; gap:3px; }
+.content-download-task .queue-actions .cancel-download { width:26px; height:28px; min-width:0; padding:0; }
+@media(max-width:950px){ .content-download-task:has(.queue-actions) { flex-wrap:wrap; gap:6px; } }

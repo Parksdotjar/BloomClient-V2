@@ -1,6 +1,9 @@
 mod catalog;
+mod developer;
+pub(crate) use developer::{developer_mods,developer_install};
 mod local;
 mod management;
+mod game;
 mod mods;
 mod profile;
 pub(crate) use profile::Plan as SetupPlan;
@@ -11,7 +14,7 @@ pub(crate) fn automation_summary(config: &crate::InstanceConfig) -> Result<Value
 pub(crate) fn inspect_action(id: &str) -> Result<Value, String> {
     local::inspect(&crate::bloom_data_dir()?, id).map_err(|_| "Diagnostics require a managed, non-featured instance.".into())
 }
-pub(crate) use local::copy_managed;
+pub(crate) use local::{copy_managed, copy_snapshot};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{sync::Mutex, time::Duration};
@@ -23,6 +26,7 @@ struct Connection {
     session: String,
     player: String,
     token: String,
+    expanded: bool,
     max_fps: u32,
 }
 
@@ -173,21 +177,29 @@ pub(crate) async fn launcher_connection(
         .timeout(Duration::from_secs(6))
         .build()
         .map_err(|_| FAILED)?;
-    let (handle, max_fps) = if action != "connect" {
+    let (handle, max_fps, expanded) = if action != "connect" {
         let mut guard = state.0.lock().map_err(|_| FAILED)?;
         let connection = guard
             .as_ref()
             .filter(|c| c.session == session && c.player == player)
             .ok_or(FAILED)?;
-        let credentials = (connection.token.clone(), connection.max_fps);
+        let credentials = (connection.token.clone(), connection.max_fps, connection.expanded);
         if matches!(action, "pause" | "disconnect") {
             *guard = None;
         }
         credentials
     } else {
-        (String::new(), 165)
+        (String::new(), 165, false)
     };
     if action == "sync" {
+        if expanded {
+            body["shared"]["expanded"] = json!(true);
+        } else if let Some(prefs) = body["shared"]["preferences"].as_object_mut() {
+            for key in ["interfaceFont", "homeLayout", "rightSidebar", "startupBehavior",
+                "tray", "dividerStrength", "railHoverBrightness", "buttonPressDuration"] {
+                prefs.remove(key);
+            }
+        }
         body["shared"]["plan"] = json!(setup_action(max_fps));
     }
     let credential = if matches!(action, "connect" | "verify") {
@@ -221,22 +233,27 @@ pub(crate) async fn launcher_connection(
     if action == "begin" {
         let result = async {
             let _reservation = crate::reserve_update_activity(&launcher).map_err(|_| ())?;
+            if value["task"]["type"] == "game" {
+                if !expanded { return Err(()); }
+                let task = serde_json::from_value(value["task"].clone()).map_err(|_| ())?;
+                return game::run(task, player).await.map(|report| (true, Value::Null, report));
+            }
             if let Ok(task) = serde_json::from_value::<InstanceTask>(value["task"].clone()) {
-                perform(task, player).await.map(|ok| (ok, Value::Null))
+                perform(task, player).await.map(|ok| (ok, Value::Null, Value::Null))
             } else {
                 let task = serde_json::from_value(value["task"].clone()).map_err(|_| ())?;
-                management::run(task, player, max_fps).await
+                management::run(task, player, max_fps).await.map(|(ok, prefs)| (ok, prefs, Value::Null))
             }
         }
         .await;
         let _ = client
             .post("https://delightproductions.org/mcp/device/finish")
             .bearer_auth(handle)
-            .json(&json!({"id":body["id"],"ok":result.is_ok()}))
+            .json(&json!({"id":body["id"],"ok":result.is_ok(),"game":result.as_ref().ok().map(|r| &r.2)}))
             .send()
             .await;
         return Ok(match result {
-            Ok((undoable, preferences)) => {
+            Ok((undoable, preferences, _)) => {
                 json!({"ok":true,"undoable":undoable,"preferences":preferences})
             }
             Err(()) => json!({"ok":false}),
@@ -258,6 +275,7 @@ pub(crate) async fn launcher_connection(
             session,
             player,
             token: token.to_owned(),
+            expanded: value["expanded"] == true,
             // Older protocol 5 services reject the entire sync above 165 FPS.
             max_fps: if value["maxPlanFps"] == profile::MAX_FPS {
                 profile::MAX_FPS

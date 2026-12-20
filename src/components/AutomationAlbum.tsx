@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useAutomationProfile } from "./AutomationTheme";
 import { photo, savePhotos, slots } from "../services/automation-images";
 export function AutomationAlbum({ mode }: { mode: string }) {
-  const profile = getCurrentWindow().label.replace(/^automations-/, "");
+  const profile = useAutomationProfile();
   const [pictures, set] = useState<Record<string, string>>({}),
     [error, warn] = useState(""),
     [busy, lock] = useState(false);

@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { openPeek } from "./Peek";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { PackArtwork, artwork } from "./PackArtwork";
 import { SettingsHeading, Toggle } from "../main";
@@ -356,7 +357,7 @@ export function PublishedPack({
           </div>
         )}
         <footer>
-          <button onClick={() => void openUrl(url).catch((e) => notice(String(e), "github", "error"))}>
+          <button onClick={() => void openPeek(url).catch((e) => notice(String(e), "github", "error"))}>
             View on GitHub <ArrowSquareOutIcon size={15} />
           </button>
           <button className="primary" onClick={done}>

@@ -33,7 +33,7 @@ export function devices(auth) {
    const token=secret();
    g.owner=digest(deviceId);
    g.device={verified:auth.now(),hash:digest(token),deadline:auth.now()+15000,approved:true};
-   return {token,access:view(g),maxPlanFps:240};
+   return {token,access:view(g),maxPlanFps:240,expanded:g.policy===6};
  }
  function verify(token,{player,deviceId,linked=true}){
    const [key,g]=identify(token);

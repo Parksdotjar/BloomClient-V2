@@ -166,7 +166,7 @@ fn reachable(
     names
 }
 
-async fn resolve_additions(
+pub(super) async fn resolve_additions(
     report: &mut CompatibilityReport,
     versions: &HashMap<String, ModrinthVersion>,
     mut selection: Selection,
@@ -175,7 +175,7 @@ async fn resolve_additions(
     pins: &[PlayerFile],
 ) -> Result<Selection, String> {
     super::super::assess(report, versions, &[]);
-    let roots = reachable(report, versions, direct);
+    let roots = reachable(report, versions, direct.clone());
     for file in report
         .files
         .iter()
@@ -187,18 +187,20 @@ async fn resolve_additions(
                 file.file_name
             ));
         }
+        // Existing dependencies still need their providers, but a conflict
+        // between two unchanged files belongs in the separate maintenance review.
+        if !direct.contains(&file.file_name) {
+            continue;
+        }
         if let Some(version) = super::matched_version(file, versions) {
-            if report
-                .files
-                .iter()
-                .filter(|other| other.enabled)
-                .any(|other| {
-                    super::matched_version(other, versions).is_some_and(|other| {
+            if let Some(conflict) = report.files.iter().find(|other| {
+                other.enabled && other.file_name != file.file_name
+                    && super::matched_version(other, versions).is_some_and(|other| {
                         incompatible(version, other) || incompatible(other, version)
                     })
-                })
-            {
-                return Err(format!("{} conflicts with an enabled mod.", file.file_name));
+            }) {
+                return Err(format!("{} conflicts with {}. Choose compatible versions in Mods.",
+                    file.file_name, conflict.file_name));
             }
         }
     }
@@ -936,7 +938,16 @@ pub(super) fn check_staged_fabric_requirements(
                 return Err(StagedIssue {
                     files: incoming.iter().filter(|(_, declared)| has_provider(declared, id, predicate, false))
                         .map(|(name, _)| name.clone()).collect(),
-                    message: format!("{} conflicts with the proposed {id}.", file.mod_name.as_deref().unwrap_or(&file.file_name)),
+                    message: {
+                        let name = file.mod_name.as_deref().unwrap_or(&file.file_name);
+                        if config.featured_pack.as_ref().is_some_and(|pack|
+                            protected_mod(&pack.mods, &file.file_name, file.project_id.as_deref()))
+                        {
+                            format!("{name} blocks {id}. This pack requires {name}. Use a different instance or a compatible release.")
+                        } else {
+                            format!("{name} ({}) blocks {id}. Review the two versions in Mods.", file.file_name)
+                        }
+                    },
                 });
             }
         }

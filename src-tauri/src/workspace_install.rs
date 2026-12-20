@@ -562,7 +562,7 @@ fn stage_release(
             &format!("Verifying {}", file.file_name));
         stage_file(&client, &pending.0, release, file, cancel)?;
     }
-    crate::mod_duplicates::verify_staged_mods(&pending.0.join("mods"))?;
+    crate::instance_health::verify_staged_mods(&pending.0.join("mods"))?;
     crate::pack_compatibility::runtime::verify_release(release, |file| {
         pending.0.join(&file.category).join(&file.file_name)
     })?;
