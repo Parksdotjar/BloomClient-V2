@@ -9,6 +9,7 @@ public final class BloomCosmeticsClient implements ClientModInitializer {
         BloomCapeService.get().start();
         DelightWings.get().start();
         DelightWings.hats().start();
+        DelightWings.buddies().start();
         DelightWingLayer.register();
         DelightWingPreview.register();
         BloomPresence.start();

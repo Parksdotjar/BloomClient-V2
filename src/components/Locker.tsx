@@ -4,7 +4,7 @@ import { DelightPlayerPreview } from "./DelightPlayerPreview";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { chooseEquipment, equipmentSlot, readEquipment, useEquipment } from "../services/locker-equipment";
 import { invoke } from "../services/invoke";
-import { CaretLeftIcon as ChevronLeft, CaretRightIcon as ChevronRight, TShirtIcon as Shirt, ArrowClockwiseIcon as RotateCw, StackIcon as Layers, FlagIcon as Flag, FeatherIcon, BaseballCapIcon, BackpackIcon as Backpack } from "../launcher-icons";
+import { CaretLeftIcon as ChevronLeft, CaretRightIcon as ChevronRight, TShirtIcon as Shirt, ArrowClockwiseIcon as RotateCw, StackIcon as Layers, FlagIcon as Flag, FeatherIcon, BaseballCapIcon, StarIcon, BackpackIcon as Backpack } from "../launcher-icons";
 import { CapePreview, LockerSkinPreview, type CapeAnimation } from "./CapePreview";
 import { CapeDisplay } from "./CapeDisplay";
 import { CloakThumbnail } from "./CloakThumbnail";
@@ -158,7 +158,7 @@ export async function getEquippedCloak(accountId: string) {
 }
 
 type EquippedModel = { item: WingRevision; colors: WingColors };
-function useWornModel(accountId: string, category: "wings" | "hats") {
+function useWornModel(accountId: string, category: "wings" | "hats" | "buddies") {
   const source = modelPages[category].locker.useValue(accountId);
   const equipped = source.value?.equipped;
   const item = source.value?.items.find(item => item.id === equipped?.id && item.revision === equipped.revision);
@@ -172,8 +172,9 @@ function EquippedLook({ accountId, motion, onSection }: { accountId: string; mot
   const cloakSource = cloakLocker.useValue(accountId);
   const equipment = cloakEquipment.useValue(accountId);
   const wings = useWornModel(accountId, "wings");
+  const buddies = useWornModel(accountId, "buddies");
   const hats = useWornModel(accountId, "hats");
-  const sources = [wardrobe, cloakSource, equipment, wings, hats];
+  const sources = [wardrobe, cloakSource, equipment, wings, hats, buddies];
   const missing = (source: {value?: unknown; error?: string}) =>
     source.error ? "Unavailable" : source.value === undefined ? "Loading…" : undefined;
   const skin = wardrobe.value?.currentSkin;
@@ -181,7 +182,7 @@ function EquippedLook({ accountId, motion, onSection }: { accountId: string; mot
   const selectedCloak = equipmentSlot("cloak:" + accountId);
   const cloakId = selectedCloak.active || selectedCloak.timer !== undefined ? localCloak : equipment.value?.capeId;
   const cloak = cloakSource.value?.items.find(item => item.id === cloakId);
-  const model = wings.gear ?? hats.gear;
+  const [model, additional, third] = [wings.gear, hats.gear, buddies.gear].filter(Boolean);
   const wing = wings.gear?.item.slot === "back" ? undefined : wings.gear;
   const back = wings.gear?.item.slot === "back" ? wings.gear : undefined;
   const modelArt = (gear?: EquippedModel) => gear && <WingPreview item={gear.item} colors={gear.colors} motion={false} cosmeticOnly/>;
@@ -191,6 +192,7 @@ function EquippedLook({ accountId, motion, onSection }: { accountId: string; mot
     ["Minecraft capes", "Minecraft cape", cape?.name ?? missing(wardrobe), Flag, cape && <CapeDisplay texture={cape.texture} motion={false}/>],
     ["Wings", "Wings", wing?.item.name ?? missing(wings), FeatherIcon, modelArt(wing)],
     ["Back", "Back", back?.item.name ?? missing(wings), Backpack, modelArt(back)],
+    ["Buddies", "Shoulder buddy", buddies.gear?.item.name ?? missing(buddies), StarIcon, modelArt(buddies.gear)],
     ["Hats", "Hat", hats.gear?.item.name ?? missing(hats), BaseballCapIcon, modelArt(hats.gear)],
   ] as const;
   return <div className="locker-content equipped-workspace">
@@ -206,7 +208,7 @@ function EquippedLook({ accountId, motion, onSection }: { accountId: string; mot
       </div>}
     </div>
     <aside className="locker-detail" aria-label="Equipped character">
-      {!wardrobe.value && !wardrobe.error ? <span role="status">Loading character…</span> : <DelightPlayerPreview equippedStage model={model} additional={wings.gear ? hats.gear : undefined}
+      {!wardrobe.value && !wardrobe.error ? <span role="status">Loading character…</span> : <DelightPlayerPreview equippedStage model={model} additional={additional} third={third}
         texture={wings.gear ? undefined : cloak?.textureUrl || cape?.texture} animation={cloak?.animation}
         skinUuid={accountId} skinTexture={skin?.texture} variant={skin?.variant} motion={motion}
         focus="body" front={!!model || (!cloak && !cape)}/>}
@@ -270,7 +272,7 @@ export function Locker(props: {
     accountId: modelAccountId,
     motion: props.motion,
     onNotify: props.onNotify,
-    category: category === "Back" ? "back" as const : category === "Hats" ? "hats" as const : "wings" as const,
+    category: category === "Buddies" ? "buddies" as const : category === "Back" ? "back" as const : category === "Hats" ? "hats" as const : "wings" as const,
     onOpenLocker: (id: string) => {
       setModelSelection({ id, account: modelAccountId, section: category });
       onSection(category);
@@ -297,7 +299,7 @@ export function Locker(props: {
       section === "Cloaks" ? <CloakCollection key={profile?.id || "guest"} {...props}
         onPartner={id => openPartner(id, "Cloaks")} inspectClaim={!!claim.inspect} onInspected={() => setClaim(old => ({ ...old, inspect: false }))}
         onBrowse={() => onSection("Shop")} catalogRevision={claim.sequence} claimedId={claim.account === profile?.id ? claim.id : undefined}/> :
-      (section === "Wings" || section === "Back" || section === "Hats") && modelAccountId
+      (section === "Wings" || section === "Back" || section === "Hats" || section === "Buddies") && modelAccountId
         ? <WingsShelf mode="locker" key={section + modelAccountId} {...modelShelf(section)} initialId={modelSelection?.section === section && modelSelection.account === modelAccountId ? modelSelection.id : undefined}/> :
       !profile ? <div className="locker-inline-state"><h2>Sign in to Minecraft</h2><p>Your equipped look and wardrobe appear here when signed in.</p></div> :
       section === "Equipped look" ? <EquippedLook key={profile.id} accountId={profile.id} motion={props.motion} onSection={onSection}/> :

@@ -43,7 +43,11 @@
 }
 
 .desktop-notification-center[data-update-confirm] {
-  --desktop-island-width: max(174px, calc(var(--desktop-island-text-width, 120px) + 2 * var(--island-update-confirm-inset) + var(--island-update-control-gap) + var(--island-update-dismiss-size) + var(--island-update-action-padding, 0px)));
+  --desktop-island-width: max(174px, calc(var(--desktop-island-text-width, 120px) + var(--island-update-start, var(--island-update-confirm-inset)) + var(--island-update-confirm-inset) + var(--island-update-control-gap) + var(--island-update-dismiss-size) + var(--island-update-action-padding, 0px)));
+}
+
+.desktop-notification-center[data-update-confirm]:has(.desktop-launcher-update-action):not(:has(.desktop-island-update-status)) {
+  --island-update-start: 0px;
 }
 
 .desktop-notification-center[data-update-confirm]:has(.desktop-launcher-update-action) {
@@ -404,7 +408,7 @@
 .desktop-island-update-confirm {
   justify-content: center;
   gap: var(--island-update-control-gap);
-  padding-inline: var(--island-update-confirm-inset);
+  padding-inline: var(--island-update-start, var(--island-update-confirm-inset)) var(--island-update-confirm-inset);
   pointer-events: auto;
   animation: desktop-island-appear 180ms ease-out both;
 }
@@ -417,8 +421,8 @@
 }
 
 .desktop-titlebar .desktop-launcher-update-action {
-  flex: none;
-  block-size: calc(var(--desktop-island-compact-height) - 6px);
+  flex: 1 0 auto;
+  block-size: 100%;
   padding-inline: var(--island-update-action-inset);
   border-radius: var(--desktop-island-pill-radius);
   background-color: var(--accent);

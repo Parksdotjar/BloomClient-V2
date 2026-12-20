@@ -5,6 +5,7 @@ import { cosmeticColorLabels, wingRequest,
   type CosmeticCategory, type EquippedWing, type Tint, type WingColors, type WingOffer } from "../services/delight-wings";
 import { CustomAccentPicker } from "./CustomAccentPicker";
 import { modelPages } from "../services/locker-panels";
+import { HatHelmetToggle, useHatPreferences } from "./HatHelmetToggle";
 import { WingPreview } from "./WingPreview";
 import { LockerSkinPreview } from "./CapePreview";
 import { filterLockerItems, LockerSearch } from "./LockerSearch";
@@ -23,14 +24,14 @@ type Props = {
 
 export function WingsShelf({ mode, category = "wings", accountId, motion, initialId, onOpenLocker, onNotify }: Props) {
   const player = accountId ?? "public";
-  const pages = modelPages[category === "hats" ? "hats" : "wings"];
+  const pages = modelPages[category === "back" ? "wings" : category];
   const cache = pages[mode];
   const panel = cache.useValue(player);
   const [optimistic, setOptimistic] = useState<EquippedWing | null>();
   const catalog = useMemo(() => {
     const data = panel.value;
     if (!data) return undefined;
-    const slot = category === "hats" ? "hat" : category === "back" ? "back" : undefined;
+    const slot = category === "buddies" ? "buddy" : category === "hats" ? "hat" : category === "back" ? "back" : undefined;
     return { ...data, equipped: optimistic === undefined ? data.equipped : optimistic, items: data.items.filter(item => item.slot === slot) };
   }, [panel.value, category, optimistic]);
   const [selected, setSelected] = useState<string | null>();
@@ -47,6 +48,7 @@ export function WingsShelf({ mode, category = "wings", accountId, motion, initia
   const shop = mode === "shop";
   const detailOnly = shop && !!initialId;
   const hats = category === "hats";
+  const helmet = useHatPreferences(hats && !shop ? accountId : undefined, onNotify);
   const label = category === "back" ? "back cosmetics" : category;
   useEffect(() => {
     alive.current = true;
@@ -63,7 +65,11 @@ export function WingsShelf({ mode, category = "wings", accountId, motion, initia
   }
 
   const item = catalog?.items.find(offer => detailOnly ? offer.id === initialId : offer.revision === (selected === undefined ? initialSelection : selected));
-  const labels = item?.id === "mushroom-cap"
+  const labels = item?.id === "peppermint-horns"
+    ? { left: "Candy", right: "Sugar", trim: "Gold", rightOuter: "Pine" }
+    : item?.id === "santa-hat"
+    ? { left: "Crown", right: "Tip", trim: "White trim", rightOuter: "Frost shading" }
+    : item?.id === "mushroom-cap"
     ? { left: "Crown", right: "Spores", trim: "Brim", rightOuter: "Stem" }
     : item?.id === "miners-helmet"
       ? { left: "Center strip", right: "Helmet shell", trim: "Lamp lens", rightOuter: "Lamp housing" }
@@ -153,7 +159,7 @@ export function WingsShelf({ mode, category = "wings", accountId, motion, initia
               </div>
           </article>;
         })}
-      </div> : <div className="locker-inline-state">{shop ? "No " + label + " are available for this build." : hats ? "Hats you add from Shop appear here." : category === "back" ? "Back cosmetics you add from Shop appear here." : "Wings you add from Shop appear here."}</div>}
+      </div> : <div className="locker-inline-state">{shop ? "No " + label + " are available for this build." : hats ? "Hats you add from Shop appear here." : category === "back" ? "Back cosmetics you add from Shop appear here." : category === "buddies" ? "Buddies you add from Shop appear here." : "Wings you add from Shop appear here."}</div>}
     </section>}
     {!item && skinPreview}
     {item && finish && <aside className="locker-detail wing-detail" aria-label={item.name + " preview"}>
@@ -161,6 +167,7 @@ export function WingsShelf({ mode, category = "wings", accountId, motion, initia
       <WingPreview item={item} motion={motion} accountId={accountId}
         colors={preview ? { ...finish, [preview.key]: preview.color } : finish}/>
       <div className="locker-detail-copy"><h2>{item.name}</h2></div>
+      {hats && !shop && <HatHelmetToggle preference={helmet} id={item.id} name={item.name}/>}
       <fieldset className="wing-colors" disabled={pending}>
         <legend>{shop ? "Preview colors" : "Colors"}</legend>
         {colorControls.map(([key, name]) => <div className="wing-color" key={item.revision + key}>

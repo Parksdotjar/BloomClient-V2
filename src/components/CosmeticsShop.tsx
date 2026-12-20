@@ -62,7 +62,7 @@ function Store({ accountId, modelAccountId, motion, onAdded, onOpenLocker, onNot
   const restorePosition = useRef<(() => void) | undefined>(undefined);
   const nextFocus = useRef<string | undefined>(undefined);
   const { pages, errors, busy, refresh, markOwned } = useShopCatalog(accountId, modelAccountId);
-  const items = useMemo(() => [...(pages.cloaks?.items ?? []), ...(pages.wings?.items ?? []), ...(pages.hats?.items ?? [])], [pages]);
+  const items = useMemo(() => [...(pages.cloaks?.items ?? []), ...(pages.wings?.items ?? []), ...(pages.hats?.items ?? []), ...(pages.buddies?.items ?? [])], [pages]);
   const surface = useChangedRows(Object.keys(pages).length ? items : undefined, accountId ?? "public");
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
@@ -126,7 +126,7 @@ function Store({ accountId, modelAccountId, motion, onAdded, onOpenLocker, onNot
   </nav>;
   const backButton = <button type="button" className="store-back" onClick={back}><ArrowLeftIcon size={15}/>{backLabel}</button>;
   const openItem = (item: ShopOffer) => navigate({ type: "item", id: item.id, category: item.category });
-  const sourceNames = { cloaks: "Cloaks", wings: "Wings and back items", hats: "Hats" };
+  const sourceNames = { cloaks: "Cloaks", wings: "Wings and back items", hats: "Hats", buddies: "Buddies" };
   const stale = (Object.keys(sourceNames) as (keyof typeof sourceNames)[]).filter(k => errors[k] || pages[k]?.offline);
   const loading = !Object.keys(pages).length && !stale.length;
   const toolbar = <div className="store-toolbar">

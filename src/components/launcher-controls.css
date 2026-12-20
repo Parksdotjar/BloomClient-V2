@@ -151,7 +151,8 @@
 .settings-search-results small { margin-left: auto; color: var(--muted); }
 :root[data-spacing="compact"] .desktop-redesign .settings-card .setting-row { min-height: 45px; padding-block: 9px; }
 :root[data-spacing="compact"] .desktop-redesign .instance-list-row { min-height: 44px; }
-:root[data-spacing="compact"] .desktop-redesign :is(.instance-nav-name, .desktop-context-links button) { min-height: 29px; }
+:root[data-spacing="compact"] .desktop-instance-link { --instance-size: 29px; }
+:root[data-spacing="compact"] .desktop-redesign .desktop-context-links button { min-height: 29px; }
 :root[data-spacing="compact"] .desktop-redesign :is(.download-task,.story-list article) { padding-block: 7px; }
 
 .desktop-redesign .select-wrap .select-trigger {

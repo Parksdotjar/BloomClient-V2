@@ -42,3 +42,18 @@
 
 .desktop-locker .locker-preview:has(> .equipped-worn-surface) { flex: none; }
 .equipped-worn-surface { width: 100%; height: 100%; }
+
+.hat-helmet {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-block: 1px solid var(--cosmetic-line);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: start;
+}
+.hat-helmet > svg, .hat-helmet small { color: var(--muted); }
+.hat-helmet small { display: block; font-size: 12px; font-weight: 400; margin-top: 2px; }
+.hat-helmet .toggle { margin-inline-start: auto; flex-shrink: 0; }

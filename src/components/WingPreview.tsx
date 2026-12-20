@@ -41,8 +41,8 @@ export function WingPreview(props: WornPreviewProps) {
       skinUuid={accountId}
       skinTexture={skinTexture}
       variant={variant}
-      front={front ?? item.slot === "hat"}
-      focus={front ? "body" : item.slot === "hat" ? "head" : "back"}
+      front={front ?? (item.slot === "hat" || item.slot === "buddy")}
+      focus={front || item.slot === "buddy" ? "body" : item.slot === "hat" ? "head" : "back"}
       texture={capeTexture}
       animation={capeAnimation}
     />

@@ -10,11 +10,13 @@ const errors = [];
 page.on('pageerror', e => errors.push(e.message));
 await page.route('**/*', route => route.request().url().startsWith(url) || route.request().url().startsWith('data:') ? route.continue() : route.abort());
 const back = process.argv.includes('--back');
-const mushroom = process.argv.includes('--mushroom');
-const category = mushroom ? 'Hats' : back ? 'Back' : 'Wings';
+const helmet = process.argv.includes('--helmet');
+const mushroom = helmet || process.argv.includes('--mushroom');
+const buddy = process.argv.includes('--buddy');
+const category = buddy ? 'Buddies' : mushroom ? 'Hats' : back ? 'Back' : 'Wings';
 const entries = JSON.parse(await readFile(new URL('../public/delight-wings/catalog.json', import.meta.url), 'utf8')).entries;
 const secondHat = mushroom && entries.find(item => item.id === 'bunny-ears');
-const offer = entries.find(item => mushroom ? item.id === 'mushroom-cap' : item.slot === (back ? "back" : undefined));
+const offer = entries.find(item => buddy ? item.id === 'pip-penguin' : mushroom ? item.id === 'mushroom-cap' : item.slot === (back ? "back" : undefined));
 await page.addInitScript(({offer,secondHat}) => {
   const profile = {id:'wing-ui-account',name:'Wing Check'};
   localStorage.setItem('bloom-profile',JSON.stringify(profile));
@@ -42,8 +44,17 @@ await page.addInitScript(({offer,secondHat}) => {
     async invoke(command,args){
       state.calls.push({command,args});
       if(command==="capture_picker_view")return window.capturePickerView();
+      if (command === 'get_hat_preferences') return { hidden: state.hidden ?? ['mushroom-cap', 'santa-hat'] };
+      if (command === 'set_hat_preference') {
+        if (args.accountId !== profile.id) throw new Error('Wrong profile');
+        if (state.failSave) { state.failSave = false; throw new Error('Could not save helmet settings.'); }
+        const hidden = new Set(state.hidden ?? ['mushroom-cap', 'santa-hat']);
+        if (args.hide) hidden.add(args.hatId); else hidden.delete(args.hatId);
+        state.hidden = Array.from(hidden);
+        return;
+      }
       if(command==='cosmetics_request'){
-        const api = offer.slot === 'hat' ? '/v1/hats/' : '/v1/wings/';
+        const api = offer.slot === 'buddy' ? '/v1/buddies/' : offer.slot === 'hat' ? '/v1/hats/' : '/v1/wings/';
         if(args.path===api+'claim'){state.owned=true;return {id:offer.id,revision:offer.revision}}
         if(args.path===api+'equipped'){
           if (state.hold) await new Promise(resolve=>state.resume=resolve);
@@ -72,6 +83,42 @@ const tab=name=>page.getByRole('navigation',{name:'Locker categories'}).getByRol
 try {
   await page.goto(url, {waitUntil:'domcontentloaded', timeout:90000});
   await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Locker',exact:true}).click();
+  if (helmet) {
+    await page.evaluate(() => { window.wingUi.owned = true; });
+    await tab('Hats');
+    const changeHat = async name => page.getByRole('button', { name: 'Wear ' + name, exact: true }).click();
+    const toggle = name => page.getByRole('button', { name: 'Hide helmet with ' + name, exact: true });
+    const pressed = async (name, on) => page.getByRole('button', { name: 'Hide helmet with ' + name, pressed: on }).waitFor({timeout: 5000});
+    const writes = () => page.evaluate(() => window.wingUi.calls.filter(c => c.command === 'cosmetics_request' && c.args.method !== 'GET').length);
+    await changeHat(offer.name);
+    await pressed(offer.name, true);
+    await page.locator('.wing-detail canvas[data-ready="true"]').waitFor();
+    const before = await writes();
+    await toggle(offer.name).press('Space');
+    await pressed(offer.name, false);
+    assert.equal(await writes(), before);
+    await changeHat(secondHat.name);
+    await pressed(secondHat.name, false);
+    await toggle(secondHat.name).click();
+    await pressed(secondHat.name, true);
+    await tab('Wings');
+    assert.equal(await page.locator('.hat-helmet').count(), 0);
+    await tab('Hats');
+    await pressed(secondHat.name, true);
+    await changeHat(offer.name);
+    await pressed(offer.name, false);
+    await page.evaluate(() => { window.wingUi.failSave = true; });
+    await toggle(offer.name).click();
+    await page.getByText('Could not save helmet settings.', {exact: false}).first().waitFor({timeout:5000});
+    await pressed(offer.name, false);
+    for (const [width,height] of [[1440,950],[960,680]]) {
+      await page.setViewportSize({width,height});
+      await toggle(offer.name).scrollIntoViewIfNeeded();
+      assert.ok(await page.locator('.wing-detail .hat-helmet').evaluate(row => row.scrollWidth <= row.clientWidth + 1));
+    }
+    assert.deepEqual(errors, []);
+    console.log('Per-hat defaults, keyboard, isolation, remount, rollback and narrow layout passed.');
+  } else {
   await tab('Shop');
   await page.getByRole('group',{name:'Shop categories'}).getByRole('button',{name:category,exact:true}).click();
   await page.getByRole('button',{name:'Preview '+offer.name,exact:true}).click();
@@ -172,7 +219,7 @@ try {
     assert.deepEqual(offer.defaults,{left:'#9b2a22',right:'#f3dcb5',trim:'#b43929',rightOuter:'#a17d59'});
     for (const color of Object.values(offer.defaults)) assert.ok((await page.locator('.wing-colors').innerText()).toLowerCase().includes(color));
   }
-  const labels = mushroom ? ['crown','spores','brim','stem'] : back ? ['needle tip','nozzle','casing','liquid','plunger'] : ['left wing'];
+  const labels = buddy ? ['scarf','wool','feet'] : mushroom ? ['crown','spores','brim','stem'] : back ? ['needle tip','nozzle','casing','liquid','plunger'] : ['left wing'];
   const picker = page.getByRole('button',{name:'Choose '+labels[0]+' color',exact:true});
   await picker.click();
   const field = page.getByRole('slider',{name:'Saturation and brightness'});
@@ -232,7 +279,7 @@ try {
   await page.getByRole('button',{name:'Apply color',exact:true}).click();
   }
   await page.waitForFunction(()=>window.wingUi.equipped?.colors.left==='#123456');
-  if (back || mushroom) {
+  if (back || mushroom || buddy) {
     assert.deepEqual(await page.evaluate(()=>Object.values(window.wingUi.equipped.colors)),Array(labels.length).fill('#123456'));
     await page.getByRole('button',{name:'Restore default colors'}).click();
     await page.getByRole('button',{name:'Save colors',exact:true}).click();
@@ -258,6 +305,7 @@ try {
   assert.equal(await page.locator('.locker-detail .wing-preview').count(),0);
   assert.deepEqual(errors,[]);
   console.log('Wings UI passed: Shop claim, cosmetic-only cards, skin loading, equip, persisted color, Equipped look dimensions and unequip fallback.');
+  }
 } catch (error) {
   console.error({ errors, visible: (await page.locator('body').innerText()).slice(0, 1200) });
   throw error;

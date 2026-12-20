@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { createCosmeticsApi } from "../backend/cosmetics/api.mjs";
-import { ApiError } from "../backend/cosmetics/assets.mjs";
+import { localCosmeticsSessions } from "./local-cosmetics-sessions.mjs";
 import { SqliteCosmeticsStore } from "../backend/cosmetics/sqlite-store.mjs";
 
 const host = "127.0.0.1";
@@ -23,16 +23,12 @@ export async function startLocalWings(root, viteHttpServer) {
     directory: join(root, "node_modules/.cache", "delight-dev-wings-" + key),
     publicUrl: "https://local.invalid",
   });
-  const api = createCosmeticsApi({
-    store,
-    verify: async token => {
-      if (token === previewToken) return player;
-      throw new ApiError(401, "sign_in_required");
-    },
-  });
+  const api = createCosmeticsApi({ store });
+  const attachSession = localCosmeticsSessions(store, new Map([["Bearer " + previewToken, player]]));
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://" + host);
-    if (!/^\/v1\/(wings|hats)\//.test(url.pathname) || !(await api.handle(request, response, url.pathname, url))) {
+    await attachSession(request);
+    if (!/^\/v1\/(wings|hats|buddies)\//.test(url.pathname) || !(await api.handle(request, response, url.pathname, url))) {
       response.writeHead(404).end();
     }
   });
@@ -47,8 +43,8 @@ export async function startLocalWings(root, viteHttpServer) {
   } catch (error) {
     store.close();
     if (error.code !== "EADDRINUSE") throw error;
-    for (const category of ["wings", "hats"]) {
-      const expected = entries.filter(entry => (entry.slot === "hat") === (category === "hats"));
+    for (const category of ["wings", "hats", "buddies"]) {
+      const expected = entries.filter(entry => (entry.slot === "hat" ? "hats" : entry.slot === "buddy" ? "buddies" : "wings") === category);
       if (!expected.length) continue;
       const response = await fetch(`http://${host}:${port}/v1/${category}/shop`, { signal: AbortSignal.timeout(2000) });
       const catalog = response.ok ? await response.json() : null;
@@ -65,21 +61,18 @@ export async function startLocalWings(root, viteHttpServer) {
     server.closeAllConnections();
   });
   try {
-    for (const category of ["wings", "hats"]) {
+    for (const category of ["wings", "hats", "buddies"]) {
       const collection = store[category];
-      const offers = entries.filter(entry => (entry.slot === "hat") === (category === "hats"));
+      const offers = entries.filter(entry => (entry.slot === "hat" ? "hats" : entry.slot === "buddy" ? "buddies" : "wings") === category);
       if (!offers.length) continue;
       const previous = collection.equipped(player);
       const preview = offers.find(entry => entry.id === previous?.id) ?? offers[0];
       for (const entry of offers) {
         collection.stage(entry);
         collection.publish(entry);
-        collection.claim(player, entry);
+        if (!collection.owns(player, entry.id, entry.revision)) collection.claim(player, entry);
       }
-      if (!collection.owns(player, preview.id)) {
-        collection.claim(player, preview);
-        collection.equip(player, { ...preview, colors: preview.defaults });
-      } else if (previous && previous.id === preview.id && previous.revision !== preview.revision) {
+      if (previous && previous.id === preview.id && previous.revision !== preview.revision) {
         collection.equip(player, { ...preview, colors: previous.colors });
       }
     }

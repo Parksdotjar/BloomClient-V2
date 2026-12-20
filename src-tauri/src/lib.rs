@@ -5569,6 +5569,8 @@ pub fn run() {
             cache::load_catalog_artwork,
             cache::get_cloak_artwork,
             cosmetics::cosmetics_request,
+            cosmetics::get_hat_preferences,
+            cosmetics::set_hat_preference,
             cosmetics::get_cosmetics_preferences,
             cosmetics::set_cosmetics_preferences,
             cosmetics::reconcile_cosmetics,

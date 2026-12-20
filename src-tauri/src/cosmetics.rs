@@ -429,6 +429,66 @@ fn reconcile_with_preference(config: &InstanceConfig, enabled: bool) -> Result<(
     )
 }
 
+// Display choices stay on this device. Only the selected profile's file is shared with its game.
+type HiddenHelmets = std::collections::BTreeSet<String>;
+
+fn hat_path(account_id: &str) -> Result<std::path::PathBuf, String> {
+    let id = uuid::Uuid::parse_str(account_id).map_err(|_| "Invalid Minecraft profile")?;
+    Ok(bloom_data_dir()?.join(format!("hat-visibility-{}.json", id.simple())))
+}
+
+fn valid_hat_id(id: &str) -> bool {
+    (1..=64).contains(&id.len()) && id.as_bytes()[0].is_ascii_alphanumeric()
+        && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+}
+
+fn read_hidden(path: &Path) -> Result<HiddenHelmets, String> {
+    let mut bytes = Vec::new();
+    match fs::File::open(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(["mushroom-cap", "miners-helmet", "northstar-witch-hat", "santa-hat"]
+                .into_iter().map(String::from).collect());
+        }
+        Err(_) => return Err("Could not read helmet settings.".into()),
+        Ok(file) => file.take(8193).read_to_end(&mut bytes).map_err(|_| "Could not read helmet settings.")?,
+    };
+    if bytes.len() > 8192 { return Err("Helmet settings are too large.".into()); }
+    let hats: HiddenHelmets = serde_json::from_slice(&bytes).map_err(|_| "Invalid helmet settings.")?;
+    if hats.len() > 80 || !hats.iter().all(|id| valid_hat_id(id)) {
+        return Err("Invalid helmet settings.".into());
+    }
+    Ok(hats)
+}
+
+fn save_hidden(path: &Path, hats: &HiddenHelmets) -> Result<(), String> {
+    if hats.len() > 80 { return Err("Too many hat settings.".into()); }
+    let bytes = serde_json::to_vec(hats).map_err(|_| "Could not encode helmet settings.")?;
+    atomic(path, &bytes).map_err(|_| "Could not save helmet settings.".into())
+}
+
+#[tauri::command]
+pub fn get_hat_preferences(account_id: String) -> Result<serde_json::Value, String> {
+    let hidden = read_hidden(&hat_path(&account_id)?)?;
+    Ok(serde_json::json!({ "hidden": hidden }))
+}
+
+#[tauri::command]
+pub fn set_hat_preference(account_id: String, hat_id: String, hide: bool) -> Result<(), String> {
+    if !valid_hat_id(&hat_id) { return Err("Invalid hat.".into()); }
+    let _guard = INSTALL_LOCK.lock().map_err(|_| "Helmet settings busy")?;
+    let path = hat_path(&account_id)?;
+    let mut hats = read_hidden(&path)?;
+    if hide { hats.insert(hat_id); } else { hats.remove(&hat_id); }
+    save_hidden(&path, &hats)
+}
+
+fn game_hat_file(account_id: &str) -> Result<std::path::PathBuf, String> {
+    let _guard = INSTALL_LOCK.lock().map_err(|_| "Helmet settings busy")?;
+    let path = hat_path(account_id)?;
+    if !path.exists() { save_hidden(&path, &read_hidden(&path)?)?; }
+    Ok(path)
+}
+
 #[tauri::command]
 pub fn get_cosmetics_preferences() -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({"enabled":preferences()?.enabled,"available":live()}))
@@ -482,6 +542,9 @@ pub async fn cosmetics_request(
             | ("GET" | "PUT", "/v1/capes/saved")
             | ("GET", "/v1/capes/locker")
             | ("GET", "/v1/wings/locker")
+            | ("GET", "/v1/buddies/locker")
+            | ("POST", "/v1/buddies/claim")
+            | ("PUT", "/v1/buddies/equipped")
             | ("GET", "/v1/hats/locker")
             | ("POST", "/v1/hats/claim")
             | ("PUT", "/v1/hats/equipped")
@@ -491,11 +554,11 @@ pub async fn cosmetics_request(
             | ("POST", "/v1/capes/claim")
             | ("PUT", "/v1/capes/equipped")
             | ("PUT", "/v1/cosmetics/badge")
-    ) || (method == "GET" && matches!(path.as_str(), "/v1/capes/shop" | "/v1/wings/shop" | "/v1/hats/shop") && account_id.is_some());
-    if !authorized && !(method == "GET" && matches!(path.as_str(), "/v1/capes" | "/v1/capes/shop" | "/v1/wings/shop" | "/v1/hats/shop")) {
+    ) || (method == "GET" && matches!(path.as_str(), "/v1/capes/shop" | "/v1/wings/shop" | "/v1/hats/shop" | "/v1/buddies/shop") && account_id.is_some());
+    if !authorized && !(method == "GET" && matches!(path.as_str(), "/v1/capes" | "/v1/capes/shop" | "/v1/wings/shop" | "/v1/hats/shop" | "/v1/buddies/shop")) {
         return Err("Unsupported cosmetics operation".into());
     }
-    let model_cosmetic = path.starts_with("/v1/wings/") || path.starts_with("/v1/hats/");
+    let model_cosmetic = path.starts_with("/v1/wings/") || path.starts_with("/v1/hats/") || path.starts_with("/v1/buddies/");
     #[cfg(any(debug_assertions, feature = "local-cosmetics-test"))]
     if model_cosmetic && local_wings_preview() {
         let client = reqwest::Client::builder()
@@ -700,6 +763,12 @@ pub fn attach_session(
     session: &MinecraftSession,
     token: &Option<String>,
 ) {
+    process.env_remove("DELIGHT_HAT_VISIBILITY");
+    if live() && supported(config) && preferences().is_ok_and(|p| p.enabled) {
+        if let Ok(path) = game_hat_file(&session.uuid) {
+            process.env("DELIGHT_HAT_VISIBILITY", path);
+        }
+    }
     if let Some(path) = super::social::party_connection_file(&session.uuid) {
         process.env("DELIGHT_PARTY_CONNECTION", path);
     }
@@ -799,6 +868,24 @@ pub fn set_file_enabled(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_helmet_choices_survive_reload() {
+        let path = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let mut hats = read_hidden(&path).unwrap();
+        assert!(hats.contains("santa-hat"));
+        assert!(!hats.contains("bunny-ears"));
+        hats.remove("santa-hat");
+        hats.insert("bunny-ears".into());
+        save_hidden(&path, &hats).unwrap();
+        assert_eq!(read_hidden(&path).unwrap(), hats);
+        save_hidden(&path, &HiddenHelmets::new()).unwrap();
+        assert!(read_hidden(&path).unwrap().is_empty());
+        fs::write(&path, b"[\"../bad\"]").unwrap();
+        assert!(read_hidden(&path).is_err());
+        assert!(hat_path("../bad").is_err());
+        fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn animation_cache_preserves_changed_files() {

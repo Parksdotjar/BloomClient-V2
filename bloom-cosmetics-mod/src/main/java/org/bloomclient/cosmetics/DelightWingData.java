@@ -47,7 +47,9 @@ final class DelightWingData {
     }
     record Catalog(int format, List<Item> entries) {}
     record Frame(int time, float[][] matrices) {}
-    record Batch(int matrix, String texture, String tint, String color, Integer shineRow, float[] vertices) {
+    record Batch(int matrix, String texture, String tint, String color, Integer shineRow, float[] vertices, float bounce, boolean fullBright) {
+        int packedLight(int sceneLight) { return fullBright ? 0x00f000f0 : sceneLight; }
+
         private static double brightness(int rgb) {
             return (rgb >> 16 & 255) * .2126 + (rgb >> 8 & 255) * .7152 + (rgb & 255) * .0722;
         }
@@ -98,7 +100,7 @@ final class DelightWingData {
         for (Item item : catalog.entries) {
             if (!item.id.matches("[a-z0-9][a-z0-9_-]{0,63}") || !item.revision.matches("[0-9a-f]{64}") ||
                 byRevision.putIfAbsent(item.revision, item) != null) throw new IOException("Invalid Wing entry");
-            if (item.slot != null && !item.hat() && !"back".equals(item.slot)) throw new IOException("Invalid cosmetic slot");
+            if (item.slot != null && !item.hat() && !"back".equals(item.slot) && !"buddy".equals(item.slot)) throw new IOException("Invalid cosmetic slot");
             item.defaults.validate(item.hat());
             if ("back".equals(item.slot)) { Colors.parse(item.defaults.rightOuter); Colors.parse(item.defaults.plunger); }
         }
@@ -137,6 +139,8 @@ final class DelightWingData {
         }
         int vertices = 0;
         for (Batch batch : model.batches) {
+            if (!Float.isFinite(batch.bounce) || batch.bounce < 0 || batch.bounce > 1 || (!item.hat() && batch.bounce != 0))
+                throw new IOException("Invalid hat bounce weight");
             if (batch.matrix < 0 || batch.matrix >= count || batch.vertices.length % 32 != 0 ||
                 !bounded(batch.vertices) || !files.containsKey(batch.texture)) throw new IOException("Invalid wing mesh");
             batch.rgb(item.defaults);

@@ -28,6 +28,31 @@
       "previewRevision": "4568597cca1b24e9b351e575a7e5a83e3ff6dab84aa53579f587227b4b79cca2"
     },
     {
+      "id": "peppermint-horns",
+      "name": "Peppermint Horns",
+      "defaults": {
+        "left": "#ff302c",
+        "right": "#fffaf0",
+        "trim": "#ffc653",
+        "rightOuter": "#199878"
+      },
+      "revision": "29b96baa60dcc9a1a31aaa73af7111e6b8bcdde6be6765612317e111e1067d5c",
+      "slot": "hat",
+      "previewRevision": "90e1b4b04d3f6f8fb4e2068a347d0b7b9618fc8889570aa9d1d0bdff550140cf"
+    },
+    {
+      "id": "pip-penguin",
+      "name": "Pip the Penguin",
+      "defaults": {
+        "left": "#ff352a",
+        "right": "#fff3d0",
+        "trim": "#ffad2c"
+      },
+      "revision": "40a5f003677da996d1f9bdede49676fc1d06eb25b4c91c1263ffbf8126d98218",
+      "slot": "buddy",
+      "previewRevision": "45e2adbcc0b6fc41e070a44ff448625f4b5b79dd4691cdf70af1c0d65ef94258"
+    },
+    {
       "id": "green-syringe",
       "name": "Green Syringe",
       "defaults": {
@@ -55,6 +80,19 @@
       "previewRevision": "4ce2ffd432aee005de839da8087dc9d092cc99c6b7a7102e467e64a5097201d7"
     },
     {
+      "id": "santa-hat",
+      "name": "Santa Hat",
+      "defaults": {
+        "left": "#f43729",
+        "right": "#df281e",
+        "trim": "#fffdf7",
+        "rightOuter": "#e5f1fb"
+      },
+      "revision": "745f8a0faff928d448a582067a3056e4f33d0c77c97416021ed9f4f017677932",
+      "slot": "hat",
+      "previewRevision": "c44d3a1bd962d481f9b30b0b07ea853c09176c1a9ccccd9ca6c6069880bf69ce"
+    },
+    {
       "id": "eclipse-angel-wings",
       "name": "Eclipse Angel Wings",
       "defaults": {
@@ -64,6 +102,17 @@
       },
       "revision": "ae3f5ac43d3026425121a0f5b370c6fbbc0c6d80aef519b0f38009615b38a3b1",
       "previewRevision": "0b5c0fc90700de1a349a99f724572127e0d1abc3a4a072d978863ccc76920bf0"
+    },
+    {
+      "id": "yuletide-wings",
+      "name": "Yuletide Wings",
+      "defaults": {
+        "left": "#ffffff",
+        "right": "#ffffff",
+        "trim": "#ffffff"
+      },
+      "revision": "b10a655bd60fd04ef03c58d7ce191969eafcccce246dea5891cf67dbcfe198ca",
+      "previewRevision": "108be3b9b0c61bdabf6ffdf970f181d83865f314f80eb0cc5be27206efbf714b"
     },
     {
       "id": "miners-helmet",
