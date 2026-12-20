@@ -1,6 +1,6 @@
 // Full Access requires explicit consent under this version of the policy.
-export const policy=5;
-export const validMode=g=>g?.policy===policy && typeof g.canFull==="boolean" &&
+export const policy=6;
+export const validMode=g=>(g?.policy===policy || g?.policy===5) && typeof g.canFull==="boolean" &&
  (g.mode==="ask" || (g.mode==="full" && g.canFull));
 export const modeLabel=g=>g.mode==="full"?"Full Access":"Ask Me";
 

@@ -140,7 +140,9 @@ try {
  await page.evaluate(()=>window.folderTest.failSave=false);await saveDone();assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('loader-test-instances'))[0].loaderVersion),'0.18.4');
  // A live busy transition closes an already-open portaled menu and protects a pending loader edit.
  await pick('0.19.5');await selector.click();await page.evaluate(()=>{window.folderTest.running=true;window.dispatchEvent(new Event('focus'));});await page.waitForFunction(()=>document.querySelector('.instance-fabric-loader .select-trigger').disabled);
- assert.equal(await page.locator('.select-menu-portal').count(),0);assert.equal(await save.isDisabled(),true);
+ assert.equal(await page.locator('.select-menu-portal:not([inert])').count(),0);
+ await page.locator('.select-menu-portal').waitFor({state:'detached',timeout:1500});
+ assert.equal(await save.isDisabled(),true);
  await page.evaluate(()=>{window.folderTest.running=false;window.dispatchEvent(new Event('focus'));});await page.waitForFunction(()=>!document.querySelector('.instance-fabric-loader .select-trigger').disabled);
  // Reload discards an unsaved choice. Metadata errors retain the current pin and provide Retry.
  await page.reload();await page.evaluate(()=>window.folderTest.metadataFail=true);await open();await page.getByRole('button',{name:'Retry',exact:true}).waitFor();assert.equal(await selector.isDisabled(),true);assert.match(await selector.innerText(),/0\.18\.4/);

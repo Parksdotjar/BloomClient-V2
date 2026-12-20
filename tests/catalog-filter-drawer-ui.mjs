@@ -9,6 +9,12 @@ const errors = [];
 page.on("pageerror", error => errors.push(error.message));
 const url = process.env.BLOOM_TEST_URL || "http://localhost:1420";
 await page.route("**/*", route => route.request().url().startsWith(url) || route.request().url().startsWith("data:") ? route.continue() : route.abort());
+let finishIcon;
+const pendingIcon = new Promise(resolve => { finishIcon = resolve; });
+await page.route("**/slow-mod-icon.png", async route => {
+  await pendingIcon;
+  await route.abort();
+});
 await page.addInitScript(() => {
   localStorage.setItem("bloom-onboarding-complete-v1", "complete");
   localStorage.setItem("bloom-settings", JSON.stringify({ theme: "oled", accent: "#f24f54", animations: true, buttonPressDuration: 0 }));
@@ -25,6 +31,15 @@ await page.addInitScript(() => {
     async invoke(command, args) {
       window.toolbarTest.calls.push({ command, args });
       if (command === "list_instances") return instances;
+      if (command === "inspect_dependencies") return [
+        { id:"base",file:"base.jar",name:"Base",needs:[],warnings:[] },
+        { id:"addon",file:"addon.jar",name:"Addon",needs:["base","missing"],warnings:["Needs missing"] }
+      ];
+      if (command === "instance_recovery") {
+        if (args.action==="save") {window.toolbarTest.saved=true;return null;}
+        return args.action==="list" && window.toolbarTest.saved ? [{id:"one",category:"snapshot",label:"Snapshot",time:1000}] : [];
+      }
+      if (command==="list_portal") return {entries:[{id:"spawn",instanceId:"0",name:"Spawn",kind:"world",target:"Spawn"}]};
       if (command === "check_mod_maintenance") return {
         installedReleases: { "second-0.9.jar": {projectId: "catalog-2", versionId: "second-0.9", size: 8192} },
         updates: [], repairsAvailable: false, dependencyIssues: [], issues: [], complete: true,
@@ -41,7 +56,7 @@ await page.addInitScript(() => {
         if (window.toolbarTest.failSearch) throw "Search offline fixture";
         const loader = args.filters?.loader || "fabric", game = args.gameVersion || "1.21.1";
         const title = args.filters?.category === "optimization" ? "Fast Mod" : args.filters?.category === "utility" ? "Utility Mod" : "Catalog Sample";
-        const item = { provider: "Modrinth", projectId: "catalog-1", slug: "sample", title, summary: "", author: "Author", downloads: 10, loader, loaders: [loader], gameVersion: game, gameVersions: [game], versionId: `v-${loader}-${game}`, versionNumber: "1.0", fileName: "catalog.jar", fileSize: 1024 };
+        const item = { iconUrl: location.origin + "/slow-mod-icon.png", provider: "Modrinth", projectId: "catalog-1", slug: "sample", title, summary: "", author: "Author", downloads: 10, loader, loaders: [loader], gameVersion: game, gameVersions: [game], versionId: `v-${loader}-${game}`, versionNumber: "1.0", fileName: "catalog.jar", fileSize: 1024 };
         return { items: [item, { ...item, projectId: "catalog-2", slug: "second-mod", title: "Second Mod", fileName: "second.jar" }], total: 650, limit: 50, offset: args.offset };
       }
       if (command === "install_modrinth_content") return { sessionId: "fixture", revision: 1, tasks: [] };
@@ -190,20 +205,70 @@ try {
   await page.locator(".installed-content-item").first().waitFor();
   await settle();
   assert.equal(await toolbar.getByRole("button", { name: /filter/i }).count(), 0);
+  const action = async name=>{
+    await page.getByRole("button",{name:"Actions for Fabric",exact:true}).click();
+    await page.getByRole("button",{name,exact:true}).click();
+    return page.getByRole("dialog",{name,exact:true});
+  };
+  const dep=await action("Dependencies");
+  await dep.getByText("Required by Addon").waitFor();
+  await dep.getByText("Needs missing").waitFor();
+  await page.keyboard.press("Escape");
+  const recovery=await action("Snapshots & undo");
+  await recovery.getByText("Save snapshot").click();
+  await recovery.getByText("Restore copy").waitFor();
+  await page.keyboard.press("Escape");
+  const bulk=await action("Manage mods");
+  await bulk.getByRole("button",{name:/AmbientEnvironment/}).click();
+  await bulk.getByRole("button",{name:/AmbientSounds/}).click();
+  await bulk.getByText("Disable",{exact:true}).click();
+  await bulk.waitFor({state:"hidden"});
+  assert.deepEqual(await page.evaluate(()=>window.toolbarTest.calls.filter(c=>c.command==="toggle_instance_content").map(c=>c.args.fileName)),["mod-0.jar","mod-1.jar"]);
+  await page.keyboard.press("Control+k");
+  await page.locator(".switcher-search input").fill("Animatica");
+  await page.getByRole("option",{name:/Animatica/}).click();
+  await page.waitForFunction(()=>document.querySelector(".content-search input")?.value==="Animatica");
+  await search.fill("");
+  await settle();
+  console.log("Dependency graph, recovery list, bulk changes and Ctrl+K mod navigation passed");
   const dock = await search.boundingBox();
   assert.equal(await sidebar.count(), 0, "The installed view keeps the catalog filters out of the tab order");
   await page.evaluate(() => { window.toolbarTest.failColdOnce = true; window.toolbarTest.delaySearch = true; });
   const installedLayer = page.locator('[data-mods-layer="installed"]');
   const firstRow = installedLayer.locator(".instance-list-row").first();
   const initialBounds = await firstRow.boundingBox();
+  await page.evaluate(() => {
+    window.catalogAnimations = [];
+    document.addEventListener("click", () => {
+      const start = performance.now();
+      requestAnimationFrame(() => {
+        const layer = document.querySelector('[data-mods-layer="catalog"]');
+        window.firstFrame = { elapsed: performance.now() - start, visible: layer.dataset.layerVisible, placeholder: !!layer.querySelector(".catalog-skeleton") };
+      });
+    }, { capture: true, once: true });
+    document.addEventListener("animationstart", event => window.catalogAnimations.push(event.animationName));
+  });
   await addMods.click();
+  const incoming = page.locator('[data-mods-layer="catalog"]');
+  assert.equal(await incoming.getAttribute("data-layer-visible"), "true", "Add Mods switches layers on click");
+  assert.equal(await installedLayer.getAttribute("data-layer-visible"), "false");
+  assert.equal(await sidebar.count(), 1, "Filters are available while the request is pending");
   await page.waitForFunction(() => typeof window.toolbarTest.releaseSearch === "function");
-  assert.equal((await firstRow.boundingBox()).x, initialBounds.x, "Cold entry holds installed rows in place");
-  assert.equal(await sidebar.count(), 0, "Filters wait for the same catalog response as the incoming rows");
-  assert.equal(await installedLayer.evaluate(el => getComputedStyle(el).opacity), "1");
+  const skeleton = incoming.locator(".catalog-skeleton > div").first();
+  await skeleton.waitFor();
+  const firstFrame = await page.evaluate(() => window.firstFrame);
+  assert.equal(firstFrame.visible, "true");
+  assert.ok(firstFrame.placeholder);
+  console.log("Cold Add Mods first frame", firstFrame);
+  const placeholderBounds = await skeleton.boundingBox();
+  assert.equal(placeholderBounds.height, initialBounds.height);
+  assert.equal(await skeleton.evaluate(el => getComputedStyle(el, "::after").animationName), "catalog-sweep");
+  assert.equal(await installedLayer.evaluate(el => getComputedStyle(el).opacity), "0");
+  await page.screenshot({path:"logs/catalog-filter-sidebar/loading.png"});
   assert.equal(await page.getByRole("button", { name: "Page 2", exact: true }).count(), 1, "Initial catalog loading keeps the previous page range");
   await page.evaluate(() => { window.toolbarTest.releaseSearch(); window.toolbarTest.releaseSearch = null; });
-  await page.getByRole("button", { name: "Page 13", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Page 13", exact: true }).waitFor({timeout: 2000});
+  finishIcon();
   const pagerMotion = await page.locator(".instance-pagination").evaluate(async pager => {
     const outgoing = pager.querySelector(".instance-pagination-outgoing");
     const incoming = outgoing?.previousElementSibling;
@@ -219,15 +284,8 @@ try {
   });
   assert.ok(pagerMotion?.times.every(({ opacity, translate }) => opacity > 0 && opacity < 1 && translate !== "none"), "The page ranges slide and crossfade");
   assert.ok(pagerMotion.inert && pagerMotion.hasEllipsis, "Only the new page range is interactive");
-  await page.waitForFunction(() => {
-    const installed = document.querySelector('[data-mods-layer="installed"]');
-    const catalog = document.querySelector('[data-mods-layer="catalog"]');
-    const rail = document.querySelector(".catalog-filter-rail");
-    return installed.querySelector(".installed-content-item") && catalog?.querySelector(".catalog-item") && [installed, catalog, rail].every(layer => {
-      const opacity = Number(getComputedStyle(layer).opacity);
-      return opacity > 0 && opacity < 1;
-    });
-  }, undefined, { timeout: 3000 });
+  await page.waitForFunction(() => window.catalogAnimations.includes("catalog-reveal"));
+  assert.equal(await skeleton.count(), 0);
   await results("Catalog Sample");
   await settle();
   assert.equal(await toolbar.locator(".content-filter-trigger").count(), 0, "Add Mods has no Filter button");
@@ -238,6 +296,7 @@ try {
   assert.deepEqual(await sidebar.locator(".catalog-filter-field > span").allTextContents(),
     ["Minecraft version", "Environment", "Category", "Mod loader", "Sort results"]);
   const after = await page.locator(".catalog-item").first().boundingBox();
+  assert.deepEqual(after, placeholderBounds, "Real rows replace placeholders without layout shift");
   const rail = await sidebar.boundingBox();
   assert.ok(after.x >= rail.x + rail.width, "Results sit beside the sidebar");
   const dropdown = await sidebar.getByRole("button", { name: "Minecraft version", exact: true }).boundingBox();
@@ -269,12 +328,52 @@ try {
   assert.equal((await lastSearch()).gameVersion, "26.3");
   assert.equal(await page.locator(".catalog-install").first().isDisabled(), true, "Wrong Minecraft version cannot install");
   await page.getByRole("button", { name: "Open details for Fast Mod" }).click();
-  const details = await page.evaluate(() => window.toolbarTest.calls.filter(c => c.command === "get_modrinth_project_details").at(-1)?.args);
-  assert.equal(details?.versionId, "v-fabric-26.3", "Details must refer to the actual selected file");
+  const view=page.getByRole("button",{name:"Open details for Fast Mod",exact:true});
+  const peek=page.getByRole("dialog",{name:"Peek · modrinth.com"});
+  const versions=peek.getByRole("button",{name:"Versions and dependencies"});
+  assert.equal(await page.locator(".mod-detail-drawer").count(), 0);
+  assert.ok(await peek.locator(".peek-add").isDisabled());
+  await peek.waitFor();
+  await page.waitForFunction(()=>window.toolbarTest.calls.some(c=>c.command==="project_peek" && c.args.action==="open"));
+  const open=await page.evaluate(()=>window.toolbarTest.calls.find(c=>c.command==="project_peek" && c.args.action==="open").args);
+  assert.equal(open.address,"https://modrinth.com/mod/sample");
+  assert.ok(open.bounds.width>600 && open.bounds.y>30);
+  const strip = peek.locator("header");
+  const box = await strip.boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x,y);
+  await page.mouse.down();
+  await page.mouse.move(x+20,y+16,{steps:4});
+  await page.mouse.up();
+  await page.waitForFunction(b => window.toolbarTest.calls.some(c => c.command === "project_peek" &&
+    c.args.action === "resize" && c.args.bounds.x === b.x+20 && c.args.bounds.y === b.y+16),open.bounds);
+  assert.equal(Math.round((await strip.boundingBox()).x-box.x),20);
+  await page.mouse.move(x+20,y+16);
+  await page.mouse.down();
+  await page.mouse.move(1,1);
+  await page.mouse.up();
+  await page.waitForFunction(()=>document.querySelector(".project-peek").getBoundingClientRect().left < 8);
+  const edge = await peek.boundingBox();
+  assert.ok(edge.x>=5 && edge.y>=5);
+  assert.equal(await page.evaluate(()=>window.toolbarTest.calls.filter(c=>c.command==="project_peek" && c.args.action==="open").length),1);
+  await page.keyboard.press("Escape");
+  await peek.waitFor({state:"hidden"});
+  await view.waitFor();
+  await page.waitForFunction(()=>window.toolbarTest.calls.some(c=>c.command==="project_peek" && c.args.action==="close"));
+  await view.click();
+  await peek.getByRole("button",{name:"Close Peek"}).click();
+  await view.waitFor();
+  assert.equal(await page.evaluate(()=>window.toolbarTest.calls.some(c=>c.command==="plugin:opener|open_url")),false);
+  console.log("Peek opens and dismisses without losing the project or opening a browser.");
+  await view.click();
+  await versions.click();
   await page.getByText("First mod description",{exact:true}).waitFor();
+  const details = await page.evaluate(() => window.toolbarTest.calls.filter(c => c.command === "get_modrinth_project_details").at(-1)?.args);
+  assert.equal(details?.versionId, "v-fabric-26.3");
   await page.keyboard.press("Escape");
   await page.evaluate(()=>{window.toolbarTest.holdDetails=true;window.toolbarTest.revised=true;});
   await page.getByRole("button", { name: "Open details for Fast Mod" }).click();
+  await versions.click();
   await page.waitForFunction(()=>typeof window.toolbarTest.releaseDetails==="function");
   assert.ok(await page.getByText("First mod description",{exact:true}).isVisible());
   assert.equal(await page.getByText("Loading project details",{exact:true}).count(),0);
@@ -291,17 +390,18 @@ try {
   await categoryDialog.waitFor({state:"hidden", timeout:2000});
   await page.keyboard.press("Escape");
   assert.ok(await sidebar.isVisible(), "Escape closes the dropdown and leaves the sidebar visible");
-  await page.getByRole("button", { name: "Install Catalog Sample", exact: true }).click();
+  await page.getByRole("button", { name: "Open details for Catalog Sample", exact: true }).click();
+  await peek.getByRole("button",{name:/Add Catalog Sample to /}).click();
   await page.waitForFunction(() => window.toolbarTest.calls.some(c => c.command === "install_modrinth_content" && c.args.instanceId === "0" && c.args.projectId === "catalog-1"));
 
   const replacements = () => page.evaluate(() => window.toolbarTest.calls.filter(c => c.command === "install_modrinth_content" && c.args.projectId === "catalog-2"));
-  await page.getByRole("button", { name: "Install Second Mod" }).click();
+  assert.ok(await page.getByRole("button", { name: "Second Mod is installed" }).isDisabled());
   const prompt = page.getByRole("group", { name: "Replace installed mod" });
-  await prompt.waitFor();
-  assert.deepEqual(await prompt.locator(".mod-replace-files span").allTextContents(), ["second-0.9.jar", "second.jar"]);
-  await prompt.getByText("Keep current").click();
+  assert.equal(await prompt.count(), 0);
   assert.equal((await replacements()).length, 0);
   await page.getByRole("button", { name: "Open details for Second Mod" }).click();
+  assert.ok(await peek.locator(".peek-add").isDisabled());
+  await versions.click();
   assert.ok(await page.getByRole("button", { name: "Installed 0.9" }).isDisabled());
   await page.getByRole("button", { name: "Install 0.8" }).click();
   await prompt.waitFor();
@@ -366,14 +466,62 @@ try {
   assert.equal(await page.locator(".content-search-hint").isVisible(), false, "Typed text replaces the animated hint");
   assert.equal(await page.locator(".installed-content-item").count(), 1, "Installed search still finds disabled mods");
   await search.fill("");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.setViewportSize({width: 1320, height: 850});
+  await page.evaluate(() => {
+    window.catalogSlides = [];
+    document.addEventListener("transitionstart", event => {
+      if (event.target.dataset.modsLayer === "catalog" && event.propertyName === "translate") window.catalogSlides.push(event.target.closest("[data-content-layers]").dataset.contentLayers);
+    });
+  });
   for (const name of ["Resource packs", "Shaders"]) {
     await page.getByRole("tab", { name, exact: true }).click();
     assert.equal(await toolbar.getByRole("button", { name: /filter/i }).count(), 0);
     const category = name === "Resource packs" ? "Resource Packs" : name;
-    await toolbar.getByRole("button", { name: `Add ${category}`, exact: true }).click();
+    const input = page.getByRole("textbox", {name: "Search installed " + name.toLowerCase()});
+    await input.fill("Mod 78");
+    await settle();
+    await page.evaluate(() => {
+      window.toolbarTest.delaySearch = true;
+      window.toolbarTest.releaseSearch = null;
+      window.catalogAnimations = [];
+    });
+    await toolbar.getByRole("button", { name: "Add " + category, exact: true }).click();
+    await page.waitForFunction(() => !!window.toolbarTest.releaseSearch);
+    await skeleton.waitFor();
+    assert.equal(await incoming.getAttribute("data-layer-visible"), "true");
+    assert.equal(await sidebar.count(), 0);
+    await settle();
+    const bounds = await skeleton.boundingBox();
+    assert.ok(bounds.width > 600);
+    assert.equal(await skeleton.evaluate(el => getComputedStyle(el, "::after").animationName), "catalog-sweep");
+    assert.ok(await page.evaluate(() => window.catalogSlides.includes(document.querySelector("[data-content-layers]").dataset.contentLayers)));
+    await page.screenshot({path: "logs/catalog-filter-sidebar/" + category + ".png"});
+    await page.evaluate(() => window.toolbarTest.releaseSearch());
+    await results("Catalog Sample");
+    await page.waitForFunction(() => window.catalogAnimations.includes("catalog-reveal"));
+    assert.deepEqual(await incoming.locator(".catalog-result").first().boundingBox(), bounds);
+    console.log(category, "stalled request, slide and replacement passed");
     assert.equal(await toolbar.getByRole("button", { name: /filter/i }).count(), 0);
     await toolbar.getByRole("button", { name: `Back to installed ${name.toLowerCase()}`, exact: true }).click();
+    assert.equal(await input.inputValue(), "Mod 78");
+    await input.fill("");
   }
+  await page.getByRole("tab",{name:"Mods",exact:true}).click();
+  const history = await action("Recently viewed");
+  await history.getByRole("button",{name:/Catalog Sample/}).first().click({timeout:5000});
+  await peek.waitFor({timeout:5000});
+  await versions.click();
+  await page.getByText("Revised mod description",{exact:true}).waitFor({timeout:5000});
+  await page.keyboard.press("Escape");
+  await page.locator(".desktop-instance-link").getByRole("button",{name:"Fabric",exact:true}).click({button:"right"});
+  await page.getByRole("button",{name:"Spawn",exact:true}).click({timeout:5000});
+  await page.getByRole("dialog",{name:"Check mods · Fabric"}).getByText("Needs missing").waitFor({timeout:5000});
+  assert.equal(await page.evaluate(()=>window.toolbarTest.calls.some(c=>c.command==="launch_minecraft")),false);
+  await page.getByText("Try launching anyway").click();
+  await page.waitForFunction(()=>window.toolbarTest.calls.some(c=>c.command==="launch_minecraft"));
+  assert.deepEqual(await page.evaluate(()=>window.toolbarTest.calls.find(c=>c.command==="launch_minecraft").args.portalTarget),{kind:"world",target:"Spawn"});
+  console.log("Right-click Quick launch and preflight preserved the world target");
   assert.deepEqual(errors, []);
   console.log("Passed: smooth Add/Back width, scale, outline and text, no toolbar Filter buttons, installed search, synchronized drawer and fixed-size list crossfade, catalog filters, paging, compatibility, keyboard navigation, compact Light/OLED and motion settings. Native calls simulated.");
 } finally { await browser.close(); }

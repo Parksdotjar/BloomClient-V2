@@ -118,7 +118,7 @@
 .content-toolbar-reset:disabled { opacity: .35; cursor: default; }
 .content-toolbar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .instance-workspace:has(> [data-mods-content]) { container: instance-catalog / inline-size; }
-.instance-manager[data-mods-content]:not(.settings-manager) {
+.instance-manager[data-content-layers]:not(.settings-manager) {
   --catalog-filter-width: 196px;
   --catalog-filter-gap: 12px;
   --catalog-filter-space: calc(var(--catalog-filter-width) + var(--catalog-filter-gap));
@@ -131,9 +131,9 @@
 [data-mods-content][data-filter-sidebar-open] {
   --mods-list-slide: var(--catalog-filter-space);
 }
-.instance-manager[data-mods-content] > .content-toolbar { grid-area: 1 / 1; }
-.instance-manager[data-mods-content] > .instance-content-top { grid-area: 2 / 1; }
-.instance-manager[data-mods-content] > .instance-content-list-shell {
+.instance-manager[data-content-layers] > .content-toolbar { grid-area: 1 / 1; }
+.instance-manager[data-content-layers] > .instance-content-top { grid-area: 2 / 1; }
+.instance-manager[data-content-layers] > .instance-content-list-shell {
   grid-area: 3 / 1;
   position: relative;
   overflow: clip;
@@ -151,7 +151,7 @@
 .instance-pagination-stage { position: relative; min-block-size: 72px; padding-block-start: 26px; }
 .instance-pagination-stage .content-pagination { margin: 0; }
 .instance-pagination-outgoing { position: absolute; inset: 26px 0 0; pointer-events: none; }
-[data-mods-content] [data-mods-layer] {
+[data-content-layers] [data-mods-layer] {
   position: absolute;
   inset: 0 auto 0 0;
   width: 100%;
@@ -161,7 +161,11 @@
   transition: translate var(--catalog-filter-motion), opacity var(--catalog-filter-motion), visibility var(--catalog-filter-motion);
 }
 [data-mods-content] [data-mods-layer="catalog"] { width: calc(100% - var(--catalog-filter-space)); }
-[data-mods-content] [data-mods-layer][data-layer-visible="true"] { opacity: 1; visibility: visible; }
+/* Packs and shaders have no filter rail. Slide both full-width lists a short distance. */
+[data-content-layers]:not([data-mods-content]) [data-mods-layer="catalog"] { --mods-list-slide: 24px; }
+[data-content-layers]:not([data-mods-content]).catalog-manager [data-mods-layer="installed"] { --mods-list-slide: -24px; }
+[data-content-layers]:not([data-mods-content]).catalog-manager [data-mods-layer="catalog"] { --mods-list-slide: 0px; }
+[data-content-layers] [data-mods-layer][data-layer-visible="true"] { opacity: 1; visibility: visible; }
 .catalog-filter-rail {
   grid-area: 3 / 1;
   z-index: 1;
@@ -229,3 +233,32 @@
   .content-toolbar *, .instance-manager:has(.content-toolbar) .content-list,
   .catalog-filter-rail, .catalog-filter-sidebar, .content-mode-copy, .instance-pagination { animation: none !important; transition: none !important; }
 }
+
+/* Share the live list's row sizing and clip the last placeholder to the viewport. */
+.content-list > .catalog-skeleton {
+  height: 100%;
+  overflow: clip;
+  pointer-events: none;
+}
+.catalog-skeleton > .pack-placeholder,
+.desktop-redesign .instance-workspace .catalog-skeleton > .instance-list-row {
+  content-visibility: auto;
+  position: relative;
+  overflow: clip;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+:root[data-animations="on"]:not([data-performance="ultra"]) .catalog-skeleton:not([inert] *) > div::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 18%, color-mix(in srgb, var(--text) 2%, transparent) 34%, color-mix(in srgb, var(--text) 7%, transparent) 50%, color-mix(in srgb, var(--text) 2%, transparent) 66%, transparent 82%);
+  animation: catalog-sweep 2.1s linear infinite;
+}
+@keyframes catalog-sweep {
+  from { transform: translateX(-90%); }
+  to { transform: translateX(90%); }
+}
+:root[data-animations="on"]:not([data-performance="ultra"]) :is([data-mods-layer="catalog"][data-layer-visible="true"] > .catalog-result, .modrinth-results > li) {
+  animation: catalog-reveal 180ms ease-out;
+}
+@keyframes catalog-reveal { from { opacity: 0; } to { opacity: 1; } }

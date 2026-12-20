@@ -2,12 +2,11 @@ import type { Trace, Traces } from "./GraphTools";
 import { external, Permissions } from "./FlowProviders";
 import { mediaList } from "../services/automation-media";
 import { ports, branch, branchLabel } from "./automation-catalog";
-import { ThemeName, checkThemes } from "./AutomationTheme";
-import { WindowControls, dragArea } from "./AutomationWindow";
-import { useEffect, useState, useCallback, useRef } from "react";
+import { ThemeCatalog, ThemeName, checkThemes } from "./AutomationTheme";
+import { useLayoutEffect, useEffect, useState, useCallback, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import Canvas, { Dialog, icons } from "./AutomationCanvas";
+import Canvas, { Dialog, EmptyGrid, icons } from "./AutomationCanvas";
 import {
   category,
   draft,
@@ -160,13 +159,27 @@ function ReviewSteps({
   }
   return <div className="au-review-steps">{walk(rule.nodes[0].id, "")}</div>;
 }
+export type AutomationSession = { target?: AutoTarget; draft?: Rule; dirty?: boolean };
+export function InlineAutomations({ profile, motion, theme, session }: {
+  profile:string; motion:boolean; theme:string; session:AutomationSession;
+}) {
+  return (
+    <div className="au-window au-inline" data-theme={theme} data-motion={motion}>
+      <ThemeCatalog profile={profile}>
+        <Automations profile={profile} motion={motion} session={session} target={session.target} />
+      </ThemeCatalog>
+    </div>
+  );
+}
 export default function Automations({
   profile,
   target,
+  session,
   motion,
 }: {
   motion: boolean;
   profile: string;
+  session?: AutomationSession;
   target?: AutoTarget;
 }) {
   const [view, setView] = useState<View>(),
@@ -209,10 +222,16 @@ export default function Automations({
       pending(false);
     }
   }
-  const [rule, edit] = useState<Rule>(),
+  const [rule, edit] = useState<Rule | undefined>(session?.draft),
     [review, show] = useState<Review>(),
     [question, confirm] = useState<Confirm>();
 
+  useLayoutEffect(() => {
+    if (session && !rule) {
+      session.draft = undefined;
+      session.dirty = false;
+    }
+  }, [session, rule]);
   const active = useRef(false);
   active.current = !!(rule || review || question || busy);
   const jump = useRef(target),
@@ -226,7 +245,8 @@ export default function Automations({
     [stop, pauseAt] = useState<Trace>();
   const importing = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    const sub = listen<Trace>("automation-trace", ({ payload: t }) => {
+    const sub = listen<Trace & {profile:string}>("automation-trace", ({ payload: t }) => {
+      if (t.profile.replaceAll("-", "") !== profile.replaceAll("-", "").toLowerCase()) return;
       if (runningDraft.current && !runningDraft.current.id && runningDraft.current.name === t.name)
         runningDraft.current.id = t.rule;
       pauseAt(t.token ? t : undefined);
@@ -268,6 +288,8 @@ export default function Automations({
       if (jump.current) {
         const t = jump.current;
         jump.current = undefined;
+        if (session) session.target = undefined;
+        if (active.current) { fail("Finish this edit before opening another world."); return; }
         const i = data.library.find((x) => x.id === t.instance);
         if (i && i.worlds.includes(t.world)) edit(draft(i, t.world));
         else fail("This world is unavailable. Check its instance folder.");
@@ -275,26 +297,19 @@ export default function Automations({
     } catch (e) {
       fail(String(e));
     }
-  }, [send]);
+  }, [send, session]);
   useEffect(() => {
     if (!profile) return;
     void reload();
     const refresh = () => void reload();
     window.addEventListener("focus", refresh);
     const off = listen("automation-changed", () => void reload());
-    const world = listen<AutoTarget>("automation-target", ({ payload }) => {
-      if (active.current) {
-        fail("Finish this edit before opening another world.");
-        return;
-      }
-      jump.current = payload;
-      void reload();
-    });
+    void send({type:"editor", active:true}).catch(e=>fail(String(e)));
     return () => {
       window.removeEventListener("focus", refresh);
       seq.current++;
       void off.then((fn) => fn());
-      void world.then((fn) => fn());
+      void send({type:"editor", active:false}).catch(()=>{});
     };
   }, [profile, reload]);
   useEffect(() => {
@@ -354,15 +369,13 @@ export default function Automations({
   );
   if (!profile)
     return (
-      <div className="auto-ui au-empty" {...dragArea}>
-        <WindowControls />
+      <div className="auto-ui au-empty">
         Sign in to Minecraft to create and run local automations.
       </div>
     );
   if (!view)
     return (
-      <div className="auto-ui au-empty" {...dragArea}>
-        <WindowControls />
+      <div className="auto-ui au-empty">
         {flash || "Finding your instances…"}
         {error && <button onClick={() => void reload()}>Retry</button>}
       </div>
@@ -371,8 +384,9 @@ export default function Automations({
     !id ? "Launcher" : (view.library.find((i) => i.id === id)?.name ?? "Instance unavailable");
   return (
     <div className="auto-ui au-home">
-      {!rule && debuggerBar}
-      <div className="au-toolbar au-tools" {...dragArea}>
+      {!rule && <>
+      {debuggerBar}
+      <div className="au-toolbar au-tools">
         <div className="au-tabs">
           {tabs.map((t, i) => (
             <button
@@ -387,11 +401,11 @@ export default function Automations({
             </button>
           ))}
         </div>
-        <button className="au-primary" onClick={() => start()}>
+        {tab === 0 && <button onClick={() => importing.current?.click()}><FolderOpenIcon size={15}/>Import routine</button>}
+        {(tab !== 0 || !!view.rules.length) && <button className="au-primary" onClick={() => start()}>
           <PlusIcon size={15} />
-          New
-        </button>
-        <WindowControls />
+          New routine
+        </button>}
       </div>
       {flash}
       {view.paused && (
@@ -412,8 +426,8 @@ export default function Automations({
       )}
       {tab === 0 && (
         <>
-          <div className="au-toolbar">
-            <p>{view.rules.length} saved · Runs while Delight is open</p>
+          <div className="au-toolbar au-library-actions" hidden={!view.rules.length}>
+            <p>{view.rules.length ? view.rules.length + " saved · " : ""}Runs while Delight is open</p>
             <input
               hidden
               type="file"
@@ -425,8 +439,7 @@ export default function Automations({
                 if (file) void loadFile(file);
               }}
             />
-            <button onClick={() => importing.current?.click()}>Import routine</button>
-            {!view.paused && (
+            {!!view.rules.length && !view.paused && (
               <button onClick={() => void perform({ type: "pause", paused: true })}>
                 <PauseIcon size={14} />
                 Pause all
@@ -434,10 +447,14 @@ export default function Automations({
             )}
           </div>
           {!view.rules.length && (
-            <div className="au-empty">
-              <GitMergeIcon size={24} />
-              <b>Build your first routine</b>Choose a trigger, then drag a connection to add the next step.
-              <button onClick={start}>
+            <div className="au-empty au-first">
+              <EmptyGrid motion={motion}/>
+              <div className="au-example" aria-hidden="true">
+                <span><PlayIcon size={18}/></span><i/><span><GitMergeIcon size={19}/></span><i/><span><DatabaseIcon size={18}/></span>
+              </div>
+              <b>Build your first routine</b>
+              <p>Choose what starts it, then connect the steps.</p>
+              <button className="au-primary" onClick={start}>
                 <PlusIcon size={14} />
                 Create routine
               </button>
@@ -603,8 +620,10 @@ export default function Automations({
           ))}
         </>
       )}
+      </>}
       {rule && (
         <Canvas
+          session={session}
           debuggerBar={debuggerBar}
           traces={Object.fromEntries(
             Object.entries(traces).filter(

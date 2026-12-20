@@ -627,30 +627,6 @@ pub(crate) fn record_mod_update(
     }
 }
 
-pub(crate) fn observe_mod_conflicts<'a>(
-    app: &AppHandle,
-    instance: &InstanceConfig,
-    mods: impl Iterator<Item = &'a str>,
-) {
-    use sha2::{Digest, Sha256};
-    let mods: BTreeSet<_> = mods.collect();
-    let _ = update(app, |history, now| {
-        history.entries.retain(|entry| {
-            entry.instance_id.as_deref() != Some(instance.id.as_str())
-                || entry.mod_id.as_deref().is_none_or(|id| mods.contains(id))
-        });
-        for id in mods {
-            let hash = Sha256::digest(format!("mod-conflict:{}:{id}", instance.id));
-            let uuid = Uuid::from_bytes(hash[..16].try_into().expect("SHA-256 contains 32 bytes"));
-            let mut entry = Notification::new(
-                format!("mod-update:{uuid}"), Kind::ModUpdateFailed, Some(instance), None, false, now,
-            );
-            entry.mod_id = Some(id.into());
-            history.add(entry);
-        }
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

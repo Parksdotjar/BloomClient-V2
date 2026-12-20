@@ -45,10 +45,10 @@ export function consent(auth,form,account,params,post) {
       <p class="explain full">Codex can make the changes below and search Modrinth without asking you first.</p>
       <div class="options">
         <div class="row">${icon("library")}
-          <span><b>What Codex can see</b><small>Launcher preferences, a device performance profile, mod IDs, diagnostics and details for up to 50 visible instances. Raw logs and hardware names stay on this computer.</small></span>
+          <span><b>What Codex can see</b><small>Launcher and supported Minecraft preferences, a device performance profile, mod IDs, diagnostics and details for up to 50 visible instances. Raw logs and hardware names stay on this computer.</small></span>
         </div>
         <div class="row">${icon("copy")}
-          <span><b>What Codex can change</b><small>Edit launcher settings, create, rename, tune, copy or archive instances and manage supported Fabric mods. Copies include worlds. Mods run when Minecraft starts. Searches send keywords, version and loader to Modrinth.</small></span>
+          <span><b>What Codex can change</b><small>Edit launcher and game settings (no purging or shell access), create, rename, tune, copy or archive instances and manage supported Fabric mods. Copies include worlds. Mods run when Minecraft starts. Searches send keywords, version and loader to Modrinth.</small></span>
         </div>
       </div>
       <div class="lifetime">${icon("clock")}<p><b>Access lasts 30 days.</b> Access resumes when you open Delight with this player. Disconnect in AI Assistants anytime. Codex may retain data.</p></div>

@@ -7,9 +7,9 @@ const platform = process.env.TAURI_ENV_PLATFORM ?? process.platform;
 
 export default defineConfig({
   css: { postcss: { plugins: [launcherMotionCss()] } },
+  worker: { rollupOptions: { output: {inlineDynamicImports:true} } },
   build: {
     ...(platform === "win32" || platform === "windows" ? { target: "es2020" } : {}),
-    rollupOptions: { input: ["index.html", "automations.html"] },
   },
   plugins: [
     launcherIconAssets(),

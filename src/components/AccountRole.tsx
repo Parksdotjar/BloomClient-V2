@@ -8,41 +8,36 @@ import "./account-role.css";
 const backgrounds = new Set(["slate", "tide", "ember", "orchid", "amber", "aurora"]);
 const icons = new Set(["user", "handshake", "star", "gem", "feather", "flame", "leaf", "moon", "sparkles", "shield", "mountain", "heart"]);
 
-export type WindowTarget = {instance:string;world:string};
-export function StudioPrompt({ accountId, playerName, ref, automation=false }: {
-  accountId: string; playerName: string; automation?:boolean; ref: Ref<{ ask: (target?:WindowTarget) => void }>;
+export function StudioPrompt({ accountId, playerName, ref }: {
+  accountId: string; playerName: string; ref: Ref<{ ask: () => void }>;
 }) {
   const [remember, setRemember] = useState(false);
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState("");
   const pending = useRef(false);
   const prompt = useRef<HTMLDialogElement>(null);
-  const titleId=automation?"automation-window-title":"partner-window-title";
-  const target=useRef<WindowTarget|undefined>(undefined);
-  const rememberKey = (automation?"delight.automation-window.v1.":"delight.partner-window.v1.") + accountKey(accountId);
+  const titleId="partner-window-title";
+  const rememberKey = "delight.partner-window.v1." + accountKey(accountId);
 
   async function open() {
     if (pending.current) return;
     pending.current = true;
     setOpening(true); setError("");
     try {
-      if(automation)await invoke("open_automations",{accountId,target:target.current??null});
-      else await invoke("open_partner_studio", { accountId });
+      await invoke("open_partner_studio", { accountId });
       if (remember) { try { localStorage.setItem(rememberKey, "allow"); } catch {} }
       prompt.current?.close();
     } catch (cause) {
       if (prompt.current) {
         setError(cause instanceof Error ? cause.message : String(cause));
         if (!prompt.current.open) prompt.current.showModal();
-        if(automation)return;
         roles.invalidate(accountKey(accountId));
         void roles.refresh(accountKey(accountId), () => readRole(accountId));
       }
     } finally { pending.current = false; setOpening(false); }
   }
-  function ask(selection?:WindowTarget) {
+  function ask() {
     if(pending.current)return;
-    target.current=selection;
     setError(""); setRemember(false);
     try { if (localStorage.getItem(rememberKey) === "allow") { void open(); return; } } catch {}
     prompt.current?.showModal();
@@ -51,8 +46,8 @@ export function StudioPrompt({ accountId, playerName, ref, automation=false }: {
   useImperativeHandle(ref, () => ({ ask }));
   return (
     <dialog ref={prompt} onCancel={event => { if (pending.current) event.preventDefault(); }} className="partner-window-prompt" aria-labelledby={titleId}>
-    <h2 id={titleId}>{automation?"Open Automations?":"Open Partner Studio?"}</h2>
-    <p>{automation?"Your routines, backups and node editor":"Your cloak drafts, submissions and codes"} will open in a separate window for <strong>{playerName}</strong>.</p>
+    <h2 id={titleId}>Open Partner Studio?</h2>
+    <p>Your cloak drafts, submissions and codes will open in a separate window for <strong>{playerName}</strong>.</p>
     <label><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)}/>Remember my choice on this device</label>
     {error && <p role="alert">{error}</p>}
     <footer><button autoFocus className="settings-action" disabled={opening} onClick={() => prompt.current?.close()}>Cancel</button>

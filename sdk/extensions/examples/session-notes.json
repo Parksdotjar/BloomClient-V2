@@ -1,0 +1,16 @@
+{
+  "api": 1,
+  "id": "example.session-notes",
+  "name": "Session Notes",
+  "version": "1.0.0",
+  "rules": [
+    {
+      "event": "session.start",
+      "text": "Your session has started."
+    },
+    {
+      "event": "session.end",
+      "text": "You played for {minutes} min this session."
+    }
+  ]
+}

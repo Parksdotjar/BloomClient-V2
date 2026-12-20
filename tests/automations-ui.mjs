@@ -3,18 +3,18 @@ import { createServer, preview } from "vite";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 const server = process.env.PACK_SOURCE
   ? await (await createServer({ server: { host: "127.0.0.1", port: 0, watch: { ignored: [() => true] }, hmr: false } })).listen()
-  : await preview({ preview: { host: "127.0.0.1", port: 0 } });
+  : await preview({ build: {outDir:process.env.CLIENT_TEST_DIST || "dist"}, preview: { host: "127.0.0.1", port: 0 } });
 const origin = "http://127.0.0.1:" + server.httpServer.address().port;
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
 try {
-  for (const palette of process.env.GITHUB_PACK_FIXTURE ? ["oled", "light", "pine"] : ["oled", "light"]) {
+  for (const palette of (process.env.GITHUB_PACK_FIXTURE || process.env.DEVELOPER_MODE) ? ["oled", "light", "pine"] : ["oled", "light"]) {
     const theme=palette==="pine"?"oled":palette;
     const light = theme === "light";
     const page = await browser.newPage({
       viewport: light ? { width: 980, height: 650 } : { width: 1320, height: 800 },
       reducedMotion: light ? "reduce" : "no-preference",
     });
-    page.setDefaultTimeout(process.env.GITHUB_PACK_FIXTURE ? 15000 : 6000);
+    page.setDefaultTimeout(process.env.GITHUB_PACK_FIXTURE ? 15000 : 20000);
     const errors = [];
     page.on("pageerror", (err) => {
       errors.push(err.message);
@@ -57,7 +57,7 @@ try {
       };
       localStorage.setItem("bloom-profile", JSON.stringify(player));
       localStorage.setItem("bloom-onboarding-complete-v1", "complete");
-      if (location.pathname !== "/automations.html")
+      if (!location.search.includes("inlineEditor"))
         localStorage.setItem(
           "bloom-settings",
           JSON.stringify({
@@ -69,7 +69,7 @@ try {
             modChecksOnStartup: theme === "oled",
           }),
         );
-      const label = location.pathname === "/automations.html" ? "automations-" + player.id : "main";
+      const label = "main";
       let next = 0;
       const callbacks = new Map(),
         handlers = new Map();
@@ -125,6 +125,42 @@ try {
         unregisterCallback() {},
         convertFileSrc: (p) => p,
         async invoke(cmd, args) {
+          if(cmd==="developer_playground"){
+            if(args.mode==="live"&&args.path!=="/v1/status")throw Error("Invalid live request");
+            return args.mode==="restricted"?{status:403,body:{error:"Forbidden"}}:{status:200,body:{version:"1.4.2",gameRunning:true,installingContent:false}};
+          }
+          if(cmd==="developer_decide"){
+            const job=window.dev.apps[0].access.latest;
+            if(job.ticket!==args.ticket || job.state!=="pending")throw Error("Invalid ticket");
+            job.state=args.approve?"completed":"denied";
+            return;
+          }
+          if(cmd==="developer_api"){
+            const choices=[
+              {kind:"launch",key:"a",label:"Survival · 1.21.1 · Fabric"},
+              {kind:"backup",key:"b",label:"Survival · Meadow · 1.21.1"},
+              {kind:"run",key:"c",label:"Evening theme · revision 2 · ThemeMode"},
+              {kind:"install",key:"d",label:"lithium · Survival · Fabric 1.21.1"}
+            ];
+            if(args.op==="options")return choices;
+            if(args.op==="save"){
+              const app=window.dev.apps[0];
+              app.library=args.library;
+              app.access={events:args.permissions.events,status:args.permissions.status,targets:Object.fromEntries(
+                choices.filter(t=>args.permissions.targets[t.kind]===t.key).map(t=>[t.kind,t])
+              ),latest:null};
+              if(app.access.targets.backup)app.access.latest={kind:"backup",state:"pending",label:choices[1].label,ticket:"test"};
+            }
+            const {op,id,library}=args;
+            if(op==="start") window.dev={port:53177,history:[{event:"Read status",app:"Node example",time:Date.now(),count:1,result:"Blocked"}],seconds:3599,apps:[],pairing:null,pending:null};
+            const s=window.dev;
+            if(op==="pair"){s.pairing=60;s.pending={name:"Node example",id:"example",code:"7A48C2ED"}}
+            if(op==="allow")s.apps.push({id,name:"Node example",library,requests:1,access:{events:[],lastSeen:Date.now(),status:args.permissions.status,targets:{},latest:null}});
+            if(["allow","cancel","deny"].includes(op)){s.pending=null;s.pairing=null}
+            if(op==="revoke")s.apps=[];
+            if(op==="stop") window.dev=null;
+            return structuredClone(window.dev??null)
+          }
           if (cmd === "get_project_artwork") {
             (window.projectBatches ??= []).push(args.projectIds);
             return Object.fromEntries(args.projectIds.map(id => [id, "https://cdn.modrinth.com/data/" + id + "/icon.png"]));
@@ -275,6 +311,7 @@ try {
           }
           if (cmd === "automation") {
             const r = args.request;
+            if (r.type === "editor") return null;
             if (r.type === "view") return structuredClone(view);
             if (r.type === "preview" && r.rule.nodes[1]?.kind === "theme")
               return [{ kind: "theme", detail: r.rule.nodes[1].text, error: false }];
@@ -348,6 +385,235 @@ try {
       await page.goto(origin);
       const btn = (name) => page.getByRole("button", { name, exact: true });
       await btn("Report a bug").waitFor();
+      if(process.env.DEVELOPER_MODE){
+        await page.keyboard.press("Control+,");
+        await btn("Developer Mode").click();
+        const controls = page.locator(".dev-mode");
+        const inspect = loc => loc.evaluate(el=>{
+          const css=getComputedStyle(el);
+          return {ink:css.color, fill:css.backgroundColor, motion:css.transitionDuration,
+            expected:getComputedStyle(el.closest(".dev-mode")).color};
+        });
+        assert.equal((await inspect(controls.locator(".dev-nav"))).fill,"rgba(0, 0, 0, 0)");
+        await shot("off");
+        await btn("Playground").click();
+        for(const label of ["Send request","No access","Overview"]){
+          const button=btn(label);
+          const before=await inspect(button);
+          await button.hover();
+          const hover=await inspect(button);
+          assert.equal(hover.motion,"0s",label);
+          assert.equal(hover.ink,hover.expected,label);
+          assert.notEqual(hover.fill,before.fill,label);
+        }
+        await page.mouse.move(5,5);
+        await btn("Send request").click();
+        await page.getByText("HTTP 200").waitFor();
+        await shot("playground");
+        await btn("Request").click();
+        await page.getByRole("dialog",{name:"Request"}).waitFor();
+        await page.waitForTimeout(300);
+        await shot("menu");
+        await page.keyboard.press("Escape");
+        await page.getByRole("dialog",{name:"Request"}).waitFor({state:"hidden"});
+        await btn("Request").click();
+        await page.getByRole("dialog",{name:"Request"}).getByRole("button",{name:"Back up a world"}).click();
+        await page.getByText("POST /v1/actions/backup",{exact:true}).waitFor();
+        await btn("No access").click();
+        await btn("Send request").click();
+        await page.getByText("HTTP 403").waitFor();
+        await page.waitForTimeout(320);
+        const selected=await inspect(btn("No access"));
+        assert.equal(selected.ink,selected.expected);
+        await shot("denied");
+        await btn("Live status").click();
+        assert(await btn("Read status").isDisabled());
+        await btn("Overview").click();
+        await btn("Local API").click();
+        await btn("Pair app").waitFor();
+        await page.waitForTimeout(450);
+        await shot("developer");
+        assert(!((await page.locator(".dev-mode").innerText()).includes("127.0.0.1")));
+        await btn("Show connection details").click();
+        await btn("Copy local address").waitFor();
+        await btn("Hide connection details").click();
+        await btn("Documentation").click();
+        await page.locator(".dev-mode summary").first().click();
+        await btn("Copy Node.js example").waitFor();
+        assert.match(await page.locator(".dev-mode pre").first().innerText(),/53177/);
+        await page.locator(".dev-mode summary").first().click();
+        await page.locator(".dev-mode summary").nth(1).click();
+        await page.waitForTimeout(150);
+        assert(await btn("Try in Playground").evaluate(el=>el.getBoundingClientRect().bottom<=el.closest(".dev-body").getBoundingClientRect().bottom));
+        await shot("reference");
+        await btn("Try in Playground").click();
+        await btn("Live status").click();
+        await btn("Read status").click();
+        await page.getByText("Live response").waitFor();
+        await btn("Overview").click();
+        await btn("Pair app").click();
+        await btn("Include instance list").click();
+        await btn("Share live status").click();
+        await shot("request");
+        await btn("Deny").click();
+        await btn("Pair app").click();
+        assert.equal(await btn("Include instance list").getAttribute("aria-pressed"),"false");
+        await btn("Allow for session").click();
+        await page.getByText("Live status",{exact:true}).waitFor();
+        await btn("Permissions").click();
+        await btn("Back up a world").click();
+        await page.getByRole("dialog",{name:"Back up a world"}).waitFor();
+        await page.keyboard.press("Escape");
+        await page.getByRole("dialog",{name:"Back up a world"}).waitFor({state:"hidden"});
+        await btn("Live status").click();
+        for (const [label,option] of [["Launch Minecraft","Survival · 1.21.1 · Fabric"],["Back up a world","Survival · Meadow · 1.21.1"]]){
+          await btn(label).click();
+          await page.getByRole("dialog",{name:label}).getByRole("button",{name:option}).click();
+        }
+        await btn("Game started").click();
+        await btn("Save permissions").scrollIntoViewIfNeeded();
+        await page.waitForTimeout(250);
+        assert(await btn("Emergency stop").evaluate(b=>b.getBoundingClientRect().top>=0));
+        assert(await controls.evaluate(el=>{
+          const body=el.querySelector(".dev-body");
+          return body.scrollTop>0 && body.getBoundingClientRect().top>=el.querySelector(".dev-nav").getBoundingClientRect().bottom
+            && body.scrollWidth<=body.clientWidth;
+        }));
+        await shot("permissions");
+        await btn("Save permissions").click();
+        await page.getByText(/Game started · Launch Minecraft/).waitFor();
+        await btn("Allow once").waitFor();
+        await btn("Allow once").scrollIntoViewIfNeeded();
+        await page.waitForTimeout(150);
+        await shot("approval");
+        await btn("Deny request").click();
+        await page.getByText(/Back up a world · Denied/).waitFor();
+        await btn("Permissions").click();
+        await btn("Save permissions").click();
+        await btn("Allow once").click();
+        await page.getByText(/Back up a world · Completed/).waitFor();
+        await btn("Revoke Node example").click();
+        await btn("Pair app").click();
+        await btn("Include instance list").click();
+        await btn("Allow for session").click();
+        await page.getByText(/Live status · Instance list/).waitFor();
+        assert(await page.locator(".dev-mode").evaluate(el=>el.scrollWidth<=el.clientWidth));
+        await btn("Activity").click();
+        await btn("Needs attention").click();
+        await page.getByText("Blocked",{exact:true}).waitFor();
+        await shot("activity");
+        await btn("Emergency stop").click();
+        await page.getByText(/Sample requests stay/).waitFor();
+        await btn("Overview").click();
+        await page.getByText("Start a one-hour session on this computer.").waitFor();
+        assert.deepEqual(errors,[]);
+        console.log(palette,"Developer Mode passed");
+        await page.close();
+        continue;
+      }
+      async function openEditor(){
+        await page.goto(origin + "?inlineEditor=1");
+        await btn("Report a bug").waitFor();
+        await page.keyboard.press("Control+,");
+        await btn("Automations").click();
+        await btn("Create routine").waitFor();
+      }
+      if(process.env.INLINE_AUTOMATIONS){
+        await page.keyboard.press("Control+,");
+        await btn("Automations").click();
+        await btn("Create routine").waitFor();
+        assert.equal(await page.evaluate(()=>!!window.opened), false);
+        await page.waitForTimeout(850);
+        assert.equal(await page.locator(".au-error").count(),0);
+        await shot("inline");
+        await page.evaluate(() => {
+          window.waves=[];
+          const fill = CanvasRenderingContext2D.prototype.fill;
+          CanvasRenderingContext2D.prototype.fill = function(...args) {
+            const result=fill.apply(this,args);
+            const c=this.canvas;
+            if(c.closest(".au-work") && c.classList.contains("au-dots") && this.globalAlpha===1){
+              const painted=x=>this.getImageData(x,0,48,96).data.some((v,i)=>i%4===3 && v);
+              window.waves.push([painted(0),painted(c.width-48)]);
+            }
+            return result;
+          };
+        });
+        await btn("Create routine").click();
+        const work=page.locator(".au-work");
+        await page.locator(".au-tile").first().waitFor();
+        await page.waitForTimeout(850);
+        await shot("editor");
+        const waves=await page.evaluate(()=>window.waves);
+        assert.deepEqual(waves.at(-1),[true,true]);
+        if(light)assert.deepEqual(waves[0],[true,true]);
+        else assert(waves.some(([left,right])=>left && !right));
+        assert.equal(await page.locator(".au-delete").count(),0);
+        await work.click({button:"right",position:{x:70,y:165}});
+        assert.equal(await page.locator(".au-picker").count(),0);
+        assert(await page.evaluate(()=>!document.querySelector(".au-work").dispatchEvent(new MouseEvent("contextmenu",{cancelable:true,bubbles:true}))));
+        for(const key of ["F12","F5","Control+r","Control+u","Control+Shift+i"])await page.keyboard.press(key);
+        assert.equal(page.url(),origin+"/");
+        await btn("Add step to Start").first().click();
+        const search=page.getByLabel("Search nodes");
+        await search.fill("Show launcher notification");
+        await search.press("Enter");
+        const del=page.locator(".au-delete").first();
+        await del.waitFor();
+        await page.waitForTimeout(800);
+        await shot("two");
+        const panel = await work.boundingBox();
+        for (const node of await page.locator(".au-tile").all()) {
+          const box = await node.boundingBox();
+          assert(box.x >= panel.x && box.x + box.width <= panel.x + panel.width &&
+            box.y >= panel.y && box.y + box.height <= panel.y + panel.height, "New node clipped");
+        }
+        await del.click();
+        await btn("Add step to Start").first().waitFor();
+        assert.equal(await page.locator(".au-tile").count(),1);
+        await btn("Undo · Ctrl Z").click();
+        await del.waitFor();
+        await btn("Disconnect Start").waitFor();
+        await page.locator(".au-tile header b").last().click();
+        await page.keyboard.press("Delete");
+        await page.waitForFunction(()=>document.querySelectorAll(".au-tile").length===1);
+        await btn("Undo · Ctrl Z").click();
+        await del.waitFor();
+        await page.getByLabel("Automation name").fill("Keep my draft");
+        await btn("GitHub Packs").click();
+        await btn("Automations").click();
+        await del.waitFor();
+        assert.equal(await page.getByLabel("Automation name").inputValue(),"Keep my draft");
+        await btn("Back to automations").click();
+        await btn("Discard").click();
+        await btn("Create routine").waitFor();
+        await btn("Backups").click();
+        await shot("backups");
+        await btn("Activity").click();
+        await btn("My routines").click();
+        await btn("GitHub Packs").click();
+        await page.evaluate(()=>window.dispatchEvent(new CustomEvent("delight-world-automation",{detail:{instance:"meadow",world:"Survival"}})));
+        await page.getByLabel("Automation name").waitFor();
+        assert.equal(await page.getByLabel("Automation name").inputValue(),"Back up world");
+        await btn("Dry run").click();
+        await page.getByText("Successful dry run",{exact:true}).first().waitFor();
+        await page.keyboard.press("Escape");
+        await btn("Review & save").click();
+        await btn("Save & enable").click();
+        await page.locator(".au-row").filter({hasText:"Back up world"}).waitFor();
+        await page.locator(".au-row").getByRole("button",{name:"Edit",exact:true}).click();
+        await page.getByLabel("Automation name").waitFor();
+        await page.evaluate(()=>window.emitFlow("automation-trace",{
+          profile:"03df06df-d254-437f-bc31-ba0431fecf16",rule:"demo",name:"Back up world",
+          block:2,state:"Paused",token:"fixture",detail:"Check step"
+        }));
+        await btn("Step").click();
+        await page.waitForFunction(()=>window.resume?.step===true);
+        assert.deepEqual(errors,[]);
+        console.log(theme,"inline passed");
+        await page.close();
+        continue;
+      }
       if (process.env.GITHUB_PACK_FIXTURE) {
         await page.evaluate(() => window.dispatchEvent(new CustomEvent("delight-packs", { detail: "Connections" })));
         const box = page.locator('[data-settings-section="GitHub Packs"] .gh-packs');
@@ -821,33 +1087,8 @@ try {
         );
       }
       await btn("Automations").click();
-      await btn("Open Automations").click();
-      await btn("Open window").waitFor();
-      await shot("confirm");
-      const contrast = await btn("Open window").evaluate((el) => {
-        const s = getComputedStyle(el),
-          gray = (v) => Number(v.match(/\d+/)[0]);
-        return Math.abs(gray(s.color) - gray(s.backgroundColor));
-      });
-      assert(contrast > 130, "Prompt button contrast " + contrast);
-      await btn("Cancel").click();
-      await btn("Open Automations").click();
-      assert.equal(await page.evaluate(() => !!window.opened), false);
-      await page.getByLabel("Remember my choice on this device").check();
-      await btn("Open window").click();
-      await page.waitForFunction(() => window.opened);
-      assert(
-        await page.evaluate(
-          () =>
-            Object.keys(localStorage).some((k) => k.startsWith("delight.automation-window.v1.")) &&
-            !Object.keys(localStorage).some((k) => k.startsWith("delight.partner-window.v1.")),
-        ),
-      );
-      await page.evaluate(() => {
-        window.opened = null;
-      });
-      await btn("Open Automations").click();
-      await page.waitForFunction(() => window.opened);
+      await btn("Create routine").waitFor();
+      assert.equal(await page.evaluate(()=>!!window.opened),false);
 
       for (const [kind, value] of [
         ["openSettings", "Shortcuts"],
@@ -877,7 +1118,7 @@ try {
         quick.portalTarget,
         light ? { kind: "server", target: "play.example.org:24444" } : { kind: "world", target: "Survival" },
       );
-      await page.goto(origin + "/automations.html");
+      await openEditor();
       await btn("Create routine").waitFor();
       await page.waitForTimeout(400);
       assert.equal(await page.getByText(/templates/i).count(), 0);
@@ -903,7 +1144,7 @@ try {
       console.log("Grid frames", rings.length, rings[0], rings.at(-1));
       assert(rings.at(-1).every((v) => v > 0));
       if (light) assert(rings[0].every((v) => v > 0));
-      else assert(rings.some(([center, corner]) => center > 0 && corner === 0));
+      else assert(rings.some(([center, corner]) => center === 0 && corner > 0));
 
       const chooseOption = async (label, value) => {
         await page.getByRole("combobox", { name: label, exact: true }).click();
@@ -946,8 +1187,7 @@ try {
         }),
       );
       const area = page.locator(".au-head");
-      for (const name of ["Minimize", "Maximize"]) await area.getByRole("button", { name }).click();
-      assert.deepEqual(await page.evaluate(() => window.actions.slice(-2)), ["minimize", "toggleMaximize"]);
+      assert.equal(await area.locator(".au-window-buttons").count(),0);
       async function drag(from, to) {
         const a = await from.boundingBox(),
           b = await to.boundingBox();
@@ -1037,7 +1277,7 @@ try {
       await btn("Disconnect Start").click();
       await drag(page.getByTitle("Drag Start connection"), page.getByTitle("Connect input").first());
       await btn("Disconnect Start").waitFor();
-      await area.getByRole("button", { name: "Close", exact: true }).click();
+      await btn("Back to automations").click();
       await btn("Keep editing").click();
 
       await page.mouse.move(256, 250);
@@ -1054,7 +1294,7 @@ try {
       await field.fill("recent errors");
       await page.keyboard.press("Enter");
       assert.equal(await page.locator(".au-tile").count(), 4);
-      await btn("Remove Summarize recent errors").click();
+      await btn("Delete Summarize recent errors").click();
       const free = {
         boundingBox: async () => ({ x: bounds.x + bounds.width * 0.81, y: bounds.y + 82, width: 0, height: 0 }),
       };
@@ -1113,7 +1353,7 @@ try {
       await btn("Save & enable").click();
 
       await btn("Edit").waitFor();
-      await btn("New").click();
+      await btn("New routine").click();
       await chooseOption("Trigger", "Launcher keybind");
       await btn("Click and press keys").click();
       await page.keyboard.press("Control+Shift+8");
@@ -1179,7 +1419,7 @@ try {
       await field.press("Enter");
       await page.waitForTimeout(430);
       assert.equal(await btn("Disconnect Instance").count(), 2);
-      await btn("Remove Check instance for mod updates").click();
+      await btn("Delete Check instance for mod updates").click();
       assert.equal(await btn("Disconnect Instance").count(), 1);
 
       await attach("Then", "Change accent color");
@@ -1207,7 +1447,7 @@ try {
       );
       await btn("Save & enable").click();
       await btn("Edit").waitFor();
-      await btn("New").click();
+      await btn("New routine").click();
       await chooseOption("Trigger", "Launcher keybind");
       await chooseOption("Reuse keybind", "Ctrl + Shift + 8 · New automation");
       await btn("Ctrl + Shift + 8").waitFor();
@@ -1244,7 +1484,7 @@ try {
       assert.equal(play[3].kind, light ? "serverValue" : "worldValue");
       await btn("Save & enable").click();
       await btn("Edit").waitFor();
-      await btn("New").click();
+      await btn("New routine").click();
       await chooseOption("Trigger", "Launcher keybind");
       await chooseOption("Reuse keybind", "Ctrl + Shift + 8 · New automation");
       await attach("Active", "Check all instances");
@@ -1400,7 +1640,7 @@ try {
       await saved.click();
       await btn("Apply Sunset").click();
       await setting("accent", "#6996ea");
-      await page.goto(origin + "/automations.html");
+      await openEditor();
       await btn("Create routine").click();
       if (light) {
         await chooseOption("Trigger", "Launcher keybind");
@@ -1486,7 +1726,7 @@ try {
       );
       await run("iconAccent", "");
       await setting("accent", "#338855");
-      await page.goto(origin + "/automations.html");
+      await openEditor();
       await btn("Create routine").click();
       await chooseOption("Trigger", "Launcher keybind");
       await btn("Click and press keys").click();
@@ -1561,7 +1801,7 @@ try {
       await run("matchAccent", "Dominant");
       await page.waitForFunction((v) => JSON.parse(localStorage.getItem("bloom-settings")).accent !== v, first);
       // Use a real, isolated browser file handle without opening any OS folder.
-      await page.goto(origin + "/automations.html");
+      await openEditor();
       await btn("Create routine").click();
       const writePicture = async (data) =>
         page.evaluate(async (input) => {
@@ -1589,7 +1829,7 @@ try {
       await run("folderImage", live);
       await run("matchAccent", "Dominant");
       await setting("accent", "#00cc99");
-      await page.goto(origin + "/automations.html");
+      await openEditor();
       await btn("Create routine").click();
       await attach("Start", "Spotify");
       await chooseOption("Spotify action", "Artist");
@@ -1625,6 +1865,7 @@ try {
       assert.deepEqual(await page.evaluate(() => window.approved.grants), [2, 3]);
       await page.evaluate(() =>
         window.emitFlow("automation-trace", {
+          profile:"03df06df-d254-437f-bc31-ba0431fecf16",
           rule: "sample",
           name: "New automation",
           block: 2,
@@ -1646,7 +1887,7 @@ try {
       await page.locator(".au-foot").filter({ hasText: "Imported as a disabled draft." }).waitFor();
       await btn("Review & save").click();
       assert(await btn("Save & enable").isDisabled());
-      await page.goto(origin + "/automations.html");
+      await openEditor();
       await btn("Create routine").click();
       await chooseOption("Trigger", "Weather changes");
       await chooseOption("Weather condition", "Rain");

@@ -1,6 +1,7 @@
 import { createPortal } from "react-dom";
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { openPeek } from "./Peek";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   StarIcon,
@@ -861,7 +862,7 @@ export function GitHubPacks({
                             </button>
                             <button
                               onClick={() =>
-                                void openUrl("https://github.com/" + item.repo).catch((e) => fail(String(e)))
+                                void openPeek("https://github.com/" + item.repo).catch((e) => fail(String(e)))
                               }
                             >
                               View on GitHub <ArrowSquareOutIcon size={14} />

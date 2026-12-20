@@ -55,6 +55,7 @@ pub(crate) struct ContentDownload {
     pub title: String,
     pub version: String,
     pub icon_url: Option<String>,
+    pub paused: bool,
     pub state: String,
     pub message: String,
     pub progress: u8,
@@ -143,6 +144,42 @@ impl ContentQueue {
         });
     }
 
+    pub fn category(&self, id: &str) -> Result<&str, String> {
+        self.tasks.iter().find(|task| task.id == id).map(|task| task.category.as_str()).ok_or("Download no longer exists.".into())
+    }
+
+    pub fn adjust(&mut self, id: &str, action: &str) -> Result<bool, String> {
+        let index = self.tasks.iter().position(|t| t.id == id && t.pending())
+            .ok_or("That download has already finished.")?;
+        let task = &self.tasks[index];
+        if task.project_id.starts_with("maintenance-") || task.state == "cancelling" {
+            return Err("Wait for this operation to finish.".into());
+        }
+        let interrupt = action == "pause" && task.state == "installing";
+        let mut target = index;
+        match action {
+            "pause" if !task.paused => {
+                self.tasks[index].paused = true;
+                if interrupt { self.tasks[index].state = "cancelling".into(); }
+            }
+            "resume" if task.paused => self.tasks[index].paused = false,
+            "first" | "up" | "down" if task.state == "queued" => {
+                let queued = |i: &usize| self.tasks[*i].state == "queued";
+                target = match action {
+                    "first" => (0..index).find(queued),
+                    "up" => (0..index).rev().find(queued),
+                    _ => (index+1..self.tasks.len()).find(queued),
+                }.unwrap_or(index);
+                let moved = self.tasks.remove(index);
+                self.tasks.insert(target, moved);
+            }
+            _ => return Err("Queue changed. Check its current order and try again.".into()),
+        }
+        self.revision += 1;
+        self.tasks[target].revision = self.revision;
+        Ok(interrupt)
+    }
+
     pub fn begin_next(&mut self) -> Option<ContentDownload> {
         if self
             .tasks
@@ -151,7 +188,7 @@ impl ContentQueue {
         {
             return None;
         }
-        let task = self.tasks.iter_mut().find(|task| task.state == "queued")?;
+        let task = self.tasks.iter_mut().find(|task| task.state == "queued" && !task.paused)?;
         self.revision += 1;
         task.revision = self.revision;
         task.state = "installing".into();
@@ -167,6 +204,15 @@ impl ContentQueue {
             .find(|task| task.id == id && task.pending())?;
         self.revision += 1;
         task.revision = self.revision;
+        if state == "cancelled" && task.paused {
+            task.state = "queued".into();
+            task.message = "Paused".into();
+            task.progress = 0;
+            task.downloaded_bytes = 0;
+            task.bytes_per_second = 0;
+            return Some(task.clone());
+        }
+        task.paused = false;
         task.state = state.into();
         task.message = message;
         if state == "installed" {
@@ -194,6 +240,7 @@ impl ContentQueue {
         if !task.pending() {
             return Ok(false);
         }
+        task.paused = false;
         if task.state == "queued" {
             self.finish(id, "cancelled", "Removed from queue".into());
             return Ok(false);
@@ -341,6 +388,7 @@ mod tests {
             title: id.into(),
             version: "1".into(),
             icon_url: None,
+            paused: false,
             state: "queued".into(),
             message: "Queued".into(),
             progress: 0,
@@ -351,6 +399,25 @@ mod tests {
             revision: 0,
         }
     }
+    #[test]
+    fn pause_yields_worker_and_resume_preserves_identity() {
+        let mut q = ContentQueue::default();
+        for id in ["a", "b", "c"] { q.enqueue(task(id)).unwrap(); }
+        assert_eq!(q.begin_next().unwrap().id,"a");
+        assert!(q.adjust("a","pause").unwrap());
+        q.finish("a","cancelled",String::new());
+        q.adjust("c","first").unwrap();
+        assert_eq!(q.begin_next().unwrap().id,"c");
+        q.finish("c","installed",String::new());
+        q.adjust("b","pause").unwrap();
+        assert!(q.begin_next().is_none());
+        q.adjust("a","resume").unwrap();
+        assert_eq!(q.begin_next().unwrap().id,"a");
+        q.cancel("b").unwrap();
+        assert!(!q.contains("b","b","mods"));
+        assert!(!q.tasks.iter().find(|t| t.id=="b").unwrap().pending());
+    }
+
     #[test]
     fn rapid_installs_keep_fifo_identity_and_every_completion() {
         let mut queue = ContentQueue::default();

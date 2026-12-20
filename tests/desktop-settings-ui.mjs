@@ -623,6 +623,12 @@ try {
   const choose = () => page.getByRole("button", { name: /^Choose instance:/ });
   const news = page.getByRole("region",{name:"News"});
   await news.getByRole("button",{name:/Today's Minecraft news/}).click();
+  const article = page.getByRole("dialog",{name:"Peek · minecraft.net"});
+  await article.waitFor();
+  assert.ok(await article.locator(".peek-add").isDisabled());
+  await page.waitForFunction(()=>window.calls.some(c=>c.cmd==="project_peek" && c.args.address==="https://www.minecraft.net/en-us/article/test-page-1"));
+  await page.mouse.click(5,70);
+  await article.waitFor({state:"hidden"});
   await news.getByRole("button",{name:"Next news page"}).click();
   await news.getByRole("button",{name:/Earlier Minecraft news/}).waitFor();
   assert.ok(await news.getByRole("button",{name:"Next news page"}).isDisabled());
@@ -631,6 +637,13 @@ try {
   assert.equal(await page.evaluate(() => window.calls.filter(call => call.cmd === "get_minecraft_news" && call.args.page === 1).length), 1);
   await news.getByRole("button",{name:"Delight",exact:true}).click();
   await news.getByRole("button",{name:/Delight Launcher release notes/}).click();
+  const repo = page.getByRole("dialog",{name:"Peek · github.com"});
+  await repo.waitFor();
+  assert.ok(await repo.locator(".peek-add").isDisabled());
+  await page.waitForFunction(()=>window.calls.some(c=>c.cmd==="project_peek" && c.args.address==="https://github.com/Parksdotjar/BloomClient-V2/releases/latest"));
+  await repo.getByRole("button",{name:"Close Peek"}).click();
+  await repo.waitFor({state:"hidden"});
+  console.log("Verified Minecraft and GitHub previews, outside dismissal, close and Home continuity");
   await news.getByRole("button",{name:"Minecraft",exact:true}).click();
   await page.setViewportSize({width:1280,height:800}); await page.locator("main.content").evaluate(el => el.scrollTop=0);
   await photo("home-launch-news");
@@ -703,11 +716,20 @@ try {
   assert.equal(await button("Install Mod Menu Command",availableMod).isEnabled(),true);
   assert.equal(await button("Mod Menu is installed",installedMod).isDisabled(),true);
   await button("View Mod Menu on Modrinth",installedMod).click();
+  const modPreview = page.getByRole("dialog",{name:"Peek · modrinth.com"});
+  assert.ok(await modPreview.locator(".peek-add").isDisabled());
+  await modPreview.getByRole("button",{name:"Close Peek"}).click();
+  await modPreview.waitFor({state:"hidden"});
   for (const row of [installedMod,availableMod]) {
     const cells = await row.locator(":scope > *").evaluateAll(elements => elements.map(el => {const r=el.getBoundingClientRect();return [r.left,r.right]}));
     assert.ok(cells.every(([left],i) => !i || left >= cells[i-1][1] - 1), "Compact catalog columns overlap");
   }
   await button("Back to installed mods").click();
+  await page.locator(".installed-content-item .content-detail-hitarea").first().click();
+  await modPreview.waitFor();
+  assert.ok(await modPreview.locator(".peek-add").isDisabled());
+  await page.keyboard.press("Escape");
+  await modPreview.waitFor({state:"hidden"});
   for (const [tab, color] of [["Resource packs","orange"], ["Shaders","skyblue"]]) {
     await tabs.getByRole("tab", {name: new RegExp(tab,"i")}).click();
     const art = page.locator(".installed-content-item .content-icon img"); await art.first().waitFor();
@@ -715,6 +737,10 @@ try {
     assert.ok(await art.last().evaluate(el => el.src.includes("purple") && el.naturalWidth));
     await page.getByRole("button", {name: new RegExp("^Add " + tab, "i")}).click();
     await page.locator(".catalog-item img").first().evaluate(img => img.decode());
+    await page.locator(".catalog-result-title").first().click();
+    await modPreview.waitFor();
+    assert.ok(await modPreview.locator(".peek-add").isEnabled());
+    await modPreview.getByRole("button",{name:"Close Peek"}).click();
     await page.getByRole("button", {name:/Back to installed/i}).click();
   }
   assert.deepEqual(await page.evaluate(() => window.calls.filter(call => call.cmd.endsWith("_custom_background"))), []);

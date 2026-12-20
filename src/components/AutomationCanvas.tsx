@@ -5,7 +5,7 @@ import { LogicFields } from "./LogicFields";
 import { ThemeInput } from "./AutomationTheme";
 import { AutomationAlbum } from "./AutomationAlbum";
 import { AutomationSelect } from "./AutomationSelect";
-import { WindowControls, windowAction, dragArea } from "./AutomationWindow";
+import type { AutomationSession } from "./Automations";
 import {
   useLayoutEffect,
   useMemo,
@@ -19,6 +19,7 @@ import {
 } from "react";
 import {
   ReactFlow,
+  getViewportForBounds,
   useNodesState,
   type ReactFlowProps,
   ReactFlowProvider,
@@ -77,6 +78,7 @@ import {
   StackIcon,
   BellIcon,
   PlusIcon,
+  TrashIcon,
   XIcon,
   ArrowLeftIcon,
   MagnifyingGlassIcon,
@@ -292,8 +294,8 @@ function Tile({ id }: NodeProps<Node>) {
         {n.breakpoint && <small title="Breakpoint">Ⅱ</small>}
         <DotsSixIcon size={14} />
         {!root && (
-          <button aria-label={"Remove " + label(n.kind)} className="nodrag" onClick={() => remove(n.id)}>
-            <XIcon size={14} />
+          <button title={"Delete " + label(n.kind)} aria-label={"Delete " + label(n.kind)} className="nodrag au-delete" onClick={() => remove(n.id)}>
+            <TrashIcon size={15} />
           </button>
         )}
       </header>
@@ -783,11 +785,9 @@ function Library({ point, choose, close }: { point: Picker; choose: (k: Kind) =>
 export function Dialog({
   children,
   close,
-  wide = false,
 }: {
   children: ReactNode;
   close: () => void;
-  wide?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [visible, show] = useState(false);
@@ -800,7 +800,7 @@ export function Dialog({
   return (
     <dialog
       ref={ref}
-      className={"auto-ui au-dialog " + (wide ? "au-wide" : "")}
+      className="auto-ui au-dialog"
       onCancel={(e) => {
         e.preventDefault();
         close();
@@ -811,6 +811,7 @@ export function Dialog({
   );
 }
 type Props = {
+  session?: AutomationSession;
   traces: Traces;
   debuggerBar: React.ReactNode;
   exportFile: (r: Rule) => Promise<boolean>;
@@ -859,6 +860,7 @@ function MovingGraph({ blocks, ...props }: ReactFlowProps & { blocks: Block[] })
 }
 const framing = { padding: "24px", maxZoom: 1 } as const;
 function Board({
+  session,
   traces,
   debuggerBar,
   exportFile,
@@ -881,38 +883,43 @@ function Board({
     [point, picker] = useState<Picker>(),
     [hint, setHint] = useState(""),
     [discard, ask] = useState(false);
-  const pointer = useRef({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
+  const resumed = useRef(session?.dirty === true);
+  const dirty = resumed.current || rule !== original;
+  useLayoutEffect(() => {
+    if (session) { session.draft = rule; session.dirty = dirty; }
+  }, [session, rule, dirty]);
+  const pointer = useRef({x:0, y:0});
   const board = useRef<HTMLDivElement>(null);
   const flow = useReactFlow();
+  useLayoutEffect(() => { board.current?.focus({preventScroll:true}); }, []);
   const keys = useContext(ShortcutContext);
   const shortcut = formatKeys(binding(shortcuts.find((row) => row[0] === "addNode")!, keys));
   const prepared = rule.nodes.some(needsScope) ? rule : { ...rule, instance: "", world: "" };
   const update = (patch: Partial<Rule>) => setRule((r) => ({ ...r, ...patch }));
   const edit = (id: number, patch: Partial<Block>) =>
     setRule((r) => ({ ...r, nodes: r.nodes.map((n) => (n.id === id ? { ...n, ...patch } : n)) }));
-  const remove = (id: number) =>
-    update({
-      nodes: rule.nodes
-        .filter((n) => n.id !== id)
-        .map((n) => {
-          let b: Block = {
-            ...n,
-            next: n.next === id ? null : n.next,
-            alt: n.alt === id ? null : n.alt,
-            third: n.third === id ? null : n.third,
-            fourth: n.fourth === id ? null : n.fourth,
-          };
-          for (const p of sockets) if (n[p] === id) b = wire(b, p, null);
-          return b;
-        }),
-    });
+  const erase = (ids: number[]) => {
+    const deleted = new Set(rule.nodes.filter(n => category(n.kind) !== 0 && ids.includes(n.id)).map(n=>n.id));
+    if (!deleted.size) return;
+    update({nodes:rule.nodes.filter(n=>!deleted.has(n.id)).map(n=>{
+      let next = {...n};
+      for (const port of ports) if (deleted.has(n[port] ?? -1)) next[port] = null;
+      for (const socket of sockets) if (deleted.has(n[socket] ?? -1)) next = wire(next, socket, null);
+      return next;
+    })});
+    select(selected.filter(id=>!deleted.has(id)));
+    setHint("");
+  };
+  const remove = (id:number) => erase([id]);
   const show = (p: Picker) => {
     setHint("");
-    picker(p);
+    const rect = board.current?.querySelector(".au-work")?.getBoundingClientRect();
+    picker(rect && !p.source && (p.x < rect.left || p.x > rect.right || p.y < rect.top || p.y > rect.bottom)
+      ? {...p,x:rect.left + rect.width / 2, y:rect.top + rect.height / 2} : p);
   };
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (blocked || discard || exporting || e.repeat || !shortcutMatches("addNode", keys, e)) return;
+      if (blocked || discard || exporting || e.repeat || document.querySelector("dialog[open]") || !shortcutMatches("addNode", keys, e)) return;
       e.preventDefault();
       e.stopPropagation();
       show(pointer.current);
@@ -996,20 +1003,20 @@ function Board({
         requestAnimationFrame(frame);
         return;
       }
-      const bounds = board.current.querySelector(".au-work")?.getBoundingClientRect();
-      const start = flow.flowToScreenPosition({ x: item.x, y: item.y });
-      const end = flow.flowToScreenPosition({
-        x: item.x + (measured?.width ?? 250),
-        y: item.y + (measured?.height ?? 250),
-      });
-      if (
-        bounds &&
-        (start.x < bounds.left + 14 ||
-          start.y < bounds.top + 14 ||
-          end.x > bounds.right - 14 ||
-          end.y > bounds.bottom - 14)
-      )
-        void flow.fitView(framing);
+      const work = board.current.querySelector<HTMLElement>(".au-work");
+      if (!work || !work.clientWidth || !work.clientHeight) return;
+      const tile = work.querySelector<HTMLElement>('.react-flow__node[data-id="' + item.id + '"]');
+      const bounds = work.getBoundingClientRect();
+      const rect = tile?.getBoundingClientRect();
+      const nodes = flow.getNodes();
+      if (!rect || !nodes.some(node => node.id === String(item.id))) return;
+      // Compare in the panel's actual screen coordinates. The launcher can scale its workspace.
+      if (nodes.length === 2 || rect.left < bounds.left + 14 || rect.right > bounds.right - 14 ||
+          rect.top < bounds.top + 14 || rect.bottom > bounds.bottom - 14) {
+        const graph = flow.getNodesBounds(nodes);
+        const viewport = getViewportForBounds(graph, work.clientWidth, work.clientHeight, 0.25, 1, "24px");
+        void flow.setViewport(viewport);
+      }
     };
     requestAnimationFrame(frame);
   }
@@ -1061,16 +1068,24 @@ function Board({
   const hidden = (id: string) => rule.nodes.some((n) => String(n.id) === id && n.group && n.collapsed);
   const expand = (name: string) =>
     update({ nodes: rule.nodes.map((n) => (n.group === name ? { ...n, collapsed: !n.collapsed } : n)) });
-  const exiting = useRef(false);
   const leave = () => {
     if (point) picker(undefined);
-    else if (rule !== original) ask(true);
+    else if (dirty) ask(true);
     else close();
   };
   return (
-    <Dialog wide close={leave}>
-      <div className="au-board" ref={board}>
-        <div className="au-head" {...dragArea}>
+    <div className="au-board" ref={board} tabIndex={-1} role="region" aria-label="Routine editor"
+      onKeyDown={e=>{
+        if (e.defaultPrevented || blocked || discard || exporting || point ||
+            document.querySelector("dialog[open],.au-options:popover-open")) return;
+        if (e.key === "Escape") { e.preventDefault(); leave(); }
+        if (e.key === "Delete" && !e.repeat &&
+            !(e.target as HTMLElement).closest("input,textarea,select,[contenteditable=true]")) {
+          e.preventDefault();
+          erase(selected);
+        }
+      }}>
+        <div className="au-head">
           <button title="Back to automations" aria-label="Back to automations" onClick={leave}>
             <ArrowLeftIcon size={16} />
           </button>
@@ -1108,15 +1123,7 @@ function Board({
             <CheckIcon size={15} />
             Review & save
           </button>
-          <WindowControls
-            close={() => {
-              if (rule === original) void windowAction("close");
-              else {
-                exiting.current = true;
-                ask(true);
-              }
-            }}
-          />
+
         </div>
         <Display.Provider value={{ traces, selected, expand }}>
           <Editor.Provider value={{ rule, library, routines, update, edit, remove, picker: show }}>
@@ -1146,6 +1153,7 @@ function Board({
                   const ids = rule.nodes
                     .filter((n) => folded(rule.nodes, n).id === Number(node.id))
                     .map((n) => n.id);
+                  board.current?.focus({preventScroll:true});
                   select(
                     e.shiftKey
                       ? [
@@ -1255,10 +1263,7 @@ function Board({
                   } else edit(Number(e.source), { [e.sourceHandle!]: null });
                 }}
                 onConnect={connect}
-                onPaneContextMenu={(e) => {
-                  e.preventDefault();
-                  show({ x: e.clientX, y: e.clientY });
-                }}
+                onPaneContextMenu={(e) => e.preventDefault()}
                 fitView
                 fitViewOptions={framing}
                 minZoom={0.25}
@@ -1270,22 +1275,22 @@ function Board({
               >
                 <Dots motion={motion} />
                 <Controls showInteractive={false} />
-                <MiniMap
+                {rule.nodes.length > 2 && <MiniMap
                   pannable
                   zoomable
                   nodeColor={(n) =>
                     groups[category(rule.nodes.find((b) => String(b.id) === n.id)?.kind ?? "manual")].color
                   }
-                />
+                />}
               </MovingGraph>
             </div>
           </Editor.Provider>
         </Display.Provider>
         <div className="au-foot" role="status">
-          {hint ||
-            error ||
-            "Drag between sockets to connect · Double-click a link to remove it · " + shortcut + " to add a node"}
-          <span>{rule.nodes.length} / 24</span>
+          <span className={hint || error ? "au-message" : "au-tip"}>{error ||
+            hint ||
+            "Drag between sockets to connect · Double-click a link to remove it · " + shortcut + " to add a node"}</span>
+          <span>{rule.nodes.length} / 24 nodes</span>
         </div>
         {point && <Library point={point} choose={choose} close={() => picker(undefined)} />}
         {exporting && (
@@ -1313,7 +1318,6 @@ function Board({
         {discard && (
           <Dialog
             close={() => {
-              exiting.current = false;
               ask(false);
             }}
           >
@@ -1322,7 +1326,6 @@ function Board({
             <footer>
               <button
                 onClick={() => {
-                  exiting.current = false;
                   ask(false);
                 }}
               >
@@ -1330,7 +1333,7 @@ function Board({
               </button>
               <button
                 className="au-primary"
-                onClick={() => (exiting.current ? void windowAction("close") : close())}
+                onClick={close}
               >
                 Discard
               </button>
@@ -1338,10 +1341,10 @@ function Board({
           </Dialog>
         )}
       </div>
-    </Dialog>
   );
 }
 
+export function EmptyGrid({motion}:{motion:boolean}) { return <ReactFlowProvider><Dots motion={motion}/></ReactFlowProvider>; }
 function Dots({ motion }: { motion: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const viewport = useViewport();
@@ -1364,7 +1367,6 @@ function Dots({ motion }: { motion: boolean }) {
       ctx.clearRect(0, 0, w, h);
       start.current ??= time;
       const elapsed = motion ? time - start.current : 1000;
-      const radius = Math.hypot(w, h) / 2;
       let gap = 24 * viewport.zoom;
       while (gap < 14) gap *= 2;
       const size = Math.max(0.75, Math.min(1.35, viewport.zoom * 1.05));
@@ -1373,7 +1375,7 @@ function Dots({ motion }: { motion: boolean }) {
       const rings = Array.from({ length: 24 }, () => new Path2D());
       for (let x = viewport.x % gap; x < w; x += gap)
         for (let y = viewport.y % gap; y < h; y += gap) {
-          const t = Math.min(1, Math.max(0, (elapsed - (470 * Math.hypot(x - w / 2, y - h / 2)) / radius) / 330));
+          const t = Math.min(1, Math.max(0, (elapsed - 380 * (x / w) - 32 * Math.sin(y / 48)) / 240));
           if (!t) continue;
           const progress = 1 - (1 - t) ** 3,
             r = size * (0.22 + 0.78 * progress);
@@ -1385,7 +1387,7 @@ function Dots({ motion }: { motion: boolean }) {
         ctx.globalAlpha = i / 23;
         ctx.fill(path);
       });
-      if (elapsed < 820) frame = requestAnimationFrame(draw);
+      if (elapsed < 660) frame = requestAnimationFrame(draw);
     };
     const invalidate = () => {
       cancelAnimationFrame(frame);

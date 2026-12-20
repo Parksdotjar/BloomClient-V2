@@ -465,7 +465,7 @@
   min-height: 60px;
   padding: 3px var(--content-row-end) 3px var(--content-row-start);
 }
-.desktop-redesign .instance-workspace [data-mods-content] .instance-list-row {
+.desktop-redesign .instance-workspace [data-content-layers] .instance-list-row {
   height: 60px;
   margin: 0 0 3px;
 }

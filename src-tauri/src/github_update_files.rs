@@ -148,7 +148,7 @@ pub(super) fn validate_staged(
     let retired = before.iter().filter_map(|(path, hash)| {
         (after.get(path) != Some(hash)).then(|| path["mods/".len()..].to_ascii_lowercase())
     });
-    crate::mod_duplicates::verify_mod_changes(&game.join("mods"), stage, retired)?;
+    crate::instance_health::verify_mod_changes(&game.join("mods"), stage, retired)?;
     check_cancel(cancel)
 }
 

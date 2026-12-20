@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { ArrowSquareOutIcon as ExternalLink, FileZipIcon as FileArchive, PuzzlePieceIcon as Puzzle, ArrowsClockwiseIcon as RefreshCw, XIcon as X } from "../launcher-icons";
 import { CatalogArtwork } from "./CatalogFeedRow";
 import { ModArtwork } from "./ModArtwork";
@@ -49,15 +49,22 @@ const formatBytes = (bytes: number) => {
 
 const dependencyLabel = (value: string) => value === "required" ? "Required" : value === "optional" ? "Optional" : value === "incompatible" ? "Incompatible" : value;
 
-export function ModDetailDrawer({ selection, details, loading, error, actionPending, onClose, onAction, versionAction, onOpenSource }: Props) {
-  useEffect(() => {
-    const close = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
-    window.addEventListener("keydown", close);
-    return () => window.removeEventListener("keydown", close);
-  }, [onClose]);
+export function ModVersionsDialog({ selection, details, loading, error, actionPending, onClose, onAction, versionAction, onOpenSource }: Props) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
   const description = details?.description.trim() || selection.summary.trim();
   const catalogProject = Boolean(selection.projectId);
-  return <><button className="mod-detail-dismiss-layer" type="button" tabIndex={-1} aria-label="Close mod details" onClick={onClose} /><aside className="mod-detail-drawer" aria-label={`${selection.title} details`}>
+  return <dialog ref={dialog} className="mod-versions-dialog" aria-label={selection.title + " versions and dependencies"}
+    onCancel={e => { e.preventDefault(); onClose(); }}
+    onClick={e => {
+      if (e.target !== e.currentTarget) return;
+      const b = e.currentTarget.getBoundingClientRect();
+      if (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom) onClose();
+    }}>
     <header className="mod-detail-header">
       <span className="mod-detail-icon">
         <CatalogArtwork source={selection.icon} fallback={
@@ -114,5 +121,5 @@ export function ModDetailDrawer({ selection, details, loading, error, actionPend
     <footer className="mod-detail-footer">
       <button className={`${selection.installed ? "is-installed" : ""} ${actionPending ? "is-pending" : ""}`} type="button" disabled={!selection.canInstall || actionPending} onClick={onAction}>{actionPending ? "Installing…" : selection.installed ? "Installed" : "Install"}</button>
     </footer>
-  </aside></>;
+  </dialog>;
 }

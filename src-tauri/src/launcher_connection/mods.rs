@@ -32,6 +32,12 @@ static CATALOG: LazyLock<BTreeMap<String, Project>> = LazyLock::new(|| {
         .expect("pinned Fabric catalog")
 });
 
+pub(super) fn developer_releases(game: &str) -> Vec<(&'static str, &'static str)> {
+    CATALOG.iter().filter_map(|(key, project)| {
+        project.versions.get(game).map(|release| (key.as_str(), release.version.as_str()))
+    }).collect()
+}
+
 fn release(key: &str, game: &str) -> Result<&'static Release, ()> {
     CATALOG
         .get(key)

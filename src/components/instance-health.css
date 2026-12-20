@@ -1,0 +1,69 @@
+.instance-workspace {
+  --health-base: var(--desktop-canvas,var(--page));
+  --health-panel: color-mix(in srgb,var(--text) 5%,var(--health-base));
+  --health-edge: color-mix(in srgb,var(--text) 14%,var(--health-base));
+  --health-muted: color-mix(in srgb,var(--text) 73%,var(--health-base));
+}
+.desktop-redesign .instance-workspace :is(button.health-badge,.health-view button) {
+  display:inline-flex; align-items:center; justify-content:center; gap:7px;
+  min-height:33px; padding:5px 11px; border-radius:8px; border:1px solid var(--health-edge);
+  background:var(--health-panel); color:var(--text); font:inherit; font-size:14px;
+  white-space:nowrap; transition:none;
+}
+.desktop-redesign .instance-workspace button.health-badge { min-height:38px; }
+.desktop-redesign .instance-workspace .health-badge:not([data-level]):not([aria-expanded=true]) {
+  background:transparent; border-color:transparent; color:var(--health-muted);
+}
+.desktop-redesign .instance-workspace :is(button.health-badge,.health-view button):enabled:hover,
+.desktop-redesign .instance-workspace .health-badge[aria-expanded=true],
+.desktop-redesign .instance-workspace .health-view .health-action {
+  background:var(--health-edge); color:var(--text); border-color:var(--health-muted);
+}
+.desktop-redesign .instance-workspace .health-view button:disabled {opacity:.5}
+.health-view {container-type:inline-size;max-width:900px; margin:18px 0 32px;font-size:14px;color:var(--text);overflow-wrap:anywhere}
+.health-view header,.health-line,.health-actions,.health-view h3,.health-clear {
+  display:flex;gap:12px;align-items:center;flex-wrap:wrap;
+}
+.health-view header,.health-line {justify-content:space-between}
+.health-actions {gap:8px}
+.health-view h2,.health-view h3 {margin:0;font-size:18px;line-height:1.35}
+.health-view h3 {gap:8px;font-size:16px}
+.health-view h3 span {color:var(--health-muted);font-size:13px;font-weight:400}
+.health-view p {margin:4px 0 0;font-size:13px;line-height:1.5;color:var(--health-muted)}
+.health-view .health-advice {color:var(--text)}
+.health-view > section {margin-top:24px}
+.health-view > :is([role=alert],[role=status]) {margin-top:14px;color:var(--text)}
+.health-list,.health-clear {margin-top:12px;border:1px solid var(--health-edge);background:var(--health-panel);border-radius:12px}
+.health-list article,.health-clear {padding:15px 17px}
+.health-line > div,.health-clear > div {flex:1 1 265px;min-width:0}
+.health-list article + article {border-top:1px solid var(--health-edge)}
+.health-confirm {padding:14px;background:var(--health-base);border:1px solid var(--health-edge);border-radius:9px;margin-top:12px}
+.health-confirm .health-actions {justify-content:flex-end;margin-top:12px}
+.health-badge[data-level=error] svg,.health-view [data-level=error] h3 svg {color:var(--danger,var(--text))}
+@media(max-width:1100px) {
+  .desktop-redesign .instance-workspace button.health-badge:not([data-level]) span {display:none}
+}
+@keyframes health-slide {
+  from {opacity:0;transform:translateX(-12px)}
+  to {opacity:1;transform:translateX(0)}
+}
+@keyframes health-rise {
+  from {opacity:0;transform:translateY(6px)}
+  to {opacity:1;transform:translateY(0)}
+}
+@media(prefers-reduced-motion:no-preference) {
+  :root[data-animations="on"] {
+    .health-label,.health-confirm {animation:health-rise 170ms cubic-bezier(.2,.72,.22,1) backwards}
+    .health-view > section {animation:health-slide 210ms cubic-bezier(.2,.72,.22,1) backwards}
+    .health-view > section:nth-of-type(2) {animation-delay:35ms}
+    .health-view > section:nth-of-type(3) {animation-delay:70ms}
+    .health-view > section:nth-of-type(4) {animation-delay:105ms}
+    .instance-workspace :is(button.health-badge,.health-view button) {
+      transition:background-color 140ms ease,border-color 140ms ease,color 140ms ease;
+    }
+  }
+}
+@container(max-width:540px) {
+  .health-line > div {flex-basis:100%}
+  .health-view .health-actions {gap:6px}
+}

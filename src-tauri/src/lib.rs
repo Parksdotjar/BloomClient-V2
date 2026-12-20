@@ -1,4 +1,5 @@
 mod account_credentials;
+mod developer_api;
 mod launcher_connection;
 mod automations;
 mod account_purge;
@@ -21,11 +22,13 @@ mod eyedropper;
 mod pack_artwork;
 mod content_transfer;
 mod content_downloads;
+mod recovery;
+mod dependency_review;
 mod client_notice;
 #[cfg(windows)]
 mod character_preview_window;
 mod notifications;
-mod mod_duplicates;
+mod instance_health;
 mod discord_presence;
 mod now_playing;
 #[cfg(windows)]
@@ -57,6 +60,7 @@ mod ask_delight;
 
 mod wardrobe;
 mod minecraft_news;
+mod peek;
 
 mod instance_packs;
 
@@ -832,7 +836,7 @@ struct LauncherState {
     session: Arc<Mutex<Option<MinecraftSession>>>,
     launch_active: Arc<Mutex<bool>>,
     // FIFO so Play waits for the current duplicate check, not the whole library.
-    duplicate_scan: Arc<tokio::sync::Mutex<()>>,
+    launch_queue: Arc<tokio::sync::Mutex<()>>,
     cancel_requested: Arc<AtomicBool>,
     content_install_queue: Arc<Mutex<content_downloads::ContentQueue>>,
     content_install_active: Arc<AtomicBool>,
@@ -1051,6 +1055,7 @@ fn read_account_store_checked() -> Result<MinecraftAccountStore, String> {
 fn read_account_store() -> MinecraftAccountStore { read_account_store_checked().unwrap_or_default() }
 
 fn write_account_store(store: &MinecraftAccountStore) -> Result<(), String> {
+    developer_api::account_changing(store.active_id.as_deref());
     use std::io::Write;
     let path = account_store_path()?;
     let parent = path.parent().ok_or("The saved account location is unavailable.")?;
@@ -2124,7 +2129,7 @@ fn duplicate_instance_in(
         instance_ownership::verify(data_root, instance_id, &source)?;
     }
     if source_config.loader.eq_ignore_ascii_case("fabric") {
-        mod_duplicates::verify_staged_mods(&source.join("mods"))?;
+        instance_health::verify_staged_mods(&source.join("mods"))?;
     }
     let parent = source.parent().ok_or("Delight could not find the instance parent folder.")?;
     let records = data_root.join("instances");
@@ -2574,10 +2579,12 @@ fn toggle_local_file(
 
 #[tauri::command]
 fn delete_instance_content(
+    state: tauri::State<'_, LauncherState>,
     instance_id: String,
     category: String,
     file_name: String,
 ) -> Result<(), String> {
+    let _activity = reserve_mod_edit(&state)?;
     let _edit = workspace_install::updates::edit_lease(&instance_id)?;
     if std::path::Path::new(&file_name)
         .file_name()
@@ -2596,7 +2603,7 @@ fn delete_instance_content(
     if !target.is_file() {
         return Err("That file no longer exists.".into());
     }
-    std::fs::remove_file(target).map_err(|error| error.to_string())
+    recovery::retire(&config, &category, &file_name)
 }
 
 fn set_instance_icon_blocking(instance_id: String, icon: String) -> Result<InstanceConfig, String> {
@@ -2794,22 +2801,6 @@ fn reserve_mod_edit(state: &LauncherState) -> Result<LauncherActivityReservation
     validate_content_install_activity("mods", *active, state.game_running.load(Ordering::SeqCst))?;
     *active = true;
     Ok(LauncherActivityReservation(state.launch_active.clone()))
-}
-
-async fn run_duplicate_scan<T: Send + 'static>(
-    state: &LauncherState,
-    repair: bool,
-    operation: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
-    let turn = state.duplicate_scan.clone().lock_owned().await;
-    let activity = repair.then(|| reserve_mod_edit(state)).transpose()?;
-    tauri::async_runtime::spawn_blocking(move || {
-        // The worker owns both guards even if its caller goes away. Release
-        // the activity before waking Play or the next scan.
-        let _turn = turn;
-        let _activity = activity;
-        operation()
-    }).await.map_err(|_| "The duplicate mod check stopped unexpectedly.")?
 }
 
 async fn run_mod_edit<T: Send + 'static>(
@@ -3117,13 +3108,32 @@ fn validate_override_path(path: &std::path::Path) -> Result<(), String> {
     if matches!(root.as_str(), "mods" | "libraries" | "versions" | "natives" | "plugins" | "runtime")
         || matches!(suffix.as_str(), "jar" | "class" | "exe" | "dll" | "so" | "dylib" | "bat" | "cmd" | "ps1" | "com" | "sh" | "vbs" | "lnk" | "msi")
     {
-        return Err("Executable modpack files must be verified manifest downloads.".into());
+        return Err(format!("Blocked bundled file {}. Only verified Modrinth catalog packs can include mods directly in mods/.", path.display()));
     }
     Ok(())
 }
 
-// Only the exact embedded bytes can carry bundled mods. Recheck during extraction
-// because the user-selected file can change after preflight.
+// A catalog hash authenticates the archive, not arbitrary executable types.
+// Only direct mod JARs get the exception. Never write Windows .com files.
+fn catalog_override(path: &std::path::Path, directory: bool) -> Result<bool, String> {
+    let parent = path.parent().and_then(|p| p.to_str()).unwrap_or("");
+    let leaf = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    if directory && path.as_os_str().eq_ignore_ascii_case("mods") {
+        return Ok(true);
+    }
+    if !directory && parent.eq_ignore_ascii_case("mods") && leaf.to_ascii_lowercase().ends_with(".jar") {
+        return Ok(true);
+    }
+    // Axiom names optional hotbar presets after servers, including .com domains.
+    if !directory && path.parent() == Some(std::path::Path::new("config/axiom/hotbars"))
+        && leaf.to_ascii_lowercase().ends_with(".com")
+    {
+        return Ok(false);
+    }
+    validate_override_path(path)?;
+    Ok(true)
+}
+
 fn process_pack_overrides(
     pack: &featured_packs::Archive,
     destination: Option<&std::path::Path>,
@@ -3144,7 +3154,11 @@ fn process_pack_overrides(
                 continue;
             }
             let relative = safe_pack_path(if entry.is_dir() { relative.strip_suffix('/').unwrap_or(relative) } else { relative })?;
-            if !bundled { validate_override_path(&relative)?; }
+            if matches!(pack, featured_packs::Archive::Modrinth(_)) {
+                if !catalog_override(&relative, entry.is_dir())? { continue; }
+            } else if !bundled {
+                validate_override_path(&relative)?;
+            }
             let expected = if entry.is_dir() { 0 } else { entry.size() };
             if expected > PACK_FILE_LIMIT || expected > remaining {
                 return Err("The modpack exceeds the combined import limit.".into());
@@ -3182,6 +3196,90 @@ fn extract_pack_overrides(pack: &featured_packs::Archive, destination: &std::pat
 #[cfg(test)]
 mod override_tests {
     use super::*;
+    #[test]
+    fn local_pack_cannot_claim_catalog_trust_or_replace_downloads() {
+        use std::io::Write;
+        use sha2::{Digest, Sha512};
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(dir.join("mods")).unwrap();
+        let disk = dir.join("catalog.mrpack");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&disk).unwrap());
+        zip.start_file("client-overrides/mods/demo.jar", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"jar").unwrap();
+        drop(zip.finish().unwrap());
+        let local = featured_packs::Archive::from_path(disk.clone());
+        assert!(process_pack_overrides(&local, None, PACK_OUTPUT_LIMIT).is_err());
+        let bytes = std::fs::read(&disk).unwrap();
+        let hash = format!("{:x}", Sha512::digest(&bytes));
+        let catalog = featured_packs::Archive::from_modrinth(bytes.as_slice(), bytes.len() as u64, &hash).unwrap();
+        std::fs::write(&disk, b"replaced").unwrap();
+        assert_eq!(process_pack_overrides(&catalog, None, 3).unwrap(), 0);
+        assert!(process_pack_overrides(&catalog, None, 2).is_err());
+        let target = dir.join("mods/demo.jar");
+        std::fs::write(&target, b"download").unwrap();
+        assert!(extract_pack_overrides(&catalog, &dir).is_err());
+        assert_eq!(std::fs::read(target).unwrap(), b"download");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn catalog_trust_is_scoped_to_hash_and_mod_location() {
+        use sha2::{Digest, Sha512};
+        let data = b"archive";
+        let digest = format!("{:x}", Sha512::digest(data));
+        for (bytes, size) in [(b"altered".as_slice(), 7), (data, 6), (data, 8), (data, PACK_ARCHIVE_LIMIT + 1)] {
+            assert!(featured_packs::Archive::from_modrinth(bytes, size, &digest).is_err());
+        }
+        assert!(catalog_override("mods/demo.jar".as_ref(), false).unwrap());
+        assert!(catalog_override("mods".as_ref(), true).unwrap());
+        assert!(!catalog_override("config/axiom/hotbars/server.com".as_ref(), false).unwrap());
+        for path in ["mods/demo.jar", "mods", "config/axiom/hotbars/server.com"] {
+            assert!(validate_override_path(path.as_ref()).is_err());
+        }
+        for path in ["mods/nested/demo.jar", "mods/a.exe", "mods/a.dll", "mods/a.jar.cmd",
+            "config/a.jar", "config/b.com", "libraries/a.jar", "natives/demo", "run.ps1"] {
+            assert!(catalog_override(path.as_ref(), false).is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    #[ignore = "downloads the public Better Adventures+ 1.67 release and its client files"]
+    fn better_adventures_catalog_install() {
+        let client = pack_http_client().unwrap();
+        let version: ModrinthVersion = client.get("https://api.modrinth.com/v2/version/5AWKnEr7")
+            .header("User-Agent", "DelightClient/1.4.2 (modpack compatibility test)")
+            .send().unwrap().error_for_status().unwrap().json().unwrap();
+        assert_eq!(version.project_id.as_deref(), Some("39X4pv9r"));
+        assert_eq!(version.id, "5AWKnEr7");
+        assert!(download_catalog_pack(&version, "wrong", "5AWKnEr7").is_err());
+        assert!(download_catalog_pack(&version, "39X4pv9r", "wrong").is_err());
+        let pack = download_catalog_pack(&version, "39X4pv9r", "5AWKnEr7").unwrap();
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&dir).unwrap();
+        let (index, _, game, _) = read_fabric_pack_index(&pack).unwrap();
+        assert_eq!(game, "26.3");
+        let mut budget = process_pack_overrides(&pack, None, import_output_limit(&dir).unwrap()).unwrap();
+        let mut count = 0;
+        for item in index["files"].as_array().unwrap() {
+            if item["env"]["client"] == "unsupported" { continue; }
+            let path = safe_pack_path(item["path"].as_str().unwrap()).unwrap();
+            let url = item["downloads"].as_array().unwrap().iter().filter_map(|v| v.as_str()).find(|u| allowed_pack_download(u)).unwrap();
+            budget -= download_verified_pack_file(&client, url, &dir.join(path), item["hashes"]["sha512"].as_str().unwrap(),
+                item["fileSize"].as_u64(), budget.min(PACK_FILE_LIMIT), None).unwrap();
+            count += 1;
+        }
+        extract_pack_overrides(&pack, &dir).unwrap();
+        for jar in ["matcha-flavoured-1.12.9.jar", "plane_advancements-1.6-mc26.3-no-toolbar.jar",
+            "touch_n_motion_fabric_26.3_1.0.4.jar", "UnboundThirdPerson-mc26.3-v1.0.6-fabric-no-zoom-animation.jar",
+            "weatherglass-0.6.0-26.3-fabric.jar"] {
+            let jar = std::fs::File::open(dir.join("mods").join(jar)).unwrap();
+            assert!(zip::ZipArchive::new(jar).unwrap().by_name("fabric.mod.json").is_ok());
+        }
+        assert!(!dir.join("config/axiom/hotbars/flowsmp.com").exists());
+        println!("Verified {count} downloads plus 5 bundled Fabric mods");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn featured_packs_update_name_keeps_custom_text_and_one_release() {
         for name in ["Duels (NA)", "Duels (NA) (2.4.2)", "Duels (NA) (2.1.0) (2.4.2) "] {
@@ -3501,9 +3599,8 @@ fn import_pack_with_source(
                 }
                 None
             } else {
-                let duplicate = mod_duplicates::before_play(&app_for_task, &config).err();
                 let deps = pack_compatibility::dependencies::catalog::complete_pack_import(&config, &cancel).err();
-                duplicate.or(deps)
+                deps
             };
             if cancel.load(Ordering::SeqCst) {
                 return Err("__cancelled__".into());
@@ -3600,6 +3697,36 @@ fn import_fabric_modpack(
     import_fabric_modpack_path(app, &state, pack_path).map(Some)
 }
 
+fn download_catalog_pack(
+    version: &ModrinthVersion,
+    project_id: &str,
+    version_id: &str,
+) -> Result<featured_packs::Archive, String> {
+    if version.id != version_id || version.project_id.as_deref() != Some(project_id) {
+        return Err("The modpack release no longer matches the selected project.".into());
+    }
+    let file = primary_modrinth_file(version)
+        .ok_or("That Modrinth release has no downloadable pack file.")?;
+    if !file.filename.to_ascii_lowercase().ends_with(".mrpack") || !allowed_pack_download(&file.url)
+    {
+        return Err("Delight only imports trusted Modrinth .mrpack downloads.".into());
+    }
+    let archive_url = &file.url;
+    let archive_size = file.size;
+    let archive_hash = file.hashes.get("sha512").filter(|hash| valid_pack_digest(hash, 128))
+        .ok_or("The Modrinth archive has no SHA-512 checksum.")?;
+    if !archive_url.starts_with(&format!("https://cdn.modrinth.com/data/{project_id}/versions/{version_id}/")) {
+        return Err("The download does not belong to this Modrinth release.".into());
+    }
+    let response = pack_http_client()?.get(archive_url).send()
+        .and_then(reqwest::blocking::Response::error_for_status)
+        .map_err(|e| format!("Modpack download failed: {e}"))?;
+    if !response.status().is_success() || response.content_length().is_some_and(|n| n != archive_size) {
+        return Err("Modrinth returned an unexpected archive size or status.".into());
+    }
+    featured_packs::Archive::from_modrinth(response, archive_size, archive_hash)
+}
+
 #[tauri::command]
 async fn import_modrinth_modpack(
     app: tauri::AppHandle,
@@ -3611,6 +3738,7 @@ async fn import_modrinth_modpack(
         return Err("That Modrinth modpack selection is invalid.".into());
     }
     let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(90))
         .user_agent(concat!(
             "BloomClient/",
@@ -3630,38 +3758,11 @@ async fn import_modrinth_modpack(
         .error_for_status()
         .map_err(|error| format!("Modrinth rejected that pack version: {error}"))?;
     let version: ModrinthVersion = catalog_json(response).await?;
-    if version.id != version_id || version.project_id.as_deref() != Some(project_id.as_str()) {
-        return Err("The modpack release no longer matches the selected project.".into());
-    }
-    let file = primary_modrinth_file(&version)
-        .ok_or("That Modrinth release has no downloadable pack file.")?;
-    if !file.filename.to_ascii_lowercase().ends_with(".mrpack") || !allowed_pack_download(&file.url)
-    {
-        return Err("Delight only imports trusted Modrinth .mrpack downloads.".into());
-    }
-    let archive_url = file.url.clone();
-    let archive_size = file.size;
-    let archive_hash = file.hashes.get("sha512").filter(|hash| valid_pack_digest(hash, 128))
-        .ok_or("The Modrinth archive has no SHA-512 checksum.")?.clone();
-    let imports = bloom_data_dir()?.join("imports");
-    std::fs::create_dir_all(&imports).map_err(|error| error.to_string())?;
-    let safe_project = project_id
-        .chars()
-        .filter(|character| {
-            character.is_ascii_alphanumeric() || *character == '-' || *character == '_'
-        })
-        .collect::<String>();
-    let safe_version = version_id
-        .chars()
-        .filter(|character| {
-            character.is_ascii_alphanumeric() || *character == '-' || *character == '_'
-        })
-        .collect::<String>();
-    let pack_path = imports.join(format!("{safe_project}-{safe_version}-{}.mrpack", uuid::Uuid::new_v4()));
-    let destination = pack_path.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        download_verified_pack_file(&pack_http_client()?, &archive_url, &destination, &archive_hash,
-            Some(archive_size), PACK_ARCHIVE_LIMIT, None)
+    static DOWNLOADING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let _permit = DOWNLOADING.try_acquire().map_err(|_| "A modpack is already downloading.")?;
+    let selected_project = project_id.clone();
+    let pack = tauri::async_runtime::spawn_blocking(move || {
+        download_catalog_pack(&version, &selected_project, &version_id)
     }).await.map_err(|error| error.to_string())??;
     // Keep the canonical project artwork with the instance, including during installation.
     let icon = async {
@@ -3672,7 +3773,7 @@ async fn import_modrinth_modpack(
         let url = project["icon_url"].as_str()?.to_string();
         cache::load_catalog_artwork(url.clone()).await.map(|_| url)
     }.await;
-    import_fabric_modpack_path_with_icon(app, &state, pack_path, icon, false)
+    import_fabric_pack(app, &state, pack, icon, None, None, false)
 }
 
 const FABRIC_API_JAR_LIMIT: u64 = 64 * 1024 * 1024;
@@ -4332,7 +4433,7 @@ fn install_modrinth_content(
         title: title.chars().take(160).collect(),
         version: version.chars().take(100).collect(),
         icon_url,
-        state: "queued".into(), message: "Waiting in queue".into(), progress: 0,
+        paused: false, state: "queued".into(), message: "Waiting in queue".into(), progress: 0,
         downloaded_bytes: 0, total_bytes: 0, bytes_per_second: 0, completed_at: None, revision: 0,
     };
     let start_worker = !state.content_install_active.load(Ordering::SeqCst);
@@ -4349,7 +4450,38 @@ fn install_modrinth_content(
     let snapshot = queue.snapshot();
     drop(queue);
     content_downloads::publish(&app, &snapshot);
-    if !start_worker { return Ok(snapshot); }
+    if start_worker { start_content_worker(app, &state); }
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn adjust_content_download(app: tauri::AppHandle, state: tauri::State<'_, LauncherState>, task_id: String, action: String)
+    -> Result<content_downloads::QueueSnapshot, String> {
+    let mut queue = state.content_install_queue.lock().map_err(|_| "The content queue is busy.")?;
+    let start = action == "resume" && !state.content_install_active.load(Ordering::SeqCst);
+    let mut active = state.launch_active.lock().map_err(|_| "The task manager is busy.")?;
+    if action == "resume" {
+        let category = queue.category(&task_id)?;
+        let running = state.game_running.load(Ordering::SeqCst);
+        validate_content_install_activity(category, start && *active, running)?;
+    }
+    if queue.adjust(&task_id, &action)? {
+        state.content_cancel_requested.store(true, Ordering::SeqCst);
+    }
+    if start {
+        *active = true;
+        state.content_cancel_requested.store(false, Ordering::SeqCst);
+        state.content_install_active.store(true, Ordering::SeqCst);
+    }
+    let snapshot = queue.snapshot();
+    drop(active);
+    drop(queue);
+    content_downloads::publish(&app, &snapshot);
+    if start { start_content_worker(app, &state); }
+    Ok(snapshot)
+}
+
+fn start_content_worker(app: tauri::AppHandle, state: &LauncherState) {
 
     let active = state.launch_active.clone();
     let game_running = state.game_running.clone();
@@ -4374,6 +4506,7 @@ fn install_modrinth_content(
             Err(error) if error == "__cancelled__" || cancel.load(Ordering::SeqCst) => ("cancelled", format!("{} installation cancelled", task.title)),
             Err(error) => ("error", error),
         };
+        if state_name == "installed" { developer_api::publish(developer_api::Event::ContentInstalled); }
         let snapshot = {
             let mut queue = match install_queue.lock() { Ok(queue) => queue, Err(_) => break };
             queue.finish(&task.id, state_name, message);
@@ -4384,7 +4517,6 @@ fn install_modrinth_content(
         };
         content_downloads::publish(&app, &snapshot);
     });
-    Ok(snapshot)
 }
 
 fn install_instance_files(app: &tauri::AppHandle, instance_id: &str, config: &InstanceConfig, root: &std::path::Path, cancel: &AtomicBool, start: u8, end: u8) -> Result<String, String> {
@@ -4810,7 +4942,7 @@ fn selected_java_uncached(
 }
 
 async fn play_turn(state: &LauncherState) -> Result<tokio::sync::MutexGuard<'_, ()>, String> {
-    let turn = state.duplicate_scan.lock().await;
+    let turn = state.launch_queue.lock().await;
     if state.game_running.load(Ordering::SeqCst) {
         return Err("Close Minecraft before starting another instance.".into());
     }
@@ -4829,6 +4961,18 @@ async fn launch_minecraft(
     debug_logging: bool,
     portal_target: Option<portal::Target>,
 ) -> Result<(), String> {
+    launch_checked(app,state,instance_id,download_workers,debug_logging,portal_target,None).await
+}
+
+async fn launch_checked(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, LauncherState>,
+    instance_id: String,
+    download_workers: u8,
+    debug_logging: bool,
+    portal_target: Option<portal::Target>,
+    permit:Option<developer_api::actions::Permit>,
+) -> Result<(), String> {
     let launch_started = std::time::Instant::now();
     if !matches!(download_workers, 1 | 3 | 5) {
         return Err("Download workers must be 1, 3, or 5.".into());
@@ -4843,6 +4987,9 @@ async fn launch_minecraft(
             .await.map_err(|_| "The shared pack check stopped unexpectedly.")??
     } else { None };
     let initial_config = load_instance(&instance_id)?;
+    if let Some(p)=permit.as_ref(){
+        automations::developer_launch_check(p,&initial_config)?;
+    }
     if let Some(target) = &portal_target {
         if !list_instances_blocking()?.iter().any(|instance| instance.id == instance_id) {
             return Err("This instance is no longer available in Portal.".into());
@@ -4864,7 +5011,6 @@ async fn launch_minecraft(
         if state.game_running.load(Ordering::SeqCst) {
             return Err("Close Minecraft before starting another instance.".into());
         }
-        mod_duplicates::before_play(&app, &load_instance(&instance_id)?)?;
         *active = true;
     }
     drop(turn);
@@ -4879,6 +5025,12 @@ async fn launch_minecraft(
             }
             "Sign in with Microsoft before launching Minecraft.".to_string()
         })?;
+    if let Some(p)=permit.as_ref(){
+        if !microsoft_auth::same_uuid(&p.player,&stored_session.uuid) || p.check().is_err(){
+            if let Ok(mut active)=state.launch_active.lock(){*active=false}
+            return Err("Account or access changed.".into());
+        }
+    }
     let session_store = state.session.clone();
     let authentication_id = instance_id.clone();
     let authentication_error = Arc::new(Mutex::new(None::<String>));
@@ -5115,7 +5267,6 @@ async fn launch_minecraft(
             });
             cosmetics::attach_session(&mut process, &config, &session, &cosmetic_token);
             emit_game_log(&app, &instance_id, "launcher", format!("Launch timing: Java selection and command {} ms", java_started.elapsed().as_millis()));
-            mod_duplicates::before_play(&app, &config)?;
             let mut child = process
                 .spawn()
                 .map_err(|error| format!("Minecraft could not start: {error}"))?;
@@ -5128,6 +5279,7 @@ async fn launch_minecraft(
                 }
             }
             game_running.store(true, Ordering::SeqCst);
+            developer_api::publish(developer_api::Event::GameStarted);
             let mut automation_session = automations::Session::start(&app, &session.uuid, &instance_id);
             let _ = app.emit("minecraft-process-state", true);
             emit_game_log(&app, &instance_id, "launcher", format!("Launch timing: Play to process {} ms", launch_started.elapsed().as_millis()));
@@ -5238,6 +5390,8 @@ async fn launch_minecraft(
                     }
                 }
                 if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
+                    developer_api::publish(if status.success() { developer_api::Event::GameClosed }
+                        else if ready { developer_api::Event::GameCrashed } else { developer_api::Event::LaunchFailed });
                     ended = automation_session.take().map(|s| (s, status.success(), ready));
                     if let Some(tracker) = &mut portal_tracker {
                         if matches!(tracker.observe(&config), Ok(true)) { let _ = app.emit("portal-changed", ()); }
@@ -5288,61 +5442,6 @@ fn exit_application(app: tauri::AppHandle) {
     app.exit(0);
 }
 
-#[tauri::command]
-fn repair_minecraft_installation(
-    app: tauri::AppHandle,
-    instance_id: String,
-    state: tauri::State<'_, LauncherState>,
-) -> Result<(), String> {
-    let config = load_instance(&instance_id)?;
-    {
-        let mut active = state
-            .launch_active
-            .lock()
-            .map_err(|_| "The task manager is busy.")?;
-        if *active {
-            return Err("Another download or game launch is already active.".into());
-        }
-        *active = true;
-    }
-    state.cancel_requested.store(false, Ordering::SeqCst);
-    let active = state.launch_active.clone();
-    let cancel = state.cancel_requested.clone();
-    std::thread::spawn(move || {
-        emit_launch(
-            &app,
-            &instance_id,
-            "installing",
-            1,
-            "Verifying Minecraft files",
-        );
-        let result = bloom_data_dir()
-            .map(|path| path.join("minecraft"))
-            .and_then(|shared| {
-                featured_packs::repair(&config, &cancel)?;
-                install_instance_files_internal(&app, &instance_id, &config, &shared, &cancel, 1, 100, true)
-                    .map(|_| ())
-            });
-        match result {
-            Ok(()) => emit_launch(
-                &app,
-                &instance_id,
-                "complete",
-                100,
-                "Minecraft files verified",
-            ),
-            Err(error) if error == "__cancelled__" => {
-                emit_launch(&app, &instance_id, "cancelled", 0, "Repair cancelled")
-            }
-            Err(error) => emit_launch(&app, &instance_id, "error", 0, error),
-        }
-        if let Ok(mut value) = active.lock() {
-            *value = false;
-        }
-    });
-    Ok(())
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(windows)]
@@ -5381,6 +5480,31 @@ pub fn run() {
         .manage(social::reports::ReportDrop::default())
         .on_window_event(social::reports::remember_drop)
         .setup(|app| {
+            // Keep the launcher on its bundled entry page. Explicit external actions use the opener.
+            let main = tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                .on_navigation(|url| {
+                    let bundled = matches!((url.scheme(), url.host_str()),
+                        ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost")))
+                        && url.port().is_none();
+                    (bundled || cfg!(debug_assertions) && url.origin().ascii_serialization() == "http://localhost:1420")
+                        && matches!(url.path(), "/" | "/index.html")
+                })
+                .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+                .build()?;
+            #[cfg(windows)]
+            main.with_webview(|view| unsafe {
+                use windows_core::Interface;
+                use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
+                if let Ok(settings) = view.controller().CoreWebView2().and_then(|core| core.Settings()) {
+                    let _ = settings.SetAreDefaultContextMenusEnabled(false);
+                    let _ = settings.SetAreDevToolsEnabled(false);
+                    if let Ok(extra) = settings.cast::<ICoreWebView2Settings3>() {
+                        let _ = extra.SetAreBrowserAcceleratorKeysEnabled(false);
+                    }
+                }
+            })?;
+            #[cfg(not(windows))]
+            let _ = main;
 
             #[cfg(windows)]
             character_preview_window::listen(app.handle());
@@ -5415,7 +5539,9 @@ pub fn run() {
         .invoke_handler(social::partner::restrict_commands(tauri::generate_handler![
             automations::automation,
             automations::bridge::automation_signal,
-            automations::window::open_automations,
+            developer_api::developer_api,
+            developer_api::playground::developer_playground,
+            developer_api::actions::developer_decide,
             launcher_connection::launcher_connection,
             social::partner::partner_session,
             social::partner::character_preview_minimized,
@@ -5513,10 +5639,6 @@ pub fn run() {
             notifications::mark_notifications_read,
             notifications::observe_launcher_notification,
             notifications::observe_followed_notification,
-            mod_duplicates::check_mod_duplicates,
-            mod_duplicates::keep_newest_mod_versions,
-            mod_duplicates::choose_mod_version,
-            mod_duplicates::restore_previous_mod_version,
             workspace_publication::get_workspace_publication,
             workspace_publication::access::workspace_manage_access,
             workspace_publication::access::workspace_invitation,
@@ -5557,6 +5679,9 @@ pub fn run() {
             modpack_sharing::list_pack_channel_memberships,
             install_modrinth_content,
             content_downloads::get_content_downloads,
+            adjust_content_download,
+            recovery::instance_recovery,
+            dependency_review::inspect_dependencies,
             content_downloads::cancel_content_download,
             content_downloads::dismiss_content_download,
             launch_minecraft,
@@ -5570,12 +5695,14 @@ pub fn run() {
             get_minecraft_process_running,
             cancel_minecraft_launch,
             cancel_titlebar_launch,
-            repair_minecraft_installation,
+            instance_health::instance_health,
+            instance_health::repair_instance_health,
             sign_out_minecraft,
             get_saved_minecraft_profile,
             get_minecraft_skin,
             wardrobe::get_minecraft_wardrobe,
             minecraft_news::get_minecraft_news,
+            peek::project_peek,
             wardrobe::set_official_cape,
             wardrobe::import_locker_skin,
             wardrobe::import_skin_by_username,
@@ -5895,51 +6022,6 @@ mod tests {
 #[cfg(test)]
 mod live_content_tests {
     use super::*;
-
-    #[tokio::test]
-    async fn immediate_play_waits_for_startup_repair_and_precedes_the_next_instance() {
-        let state = Arc::new(LauncherState::default());
-        let (started, ready) = tokio::sync::oneshot::channel();
-        let (finish, release) = std::sync::mpsc::channel();
-        let worker = state.clone();
-        let scan = tokio::spawn(async move {
-            run_duplicate_scan(&worker, true, move || {
-                started.send(()).unwrap();
-                release.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
-                Ok(())
-            }).await
-        });
-        ready.await.unwrap();
-        // This is the exact busy flag that previously rejected the first click.
-        assert!(*state.launch_active.lock().unwrap());
-        let play = play_turn(&state);
-        tokio::pin!(play);
-        assert!(futures_util::poll!(&mut play).is_pending());
-        let next = run_duplicate_scan(&state, true, || Ok(()));
-        tokio::pin!(next);
-        assert!(futures_util::poll!(&mut next).is_pending());
-        finish.send(()).unwrap();
-        let turn = play.await.unwrap();
-        assert!(!*state.launch_active.lock().unwrap());
-        *state.launch_active.lock().unwrap() = true;
-        drop(turn);
-        assert!(next.await.is_err());
-        assert!(play_turn(&state).await.is_err());
-        assert!(*state.launch_active.lock().unwrap());
-        scan.await.unwrap().unwrap();
-    }
-
-    #[tokio::test]
-    async fn failed_scan_releases_play_but_real_activity_stays_protected() {
-        let state = LauncherState::default();
-        assert!(run_duplicate_scan(&state, true, || Err::<(), _>("scan failed".into())).await.is_err());
-        assert!(play_turn(&state).await.is_ok());
-        let download = reserve_update_activity(&state).unwrap();
-        assert!(play_turn(&state).await.is_err());
-        drop(download);
-        state.game_running.store(true, Ordering::SeqCst);
-        assert!(play_turn(&state).await.is_err());
-    }
 
     #[test]
     fn launcher_update_reservation_releases_only_its_own_activity() {

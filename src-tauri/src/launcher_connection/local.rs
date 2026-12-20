@@ -76,6 +76,12 @@ impl Budget {
         Ok(())
     }
 }
+pub(crate) fn copy_snapshot(from: &Path, to: &Path) -> Result<(), String> {
+    Budget { entries: 150_000, bytes: 20 * 1024 * 1024 * 1024 }
+        .copy(from, to, 0)
+        .map_err(|_| "Copy failed. Check free space, links, file changes and the 20 GiB / 150,000 entry limit.".into())
+}
+
 pub(crate) fn copy_managed(from: &Path, to: &Path) -> Result<(), String> {
     Budget {
         entries: 20_000,
@@ -108,7 +114,7 @@ struct Receipt {
     id: String,
     fingerprint: String,
 }
-fn fingerprint(config: &InstanceConfig) -> Result<String, ()> {
+pub(super) fn fingerprint(config: &InstanceConfig) -> Result<String, ()> {
     let mut normal = config.clone();
     normal.visible = true;
     let mut digest = Sha256::new();

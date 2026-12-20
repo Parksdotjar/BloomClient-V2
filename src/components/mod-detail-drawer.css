@@ -1,35 +1,17 @@
-.mod-detail-dismiss-layer {
-  position: absolute;
-  z-index: 23;
-  inset: 0;
+.mod-versions-dialog {
+  margin: auto;
   padding: 0;
-  border: 0;
-  background: transparent;
-  cursor: default;
-}
-
-.mod-detail-drawer {
-  position: absolute;
-  z-index: 24;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: min(440px, 48%);
-  min-width: 360px;
-  display: flex;
-  flex-direction: column;
+  width: min(560px, 92vw);
+  max-height: 86vh;
   overflow: hidden;
-  border-left: 1px solid var(--border);
-  border-radius: 16px 0 0 16px;
-  background: color-mix(in srgb, var(--panel) 96%, var(--theme-base, #000));
-  box-shadow: -28px 0 65px -42px var(--theme-shadow, #000), -8px 0 24px -22px color-mix(in srgb, var(--accent) 32%, transparent);
-  animation: mod-detail-enter 220ms cubic-bezier(.2,.78,.22,1) both;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--launcher-menu, var(--panel));
+  color: var(--text);
 }
-
-@keyframes mod-detail-enter {
-  from { opacity: 0; transform: translateX(22px); }
-  to { opacity: 1; transform: translateX(0); }
-}
+.mod-versions-dialog[open] { display: flex; }
+.mod-versions-dialog::backdrop { background: var(--theme-overlay); }
 
 .mod-detail-header {
   min-height: 102px;
@@ -90,14 +72,3 @@
 .mod-detail-footer > button:disabled { opacity: 1; }
 .mod-detail-footer > button.is-pending { color: var(--theme-on-accent, #090b0e); background: color-mix(in srgb, var(--accent) 82%, var(--theme-hover-ink, #fff)); }
 .mod-detail-footer > button.is-installed { color: var(--theme-muted-ink, #a5adb7); background: color-mix(in srgb, var(--control) 84%, var(--theme-base, #000)); cursor: default; }
-
-@media (max-width: 900px) {
-  .mod-detail-drawer { width: min(420px, calc(100% - 46px)); min-width: 0; }
-}
-
-:root[data-animations="off"] .mod-detail-drawer,
-:root[data-performance="ultra"] .mod-detail-drawer { animation: none; }
-
-@media (prefers-reduced-motion: reduce) {
-  .mod-detail-drawer { animation: none; }
-}

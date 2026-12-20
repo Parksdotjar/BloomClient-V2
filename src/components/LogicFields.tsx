@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useAutomationProfile } from "./AutomationTheme";
 import { AutomationSelect } from "./AutomationSelect";
 import { branch, type Block, type Rule } from "./automation-catalog";
 import { addMedia, deleteMedia, mediaList, type MediaKind } from "../services/automation-media";
 import { solarEvents } from "../services/solar";
 function MediaFields({ kind, id, change }: { kind: MediaKind; id: string; change: (v: string) => void }) {
-  const account = getCurrentWindow().label.replace(/^automations-/, "");
+  const account = useAutomationProfile();
   const [list, set] = useState<{ id: string; name: string }[]>([]),
     [error, warn] = useState(""),
     [busy, lock] = useState(false);

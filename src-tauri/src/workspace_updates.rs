@@ -598,7 +598,7 @@ fn activate(
     validate_destinations(&game, previous, next, cancel)?;
     let incoming = stage.join("incoming");
     let original = stage.join("original");
-    crate::mod_duplicates::verify_mod_changes(&game.join("mods"), &incoming.join("mods"),
+    crate::instance_health::verify_mod_changes(&game.join("mods"), &incoming.join("mods"),
         touched(previous, next).into_iter().filter(|file| file.category == "mods").map(|file| file.file_name.to_ascii_lowercase()))?;
     for file in touched(next, previous) {
         check_file(&path_for(&incoming, file), file, cancel).map_err(|e| {

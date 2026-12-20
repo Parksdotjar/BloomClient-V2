@@ -1,0 +1,41 @@
+.extension-studio {overflow-wrap:anywhere}
+.extension-studio .ext-heading,.extension-studio .ext-meta {
+  display:flex;align-items:center;justify-content:space-between;gap:12px;margin:4px 0 16px;
+}
+.extension-studio .ext-heading h3 {margin:0}
+.extension-studio .ext-heading:not(:first-child){margin:25px 0 10px}
+.extension-studio .ext-meta {margin:22px 0 12px;flex-wrap:wrap}
+.dev-mode .extension-studio summary {margin-inline:0}
+.extension-studio .ext-heading {flex-wrap:wrap}
+.extension-studio .ext-heading > div {flex:1 1 215px}
+.extension-studio .ext-meta>div {flex:1 1 150px;min-width:0}
+.extension-studio .dev-row {flex-wrap:wrap;gap:10px}
+.extension-studio .dev-row>div {flex:1 1 180px}
+.extension-studio .dev-actions {margin-top:16px}
+.extension-studio .dev-note {margin:16px 0;align-items:center}
+.extension-studio .dev-note p {margin:0}
+.extension-studio .ext-example {
+  background:var(--dev-base);border-radius:7px;padding:9px 12px;margin-top:10px;font-size:13px;
+  white-space:pre-wrap;user-select:text;unicode-bidi:plaintext;
+}
+.extension-studio :is([role=alert],.ext-replace) {color:var(--text);border-inline-start:2px solid var(--dev-muted);padding:6px 12px;margin:12px 0}
+.extension-studio textarea {
+  display:block;box-sizing:border-box;width:100%;min-height:190px;resize:vertical;
+  border:1px solid var(--dev-line);background:var(--dev-fill);color:var(--text);
+  border-radius:10px;padding:12px 14px;font:13px/1.5 Consolas,monospace;user-select:text;
+}
+:root[data-animations="on"] .extension-studio {animation:extension-enter 190ms cubic-bezier(.2,.72,.22,1)}
+:root[data-animations="on"] .extension-studio .dev-panel {animation:extension-enter 220ms 35ms backwards}
+@keyframes extension-enter {from {opacity:.25;transform:translateX(-8px)}to{opacity:1;transform:none}}
+
+.desktop-redesign .extension-studio button.settings-action.ext-icon {
+  display:inline-flex;align-items:center;justify-content:center;flex:0 0 34px;
+  width:34px;height:34px;min-width:34px;min-height:34px;padding:0;border-radius:9px;
+  color:var(--text);background:transparent;border:1px solid transparent;
+  transition:background-color 140ms,color 140ms;
+}
+.desktop-redesign .extension-studio button.settings-action.ext-icon:enabled:hover {
+  background:color-mix(in srgb,var(--text) 10%,transparent);
+}
+.desktop-redesign .extension-studio button.settings-action.ext-icon:focus-visible {outline:2px solid var(--text);outline-offset:1px}
+@media (prefers-reduced-motion:reduce){:root[data-animations="on"] .extension-studio,:root[data-animations="on"] .extension-studio .dev-panel{animation:none}}

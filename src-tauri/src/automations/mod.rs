@@ -1,5 +1,7 @@
 //! Local graph host. Provider calls require a reviewed, pinned graph.
 mod actions;
+mod developer;
+pub(crate) use developer::{developer_execute,developer_targets,developer_launch_check};
 pub(crate) mod bridge;
 mod debug;
 mod graph;
@@ -7,7 +9,7 @@ mod logic;
 mod play;
 mod providers;
 mod snapshot;
-pub(crate) mod window;
+
 use crate::InstanceConfig;
 use graph::{Event, Kind, Routine};
 use serde::{Deserialize, Serialize};
@@ -233,9 +235,7 @@ fn notice(app: &tauri::AppHandle, message: &str, error: bool) {
     );
 }
 fn changed(app: &tauri::AppHandle) {
-    if let Ok(id) = owner() {
-        let _ = app.emit_to(format!("{}{id}", window::PREFIX), "automation-changed", ());
-    }
+    let _ = app.emit_to("main", "automation-changed", ());
 }
 #[derive(Serialize, Deserialize, Clone)]
 struct Snapshot {
@@ -356,6 +356,18 @@ fn run(
     e: &Event,
     epoch: u64,
 ) -> R<()> {
+    run_guarded(app,player,dir,db,r,e,epoch,None)
+}
+fn run_guarded(
+    app: &tauri::AppHandle,
+    player: &str,
+    dir: &Path,
+    db: &mut Store,
+    r: &Routine,
+    e: &Event,
+    epoch: u64,
+    permit: Option<&crate::developer_api::actions::Permit>,
+) -> R<()> {
     if db.paused {
         return Err("All automations are paused.".into());
     }
@@ -394,6 +406,7 @@ fn run(
         }
         let last_check = std::cell::Cell::new(Instant::now());
         let check = || {
+            if let Some(p)=permit {p.check()?;}
             if EPOCH.load(Ordering::Acquire) != epoch {
                 return Err("Run cancelled.".into());
             }
@@ -446,6 +459,7 @@ fn run(
                 .iter()
                 .find(|n| n.id == id)
                 .ok_or("Unknown block.")?;
+            if let Some(p)=permit {p.check()?;}
             single = debug::before(&ctx, n, &previous, single)?;
             guard(player, dir, epoch)?;
             use Kind::*;
@@ -584,6 +598,7 @@ fn run(
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum Request {
+    Editor { active: bool },
     View,
     Preview {
         rule: Routine,
@@ -931,12 +946,17 @@ pub(crate) async fn automation(
     profile: String,
     request: Request,
 ) -> R<Value> {
-    if webview.label().strip_prefix(window::PREFIX) != Some(profile.as_str()) {
+    if webview.label() != "main" {
         return Err("Open Automations in the main launcher.".into());
     }
     let player = uuid::Uuid::parse_str(&profile)
         .map_err(|_| "Sign in first.")?
         .to_string();
+    if let Request::Editor { active } = &request {
+        if *active && owner()? != player { return Err("Account changed.".into()); }
+        debug::editor(&player, *active)?;
+        return Ok(Value::Null);
+    }
     tauri::async_runtime::spawn_blocking(move || handle(&app, &player, request))
         .await
         .map_err(|_| "Automation worker stopped.")?

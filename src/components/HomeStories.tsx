@@ -1,6 +1,6 @@
 import { useCallback, useState, type PointerEvent } from "react";
 import { waapi } from "animejs/waapi";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openPeek } from "./Peek";
 import { ArrowLeftIcon, ArrowRightIcon } from "../launcher-icons";
 import { loadMinecraftNews, minecraftNews, type NewsStory } from "../services/minecraft-news";
 import { useHomeEdgeEase } from "./useHomeEdgeEase";
@@ -39,7 +39,7 @@ export function HomeStories() {
   const stories = topic === "Minecraft" ? feed.value?.stories ?? [] : [delight];
   const read = async (story: NewsStory) => {
     setError("");
-    try { await openUrl(story.url); } catch { setError("The article could not be opened in your browser."); }
+    try { await openPeek(story.url); } catch { setError("This article cannot open in Peek."); }
   };
   return <section ref={news} className="home-news" aria-label="News">
     <header><h2>News</h2><nav aria-label="News topics">{topics.map(item =>

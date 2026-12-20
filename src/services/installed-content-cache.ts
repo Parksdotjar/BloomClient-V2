@@ -61,11 +61,30 @@ export function refreshInstalledContent(instance: InstanceContentSource, categor
 export function pruneInstalledContent(instances: InstanceContentSource[]) {
   const valid = new Set(instances.flatMap(instance => (["mods", "resourcepacks", "shaderpacks"] as const)
     .map(category => keyFor(instance, category))));
+  for (const key of labels.keys()) if (!valid.has(key)) labels.delete(key);
   for (const key of snapshots.keys()) if (!valid.has(key)) snapshots.delete(key);
   for (const key of requests.keys()) if (!valid.has(key)) requests.delete(key);
 }
 
+type ModLabel = Pick<InstanceContentItem, "name"|"fileName">;
+const labels = new Map<string,ModLabel[]>();
+export function indexedMods(instance:InstanceContentSource) {
+  const key=keyFor(instance,"mods");
+  return snapshots.get(key)?.items ?? labels.get(key);
+}
+export async function indexModsForSearch(instances:InstanceContentSource[],current:()=>boolean) {
+  // One local read at a time, only while the switcher has a query. No catalog requests.
+  for (const instance of instances) {
+    if (!current()) return;
+    if (indexedMods(instance)) continue;
+    const cached=await invoke<InstanceContentItem[]|null>("get_cached_instance_content",{instanceId:instance.id,category:"mods"}).catch(()=>null);
+    if (!current()) return;
+    if (cached) labels.set(keyFor(instance,"mods"),cached.map(({name,fileName})=>({name,fileName})));
+  }
+}
+
 export function clearInstalledContent() {
+  labels.clear();
   snapshots.clear();
   requests.clear();
   for (const listener of listeners) listener();

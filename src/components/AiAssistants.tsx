@@ -30,6 +30,11 @@ type AccentUndo = {before:string;after:string;custom:boolean;last:string};
 type Search = {id:string;name:string;query?:string;loader:string;minecraft:string;memoryMiB:number};
 // Shared projection and write allowlist. Never merge a remote settings object directly.
 const preferenceRules = {
+  interfaceFont:["Segoe UI","Arial","Bahnschrift","Calibri","Consolas","Georgia","Tahoma","Trebuchet MS","Verdana"],
+  homeLayout:["Dashboard","Spotlight"],rightSidebar:["Download Queue","Friends","Hidden"],
+  startupBehavior:["Open Home","Open Settings","Remember last page"],tray:[true,false],
+  dividerStrength:Array.from({length:101},(_,i)=>i),railHoverBrightness:Array.from({length:101},(_,i)=>i),
+  buttonPressDuration:Array.from({length:1501},(_,i)=>i),
   theme:["oled","light","system"], spacing:["compact","comfortable"],characterMotion:["normal","reduced","off"],
   interfaceSize:Array.from({length:36},(_,i)=>90+i),downloadWorkers:[1,3,5],
   defaultLoader:["Vanilla","Fabric"],memory:["2048 MB","4096 MB","6144 MB","8192 MB"],
@@ -346,7 +351,7 @@ export function AiAssistants({instances, settings, setSettings, profile, host, b
           </details>
         </div>
         <div className="ai-boundary">
-          <p>Ask Me prompts you in Codex before each change. Full Access applies supported changes automatically. Both modes can read visible instances, mod IDs, launcher preferences and a performance recommendation while Delight is open for up to 30 days.</p>
+          <p>Ask Me prompts you in Codex before each change. Full Access applies supported changes automatically. Both modes can read visible instances, mod IDs, supported game and launcher preferences and a performance recommendation while Delight is open for up to 30 days.</p>
           <button onClick={() => visit("https://delightproductions.org/tos")}>Terms</button>
           <button onClick={() => visit("https://delightproductions.org/privacypolicy")}>Privacy policy</button>
         </div>
@@ -370,7 +375,7 @@ export function AiAssistants({instances, settings, setSettings, profile, host, b
           </div>
           {details && <div className="ai-detail">
             <p>{access.name} · Access expires {new Date(access.expires).toLocaleDateString()}</p>
-            <p>{full ? "Codex can manage instances, supported Fabric mods and launcher preferences automatically." : "Codex asks before each change, setup or Modrinth search."}</p>
+            <p>{full ? "Codex can manage instances, supported Fabric mods, game options and launcher preferences automatically." : "Codex asks before each change, setup or Modrinth search."}</p>
             <details><summary>Recent activity <CaretDownIcon size={15}/></summary>
               {access.history.map((item,index) => <p key={index}>{item.event} · {new Date(item.at).toLocaleString()}</p>)}
             </details>
