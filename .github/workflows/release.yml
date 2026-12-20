@@ -18,20 +18,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: 20
-          cache: npm
-
-      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
-        with:
-          distribution: temurin
-          java-version: |
-            21
-            25
-
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-
       - name: Verify release tag
         shell: pwsh
         env:
@@ -58,21 +44,7 @@ jobs:
           if-no-files-found: error
           include-hidden-files: true
 
-      - run: npm ci
-      - run: npm run version:sync
-
-      - name: Compile Windows installer without signing credentials
-        shell: pwsh
-        run: |
-          '{"bundle":{"createUpdaterArtifacts":false}}' | Set-Content -Encoding utf8 release-unsigned.json
-          npm run tauri:build -- --no-sign --config release-unsigned.json
-          if ($LASTEXITCODE -ne 0) { throw "The unsigned installer build failed." }
-          $installers = @(Get-ChildItem src-tauri/target/release/bundle/nsis -Filter "*_x64-setup.exe" -File)
-          if ($installers.Count -ne 1) { throw "Expected exactly one x64 NSIS installer." }
-          New-Item -ItemType Directory -Path release-handoff | Out-Null
-          Copy-Item -LiteralPath $installers[0].FullName -Destination release-handoff/installer.exe
-          (Get-FileHash -Algorithm SHA256 release-handoff/installer.exe).Hash |
-            Set-Content -Encoding ascii release-handoff/installer.sha256
+      - uses: ./.github/actions/package-windows
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

@@ -1,0 +1,48 @@
+name: Restore Rust dependencies
+description: Share reviewed Cargo dependencies across version tags. Never restore the application itself.
+inputs:
+  profile:
+    required: true
+    description: Cargo target profile (debug or release)
+  lookup:
+    default: 'false'
+    description: On main, skip downloads when the exact Windows cache already exists.
+outputs:
+  hit:
+    description: Exact hit only
+    value: ${{ steps.restore.outputs.cache-hit }}
+  key:
+    description: Profile-specific cache key
+    value: ${{ steps.inputs.outputs.key }}
+  paths:
+    description: Directories safe to publish after removing the launcher
+    value: ${{ steps.inputs.outputs.paths }}
+runs:
+  using: composite
+  steps:
+    - id: digest
+      shell: bash
+      run: node scripts/ci/keys.mjs rust
+    - id: inputs
+      shell: bash
+      env:
+        PROFILE: ${{ inputs.profile }}
+        DIGEST: ${{ steps.digest.outputs.key }}
+      run: |
+        case "$PROFILE" in debug|release) ;; *) exit 1 ;; esac
+        {
+          echo "key=deps-v1-$RUNNER_OS-$RUNNER_ARCH-$PROFILE-$DIGEST"
+          echo 'paths<<END'
+          echo '~/.cargo/registry/index'
+          echo '~/.cargo/registry/cache'
+          for folder in build deps .fingerprint; do
+            echo "src-tauri/target/$PROFILE/$folder"
+          done
+          echo END
+        } >> "$GITHUB_OUTPUT"
+    - id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        key: ${{ steps.inputs.outputs.key }}
+        path: ${{ steps.inputs.outputs.paths }}
+        lookup-only: ${{ inputs.lookup }}
