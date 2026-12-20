@@ -1492,7 +1492,7 @@ try {
       await attach("Then", "Updates available");
       await attach("Yes", "Show launcher notification");
       await shot("updates");
-      await page.reload();
+      await openEditor();
       await btn("Create routine").click();
       await chooseOption("Trigger", "Launcher timer");
       await attach("Start", "Change background image");
@@ -1747,7 +1747,7 @@ try {
       const weighted = await page.evaluate(() => window.review.rule.nodes[1]);
       assert.equal(weighted.text, "40,30,20,10");
       assert.deepEqual([weighted.next, weighted.alt, weighted.third, weighted.fourth], [3, 4, 5, 6]);
-      await page.reload();
+      await openEditor();
       await btn("Create routine").click();
       await attach("Start", "Play custom sound");
       const wave = Buffer.alloc(8044);
@@ -1879,7 +1879,7 @@ try {
       await page.waitForFunction(() => window.resume?.step);
       await page.locator('.au-tile[data-state="Paused"]').waitFor();
       await shot("debug");
-      await page.reload();
+      await openEditor();
       await page.locator('input[type=file][accept=".json"]').setInputFiles({
         name: "demo.json",
         mimeType: "application/json",
@@ -1904,7 +1904,7 @@ try {
       assert((await perms.innerText()).includes("Berlin"));
       assert((await perms.innerText()).includes("52.52, 13.41"));
       await shot("mcp-access");
-      await page.reload();
+      await openEditor();
       await btn("Create routine").click();
       await attach("Start", "Server status");
       await chooseOption("Status field", "Players");

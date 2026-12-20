@@ -1,6 +1,6 @@
 # Delight extension SDK
 
-Local preview 0.2.0 · APIs 1 and 2 · Windows preview on v1.4.2
+SDK 0.2.0 · APIs 1 and 2 · Delight Client v1.4.3 for Windows
 
 ## Try the page example
 

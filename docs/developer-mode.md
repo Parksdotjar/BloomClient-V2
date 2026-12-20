@@ -1,8 +1,8 @@
 # Developer Mode and local API
 
-Windows private preview · v1.4.2 · 19 December 2026
+Windows · v1.4.3 · Settings → Integrations → Developer
 
-Developer Mode lets a program on this computer ask Delight to do something you choose. For example, a Stream Deck integration could request a backup of your Survival world. You choose the world in Delight. The program sends a request, Delight shows what it would do, and **Allow once** starts that backup. This preview includes a small Node.js program for testing the same workflow.
+Developer Mode lets a program on this computer ask Delight to do something you choose. For example, a Stream Deck integration could request a backup of your Survival world. You choose the world in Delight. The program sends a request, Delight shows what it would do, and **Allow once** starts that backup. The launcher includes a small Node.js program for testing the same workflow.
 
 Choose Overview, Playground, Activity or Documentation at the top. Longer lists scroll below these controls so you can always reach Emergency stop during an active session. Open an endpoint in Documentation to see a response example and try it in Playground.
 

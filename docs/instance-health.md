@@ -1,6 +1,6 @@
 # Instance health and repair
 
-19 December 2026 · Private Windows preview · v1.4.2 source at `5eae79d8c000aca404767714de2f1806605208d1`
+Windows · v1.4.3 · Instances → Play
 
 ## When you press Play
 
