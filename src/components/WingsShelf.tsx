@@ -65,7 +65,11 @@ export function WingsShelf({ mode, category = "wings", accountId, motion, initia
   }
 
   const item = catalog?.items.find(offer => detailOnly ? offer.id === initialId : offer.revision === (selected === undefined ? initialSelection : selected));
-  const labels = item?.id === "peppermint-horns"
+  const labels = item?.id === "mochi-cat-ears"
+    ? { left: "Fur", right: "Inner ears", trim: "Shading", rightOuter: "Tufts" }
+    : item?.id === "mochi-tail"
+    ? { left: "Fur", right: "Bow", trim: "Stripes", rightOuter: "Tip base", plunger: "Tip" }
+    : item?.id === "peppermint-horns"
     ? { left: "Candy", right: "Sugar", trim: "Gold", rightOuter: "Pine" }
     : item?.id === "santa-hat"
     ? { left: "Crown", right: "Tip", trim: "White trim", rightOuter: "Frost shading" }

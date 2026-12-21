@@ -40,7 +40,7 @@ await once(server, "listening");
 const base = "http://" + host + ":" + server.address().port;
 const { entries } = JSON.parse(await readFile(new URL("../public/delight-wings/catalog.json", import.meta.url), "utf8"));
 const wing = entries.find(item => item.slot === undefined);
-const hat = entries.find(item => item.slot === "hat" && item.id !== "santa-hat");
+const hat = entries.find(item => item.id === "bunny-ears");
 const santa = entries.find(item => item.slot === "hat" && item.id === "santa-hat");
 const hatKey = { id: hat.id, revision: hat.revision };
 const hatColors = { left: "#ab5f72", right: "#b2aced", trim: "#362650", rightOuter: "#18a6a0" };
@@ -110,6 +110,62 @@ async function verifyIncludedHat(token) {
   assert.equal((await locker(fresh)).equipped, null);
   await call("PUT", "hats/equipped", fresh, wear, 404);
 }
+async function verifyMochi() {
+  const account = "local-preview-player", fresh = "local-new-player";
+  const pair = [
+    ["hats", "hat", "mochi-cat-ears"],
+    ["wings", "back", "mochi-tail"],
+  ];
+  for (const [category, slot, id] of pair) {
+    const item = entries.find(entry => entry.slot === slot && entry.id === id);
+    assert.ok(item, id);
+    const key = { id, revision: item.revision };
+    const wear = { ...key, colors: item.defaults };
+    const locker = player => call("GET", category + "/locker", player);
+    const find = page => page.items.find(entry => entry.revision === item.revision);
+    const before = await locker(account);
+    const storage = store[category];
+    assert.throws(() => storage.stage({ ...item, slot: "buddy" }), /invalid_wing_slot/);
+    storage.stage(item);
+    assert.equal(find(await locker(fresh)), undefined);
+    await call("PUT", category + "/equipped", account, wear, 404);
+    storage.publish(key);
+    assert.equal(find(await call("GET", category + "/shop")).owned, false);
+    await call("PUT", category + "/equipped", null, wear, 401);
+    assert.deepEqual((await locker(account)).equipped, before.equipped);
+    assert.equal((await locker(fresh)).equipped, null);
+    for (const player of [account, fresh]) {
+      assert.equal(find(await locker(player)).owned, true);
+      assert.equal(find(await call("GET", category + "/shop", player)).owned, true);
+      await call("PUT", category + "/equipped", player, wear);
+    }
+    const customized = { ...wear, colors: { ...item.defaults, right: "#381d50" } };
+    await call("PUT", category + "/equipped", account, customized);
+    assert.deepEqual(find(await locker(account)).configured, customized.colors);
+    assert.deepEqual(find(await locker(fresh)).configured, item.defaults);
+    await call("POST", category + "/claim", fresh, key);
+    assert.equal(store[category].prepare("SELECT COUNT(*) AS n FROM wing_claims WHERE id=?").get(id).n, 0);
+    const otherRevision = { ...item, revision: "e".repeat(64) };
+    store[category].stage(otherRevision);
+    store[category].publish(otherRevision);
+    await call("PUT", category + "/equipped", fresh, { ...wear, revision: otherRevision.revision }, 403);
+    assert.equal((await locker(fresh)).items.filter(entry => entry.id === id).length, 1);
+  }
+  for (const [category, , id] of pair) {
+    const visible = await call("GET", category + "/equipped?uuids=" + previewPlayer);
+    assert.equal(visible.items[0].id, id);
+    assert.equal(visible.items[0].colors.right, "#381d50");
+  }
+  await call("PUT", "wings/equipped", account, { ...key, colors });
+  assert.equal((await call("GET", "hats/locker", account)).equipped.id, "mochi-cat-ears");
+  for (const [category, , id] of pair) {
+    store[category].prepare("UPDATE wing_revisions SET published=0 WHERE id=?").run(id);
+    const page = await call("GET", category + "/locker", fresh);
+    assert.equal(page.equipped, null);
+    assert.equal(page.items.some(entry => entry.id === id), false);
+  }
+}
+
 async function run() {
   assert(check() >= 1);
   assert.deepEqual((await call("GET", "wings/shop")).items, []);
@@ -155,7 +211,7 @@ async function run() {
   const locker = await call("GET", "wings/locker", "local-preview-player");
   assert.equal(locker.equipped, null);
   assert.deepEqual(locker.items[0].configured, colors);
-  const syringe = entries.find(item => item.slot === "back");
+  const syringe = entries.find(item => item.id === "green-syringe");
   const owner = await call("POST", "admin/studio/session", null, { password }, 201);
   await call("PUT", "admin/studio/wings", owner.token, syringe);
   await call("POST", "admin/studio/wings/publish", owner.token, syringe);
@@ -169,6 +225,7 @@ async function run() {
   if (!serving) {
     await call("PUT", "hats/equipped", "local-preview-player", { ...hatKey, colors: hatColors });
     await verifyIncludedHat(owner.token);
+    await verifyMochi();
     const buddy = entries.find(item => item.slot === "buddy" && item.id === "pip-penguin");
     assert.ok(buddy);
     const account = "local-preview-player";

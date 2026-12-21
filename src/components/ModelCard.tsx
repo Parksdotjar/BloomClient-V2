@@ -93,6 +93,8 @@ export default function ModelCard({ item, colors }: { item: WingRevision; colors
           return;
         }
         model = asset;
+        // Show the curl in profile instead of looking down the tail.
+        if (item.id === "mochi-tail") model.group.rotation.y = 0.78;
         scene.add(model.group);
         model.update(0, palette.current, false);
         const box = new Box3().setFromObject(model.group);

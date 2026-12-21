@@ -64,7 +64,7 @@ final class DelightWingLayer extends FeatureRenderer<PlayerEntityRenderState, Pl
             if (hat) matrices.translate(0, 7.375f, 0);
             else matrices.translate(0, -5, -2);
             long milliseconds = System.nanoTime() / 1_000_000L;
-            var animated = asset.model().pose(milliseconds);
+            var animated = pose(asset.model(), state.id, state.age, milliseconds);
             var bounce = asset.reactive() ? bounce(motion, state.id, state.age) : HatBounce.Motion.REST;
             for (var batch : asset.model().batches()) {
                 var texture = asset.textures().get(batch.texture());
@@ -112,7 +112,7 @@ final class DelightWingLayer extends FeatureRenderer<PlayerEntityRenderState, Pl
             if (hat) matrices.translate(0, 7.375f, 0);
             else matrices.translate(0, -5, -2);
             long milliseconds = System.nanoTime() / 1_000_000L;
-            var animated = asset.model().pose(milliseconds);
+            var animated = pose(asset.model(), state.id, state.ageInTicks, milliseconds);
             var bounce = asset.reactive() ? bounce(motion, state.id, state.ageInTicks) : HatBounce.Motion.REST;
             for (var batch : asset.model().batches()) {
                 var texture = asset.textures().get(batch.texture());
@@ -127,6 +127,27 @@ final class DelightWingLayer extends FeatureRenderer<PlayerEntityRenderState, Pl
         } finally { matrices.popPose(); }
     }
 *///?}
+
+    // Both slots sample the same wearer once per age, even when rendering remote players.
+    private static final java.util.Map<Object, MochiMotion> mochi = new java.util.WeakHashMap<>();
+
+    private static Matrix4f[] pose(DelightWingData.Model model, int entityId, float age, long milliseconds) {
+        if (model.mochi() == null) return model.pose(milliseconds);
+        MinecraftClient client = MinecraftClient.getInstance();
+        //? if <26.1 {
+        if (client.world == null || !(client.world.getEntityById(entityId) instanceof AbstractClientPlayerEntity player)) return model.pose(milliseconds);
+        //?} else {
+        /*if (client.world == null || !(client.world.getEntity(entityId) instanceof AbstractClientPlayerEntity player)) return model.pose(milliseconds);
+        *///?}
+        var motion = mochi.computeIfAbsent(player, ignored -> new MochiMotion());
+        //? if <26.1 {
+        boolean sneaking = player.isSneaking();
+        //?} else {
+        /*boolean sneaking = player.isCrouching();
+        *///?}
+        motion.update(age, player.isSprinting(), sneaking, player.isOnGround(), player.hurtTime, player.hasVehicle());
+        return motion.pose(model.mochi(), "hat".equals(model.slot()));
+    }
 
     static DelightWings.Equipped equipped(int entityId) {
         return equipped(entityId, false);

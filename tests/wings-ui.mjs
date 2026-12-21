@@ -9,14 +9,15 @@ const url = process.env.BLOOM_TEST_URL || 'http://localhost:1420';
 const errors = [];
 page.on('pageerror', e => errors.push(e.message));
 await page.route('**/*', route => route.request().url().startsWith(url) || route.request().url().startsWith('data:') ? route.continue() : route.abort());
-const back = process.argv.includes('--back');
+const mochi = process.argv.find(arg => ['--mochi-cat-ears', '--mochi-tail'].includes(arg))?.slice(2);
+const back = mochi === 'mochi-tail' || process.argv.includes('--back');
 const helmet = process.argv.includes('--helmet');
 const mushroom = helmet || process.argv.includes('--mushroom');
 const buddy = process.argv.includes('--buddy');
-const category = buddy ? 'Buddies' : mushroom ? 'Hats' : back ? 'Back' : 'Wings';
+const category = buddy ? 'Buddies' : mushroom || mochi === 'mochi-cat-ears' ? 'Hats' : back ? 'Back' : 'Wings';
 const entries = JSON.parse(await readFile(new URL('../public/delight-wings/catalog.json', import.meta.url), 'utf8')).entries;
 const secondHat = mushroom && entries.find(item => item.id === 'bunny-ears');
-const offer = entries.find(item => buddy ? item.id === 'pip-penguin' : mushroom ? item.id === 'mushroom-cap' : item.slot === (back ? "back" : undefined));
+const offer = entries.find(item => mochi ? item.id === mochi : buddy ? item.id === 'pip-penguin' : mushroom ? item.id === 'mushroom-cap' : back ? item.id === 'green-syringe' : !item.slot);
 await page.addInitScript(({offer,secondHat}) => {
   const profile = {id:'wing-ui-account',name:'Wing Check'};
   localStorage.setItem('bloom-profile',JSON.stringify(profile));
@@ -83,7 +84,37 @@ const tab=name=>page.getByRole('navigation',{name:'Locker categories'}).getByRol
 try {
   await page.goto(url, {waitUntil:'domcontentloaded', timeout:90000});
   await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Locker',exact:true}).click();
-  if (helmet) {
+  if (mochi) {
+    await page.evaluate(() => { window.wingUi.owned = true; });
+    await tab(category);
+    const wear = page.getByRole('button', { name: 'Wear ' + offer.name, exact: true });
+    await wear.click();
+    await page.waitForFunction(id => window.wingUi.equipped?.id === id, mochi);
+    await page.locator('.wing-detail canvas[data-ready="true"]').waitFor();
+    const labels = back ? ['fur', 'bow', 'stripes', 'tip base', 'tip'] : ['fur', 'inner ears', 'shading', 'tufts'];
+    assert.equal(await page.locator('.wing-color').count(), labels.length);
+    assert.deepEqual(await page.evaluate(() => window.wingUi.equipped.colors), offer.defaults);
+    await mkdir('logs/wings-ui', {recursive: true});
+    await page.locator('.locker-workspace').screenshot({ path: 'logs/wings-ui/' + mochi + '.png' });
+    for (const [index, label] of labels.entries()) {
+      const key = Object.keys(offer.defaults)[index];
+      await page.getByRole('button', {name:'Choose ' + label + ' color', exact:true}).click();
+      await page.getByRole('textbox', {name:'Hex color'}).fill('#18265d');
+      await page.getByRole('button', {name: 'Apply color', exact:true}).click();
+      await page.waitForFunction(key => window.wingUi.equipped.colors[key] === '#18265d', key);
+    }
+    await page.getByRole('button', {name:'Restore default colors'}).click();
+    await page.getByRole('button', {name:'Save colors'}).click();
+    await page.waitForFunction(() => window.wingUi.equipped.colors.left !== '#18265d');
+    assert.deepEqual(await page.evaluate(() => window.wingUi.equipped.colors), offer.defaults);
+    await page.getByRole('button', {name:'Unequip', exact:true}).click();
+    await page.waitForFunction(() => !window.wingUi.equipped);
+    await wear.click();
+    await page.waitForFunction(id => window.wingUi.equipped?.id === id, mochi);
+    assert.equal(await page.evaluate(() => window.wingUi.calls.some(call => call.args?.path?.endsWith('/claim'))), false);
+    assert.deepEqual(errors, []);
+    console.log(mochi, 'Locker equip, color edits, restore and re-equip passed without a claim');
+  } else if (helmet) {
     await page.evaluate(() => { window.wingUi.owned = true; });
     await tab('Hats');
     const changeHat = async name => page.getByRole('button', { name: 'Wear ' + name, exact: true }).click();

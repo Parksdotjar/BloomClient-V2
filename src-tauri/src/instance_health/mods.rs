@@ -912,6 +912,7 @@ pub(super) fn scan(ctx: &Context<'_>, out: &mut Vec<Finding>) {
     }
     files.sort();
     let mut findings = vec![];
+    let mut animation = None;
     for name in files {
         if inv.central_bytes > 192 * MIB
             || inv.bytes >= 128 * MIB
@@ -926,6 +927,13 @@ pub(super) fn scan(ctx: &Context<'_>, out: &mut Vec<Finding>) {
             inv.partial = true;
             continue;
         }
+        if loader == "fabric" && !overridden {
+            match crate::cosmetics::animation_bundle(ctx.config, &path) {
+                Ok(Some(bytes)) if !bytes.is_empty() => animation = Some(bytes),
+                Err(_) => inv.partial = true,
+                _ => {}
+            }
+        }
         let Ok(file) = File::open(path) else {
             inv.partial = true;
             continue;
@@ -935,6 +943,15 @@ pub(super) fn scan(ctx: &Context<'_>, out: &mut Vec<Finding>) {
             if matches!(reason, "archive" | "entry" | "metadata") && findings.len() < MAX_FINDINGS {
                 findings.push(Finding::new("mod.archive","warning",format!("Check {}",label(&name)),"The archive or its loader metadata could not be read.","Verify the original download and replace this file from a trusted source if needed."));
             }
+        }
+    }
+    // Read the embedded metadata as a provider only. A real installed
+    // library takes precedence and remains subject to version checks.
+    if let Some(bytes) = animation {
+        if !inv.providers.contains_key("player_animation_library")
+            && inv.inspect(Cursor::new(bytes), "fabric", "player-animation-library.jar", 1).is_err()
+        {
+            inv.partial = true;
         }
     }
     let loader_id = match loader.as_str() {
@@ -984,6 +1001,41 @@ mod tests {
             z.write_all(bytes).unwrap();
         }
         z.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn only_matching_managed_cosmetics_supplies_animation_at_launch() {
+        let name = "bloom-cosmetics-26.4.jar";
+        let Some(bundle) = crate::cosmetics::published_bundle("26.4", name) else { return };
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let mods = root.join("mods");
+        fs::create_dir_all(&mods).unwrap();
+        let config = serde_json::from_value(serde_json::json!({
+            "name":"Demo","id":"demo","version":"26.4","loader":"Fabric","loaderVersion":"0.20.1",
+            "memory":4096,"java":"Automatic","directory":root,"jvmArguments":"","mods":true,
+            "resourcePacks":true,"shaderPacks":false,"config":true,"customResolution":false,"visible":true,"shortcut":false
+        })).unwrap();
+        let ctx = Context { data: &root, root: &root, config: &config, java: Some(25) };
+        let check = || {
+            let mut findings = vec![];
+            scan(&ctx, &mut findings);
+            findings.retain(|f| f.title.contains("player_animation_library"));
+            findings
+        };
+        fs::write(mods.join(name), bundle).unwrap();
+        let needs = br#"{"id":"example","version":"1","depends":{"player_animation_library":">=1.3"}}"#;
+        fs::write(mods.join("example.jar"), jar(&[(FABRIC, needs)])).unwrap();
+        assert!(check().is_empty());
+        assert_eq!(fs::read_dir(&mods).unwrap().count(), 2);
+        let other = mods.join("other.jar");
+        fs::write(&other, jar(&[(FABRIC, br#"{"id":"player_animation_library","version":"1.0"}"#)])).unwrap();
+        assert!(check().iter().any(|f| f.code == "mod.version"));
+        fs::remove_file(other).unwrap();
+        fs::rename(mods.join(name), mods.join(format!("{name}.disabled"))).unwrap();
+        assert!(check().iter().any(|f| f.code == "mod.missing"));
+        fs::write(mods.join(name), jar(&[(FABRIC, br#"{"id":"bloom_cosmetics","version":"1"}"#)])).unwrap();
+        assert!(check().iter().any(|f| f.code == "mod.missing"));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

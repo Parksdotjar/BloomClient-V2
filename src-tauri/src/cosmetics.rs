@@ -169,16 +169,25 @@ fn mod_id(path: &Path) -> Option<String> {
 }
 // PAL 1.3 rejects jar-in-jar distribution. Fabric can load a verified top-level
 // library without leaving extra mods behind on disable or a Minecraft downgrade.
-pub(super) fn animation_path(config: &InstanceConfig) -> Result<Option<std::path::PathBuf>, String> {
-    if !live() || config.version != "26.4" || !supported(config) {
+// Shared by launch and read-only health checks. Only the exact supported
+// renderer receives the separate library. Never populate the cache on scan.
+pub(super) fn animation_bundle(config: &InstanceConfig, renderer: &Path) -> Result<Option<&'static [u8]>, String> {
+    if config.version != "26.4" || !supported(config) || renderer.file_name().and_then(|n| n.to_str()) != Some("bloom-cosmetics-26.4.jar") {
         return Ok(None);
     }
-    let mods = Path::new(&config.directory).join("mods");
-    let renderer = mods.join(filename("26.4"));
     let Some(bundle) = published_bundle("26.4", "bloom-cosmetics-26.4.jar") else {
         return Ok(None);
     };
-    if !renderer.is_file() || crate::content_transfer::hash(&renderer)? != format!("{:x}", sha2::Sha512::digest(bundle)) {
+    if !renderer.is_file() || renderer.metadata().map_err(|e| e.to_string())?.len() != bundle.len() as u64
+        || crate::content_transfer::hash(renderer)? != format!("{:x}", sha2::Sha512::digest(bundle)) {
+        return Ok(None);
+    }
+    Ok(Some(ANIMATION))
+}
+
+pub(super) fn animation_path(config: &InstanceConfig) -> Result<Option<std::path::PathBuf>, String> {
+    let mods = Path::new(&config.directory).join("mods");
+    if animation_bundle(config, &mods.join(filename("26.4")))?.is_none() {
         return Ok(None);
     }
     for entry in fs::read_dir(&mods).map_err(|e| e.to_string())? {

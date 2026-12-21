@@ -15,6 +15,20 @@
       "previewRevision": "096f053cba67683bcdb156b481f9462882328bbf935bea726fa916d4ddc11017"
     },
     {
+      "id": "mochi-tail",
+      "name": "Mochi's Tail",
+      "defaults": {
+        "left": "#fffaf3",
+        "right": "#ffa6b9",
+        "trim": "#bac3d5",
+        "rightOuter": "#fff0de",
+        "plunger": "#fff0de"
+      },
+      "revision": "081c4bac3210f3bf13d81e3d258ae2b5af1ec4d8ba9cda5b033f08f54b2f0bde",
+      "slot": "back",
+      "previewRevision": "751faf74020b5afc44aab169d155a750fa74e72773dd1e5025cc0db85b5467cb"
+    },
+    {
       "id": "bunny-ears",
       "name": "Bunny Ears",
       "defaults": {
@@ -78,6 +92,19 @@
       "revision": "5fb7903bc543d6ef88903fa53a2e28efe8379e70b12fcf12ffafc75c78697864",
       "slot": "hat",
       "previewRevision": "4ce2ffd432aee005de839da8087dc9d092cc99c6b7a7102e467e64a5097201d7"
+    },
+    {
+      "id": "mochi-cat-ears",
+      "name": "Mochi Cat Ears",
+      "defaults": {
+        "left": "#fffaf3",
+        "right": "#ffa6b9",
+        "trim": "#bac3d5",
+        "rightOuter": "#fff0de"
+      },
+      "revision": "66a235cd1b7580b3b81624aa103d7c66c7397461bab177a0140149a1a3b8d81d",
+      "slot": "hat",
+      "previewRevision": "cdb6ccdab9e996d313a72f451565d8f73b7c7d34a4cbfafe89270c64e4a578b4"
     },
     {
       "id": "santa-hat",

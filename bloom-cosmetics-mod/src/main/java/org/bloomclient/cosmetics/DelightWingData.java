@@ -71,7 +71,7 @@ final class DelightWingData {
         }
         int rgb(Colors selected) { return "fixed".equals(tint) ? Colors.parse(color) : selected.forTint(tint); }
     }
-    record Model(int format, String id, String slot, Colors defaults, int duration, List<Frame> frames, List<Batch> batches) {
+    record Model(int format, String id, String slot, Colors defaults, int duration, List<Frame> frames, List<Batch> batches, MochiMotion.Rig mochi) {
         Matrix4f[] pose(long timeMs) {
             int time = (int) Math.floorMod(timeMs, duration);
             int lo = 0, hi = frames.size() - 1;
@@ -131,6 +131,7 @@ final class DelightWingData {
             throw new IOException("Invalid wing runtime data");
         int count = model.frames.getFirst().matrices.length;
         if (count < 1 || count > 34) throw new IOException("Invalid wing matrix count");
+        if (model.mochi != null) model.mochi.validate(model.id, model.slot, count);
         int previous = -1;
         for (Frame frame : model.frames) {
             if (frame.time <= previous || frame.matrices.length != count) throw new IOException("Invalid wing frame");
