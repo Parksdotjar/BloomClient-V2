@@ -6,10 +6,11 @@ const colorPattern = /^#[a-fA-F0-9]{6}$/;
 
 // Included with the client. The Studio publication gate still applies, and a
 // later revision must be reviewed separately. Never backfill or auto-equip.
-const includedHat = Object.freeze({
-  id: 'santa-hat',
-  revision: '745f8a0faff928d448a582067a3056e4f33d0c77c97416021ed9f4f017677932',
-});
+const includedItems = [
+  { category: 'hats', slot: 'hat', id: 'santa-hat', revision: '745f8a0faff928d448a582067a3056e4f33d0c77c97416021ed9f4f017677932' },
+  { category: 'hats', slot: 'hat', id: 'mochi-cat-ears', revision: '66a235cd1b7580b3b81624aa103d7c66c7397461bab177a0140149a1a3b8d81d' },
+  { category: 'wings', slot: 'back', id: 'mochi-tail', revision: '081c4bac3210f3bf13d81e3d258ae2b5af1ec4d8ba9cda5b033f08f54b2f0bde' },
+];
 
 function itemKey(value) {
   requireValue(value && typeof value.id === 'string' && idPattern.test(value.id), 'invalid_wing_id');
@@ -27,6 +28,7 @@ function colors(value, hat, back) {
 export class WingStorage {
   constructor(db, transaction, category = 'wings') {
     this.db = db;
+    this.gifts = includedItems.filter(item => item.category === category);
     this.hat = category === 'hats';
     this.prefix = { wings: 'wing_', hats: 'hat_', buddies: 'buddy_' }[category];
     if (!this.prefix) throw new Error('Unknown equipment category');
@@ -57,17 +59,19 @@ export class WingStorage {
   }
 
   included(player, id, revision) {
-    return this.hat && !!player && id === includedHat.id && revision === includedHat.revision;
+    return !!player && this.gifts.some(item => item.id === id && item.revision === revision);
   }
 
   owns(player, id, revision) {
-    if (this.included(player, id, revision) && this.available(includedHat)) return true;
+    if (this.included(player, id, revision) && this.available({ id, revision })) return true;
     return !!this.prepare('SELECT 1 FROM wing_claims WHERE uuid=? AND id=?').get(player, id);
   }
 
   stage(value) {
     const { id, revision } = itemKey(value);
     requireValue(typeof value.name === 'string' && !!value.name.trim() && value.name.length <= 120, 'invalid_wing_name');
+    const gift = this.gifts.find(item => item.id === id && item.revision === revision);
+    if (gift) requireValue((value.slot ?? (this.hat ? 'hat' : undefined)) === gift.slot, 'invalid_wing_slot');
     const defaults = colors(value.defaults, this.hat, this.prefix === 'wing_' && value.slot === 'back');
     const name = value.name.trim();
     return this.transaction(() => {
@@ -92,13 +96,14 @@ export class WingStorage {
   catalog(player, ownedOnly) {
     // Included items have no claim row. Scope saved colors directly to the
     // authenticated player and apply ownership before the catalog limit.
-    const gift = this.hat && player ? includedHat : null;
+    const gifts = player ? this.gifts : [];
+    const included = gifts.map(() => '(r.id=? AND r.revision=?)').join(' OR ') || '0';
     return this.prepare(
-      'SELECT * FROM (SELECT r.*, (c.uuid IS NOT NULL OR (r.id=? AND r.revision=?)) AS owner, p.colors AS configured ' +
+      'SELECT * FROM (SELECT r.*, (c.uuid IS NOT NULL OR ' + included + ') AS owner, p.colors AS configured ' +
       'FROM wing_revisions r LEFT JOIN wing_claims c ON c.id=r.id AND c.uuid=? ' +
       'LEFT JOIN wing_colors p ON p.id=r.id AND p.uuid=? WHERE r.published=1) ' +
       'WHERE (?=0 OR owner) ORDER BY name,revision LIMIT 1000'
-    ).all(gift?.id ?? null, gift?.revision ?? null, player, player, +ownedOnly).map(row => ({
+    ).all(...gifts.flatMap(item => [item.id, item.revision]), player, player, +ownedOnly).map(row => ({
       id: row.id, revision: row.revision, name: row.name, defaults: JSON.parse(row.colors), owned: !!row.owner,
       configured: row.owner && row.configured ? JSON.parse(row.configured) : null,
     }));

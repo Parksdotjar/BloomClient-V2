@@ -14,6 +14,7 @@ mod runtime_archive;
 mod fabric_loader;
 mod catalog_filters;
 mod launch_cache;
+mod launch_failure;
 mod launcher_update;
 mod featured_packs;
 mod featured_stage;
@@ -5177,9 +5178,12 @@ async fn launch_checked(
             if let Some(discovery) = java_discovery { let _ = discovery.join(); }
             emit_game_log(&app, &instance_id, "launcher", format!("Launch timing: Java discovery wait {} ms", discovery_wait.elapsed().as_millis()));
             let java_started = std::time::Instant::now();
-            let version = launcher
+            let mut version = launcher
                 .load_version(&installed_version)
                 .map_err(|error| format!("Minecraft metadata could not be loaded: {error}"))?;
+            if config.loader.eq_ignore_ascii_case("fabric") {
+                launch_failure::prefer_loader_libraries(&mut version.libraries);
+            }
             let required_java = version
                 .java_version
                 .as_ref()
@@ -5316,6 +5320,7 @@ async fn launch_checked(
                 });
             }
             drop(log_sender);
+            let mut diagnosis = launch_failure::Diagnosis::default();
             let mut ready = false;
             let mut portal_poll = std::time::Instant::now();
             let mut portal_error_reported = false;
@@ -5348,10 +5353,13 @@ async fn launch_checked(
                 while let Ok((stream, line)) = log_receiver.try_recv() {
                     let line = microsoft_auth::redact_game_credentials(&line, &session);
                     if stream == "stdout" { discord_game.log(&line); }
+                    diagnosis.observe(&line);
                     if debug_logging
                         || stream == "stderr"
                         || line.contains("WARN")
                         || line.contains("ERROR")
+                        || line.contains("Caused by:")
+                        || line.trim_start().starts_with("- Mod ")
                         || line.contains("Loading ")
                         || line.contains("OpenAL")
                         || line.contains("Created:")
@@ -5397,14 +5405,16 @@ async fn launch_checked(
                         if matches!(tracker.observe(&config), Ok(true)) { let _ = app.emit("portal-changed", ()); }
                     }
                     if !status.success() {
-                        let description = if ready { "Minecraft crashed" } else { "Minecraft exited before opening" };
-                        return Err(format!(
-                            "{description} (exit code {}).",
-                            status
-                                .code()
-                                .map(|code| code.to_string())
-                                .unwrap_or_else(|| "unknown".into())
-                        ));
+                        // The reader threads may still be delivering the final exception.
+                        // A descendant can inherit the pipe, so bound the entire drain.
+                        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+                        while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
+                            let Ok((stream, raw)) = log_receiver.recv_timeout(left) else { break };
+                            let line = microsoft_auth::redact_game_credentials(&raw, &session);
+                            diagnosis.observe(&line);
+                            emit_game_log(&app, &instance_id, &stream, line);
+                        }
+                        return Err(diagnosis.message(ready, status.code()));
                     }
                     break;
                 }
