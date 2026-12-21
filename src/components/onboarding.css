@@ -124,6 +124,12 @@ html[data-performance="ultra"] .onboarding-shell * { animation: none !important;
 .setup-wizard :focus-visible { outline:2px solid var(--theme-ink); outline-offset:3px; }
 @media(prefers-reduced-motion:reduce) { .setup-progress i { transition:none; } }
 
+.storage-retry { display:flex; align-items:center; justify-content:space-between; gap:12px; text-align:left; }
+.storage-retry small { min-width:0; }
+.storage-retry .setup-reset { flex:none; color:var(--theme-ink); background:var(--theme-surface); border:1px solid var(--theme-edge); border-radius:8px; }
+.storage-retry .setup-reset:hover { border-color:var(--theme-muted-ink); }
+.setup-storage>button:not(:disabled) { cursor:pointer; }
+.setup-storage>button:not(:disabled):hover { background:var(--theme-raised,var(--theme-surface)); }
 .setup-storage { display:grid; gap:10px; }
 .setup-storage>button[aria-pressed=true] { border-color:var(--setup-accent); }
 .setup-storage>button::after { content:""; width:14px; height:14px; flex:none; border:1px solid var(--theme-edge); border-radius:50%; }

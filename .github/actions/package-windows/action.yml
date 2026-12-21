@@ -31,3 +31,8 @@ runs:
         Copy-Item -LiteralPath $installers[0].FullName -Destination release-handoff/installer.exe
         (Get-FileHash -Algorithm SHA256 release-handoff/installer.exe).Hash |
           Set-Content -Encoding ascii release-handoff/installer.sha256
+
+    - name: Test installed keep and delete paths on the disposable runner
+      if: runner.environment == 'github-hosted' && github.repository == 'Parksdotjar/BloomClient-V2'
+      shell: pwsh
+      run: python -u scripts/ci/check-windows-install.py

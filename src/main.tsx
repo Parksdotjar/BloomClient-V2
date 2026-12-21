@@ -3696,6 +3696,7 @@ export function App() {
   const displayInstances = useMemo(() => instances.map(github.display), [instances, github.display]);
   const feedback = feedbackQueue.find(item=>!item.owner||item.owner===profile?.id);
   useEffect(()=>setFeedbackQueue(items=>items.filter(item=>!item.owner||item.owner===profile?.id)),[profile?.id]);
+  const [recoverStorage, setRecoverStorage] = useState(false);
   const [previewOnboarding, setPreviewOnboarding] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(() =>
     localStorage.getItem(ONBOARDING_COMPLETE_STORAGE_KEY) !== "complete"
@@ -4131,7 +4132,17 @@ export function App() {
       if (!profile && localStorage.getItem(ONBOARDING_COMPLETE_STORAGE_KEY) !== "complete") setOnboardingOpen(true);
     }, 2500);
     const timer = window.setTimeout(() => {
-      void refreshAccounts()
+      // A reinstall can retain the setup-complete flag while its drive is offline.
+      void invoke<{recovery?: boolean}>("onboarding_storage")
+        .catch(() => undefined)
+        .then(state => {
+          if (state?.recovery) {
+            setRecoverStorage(true);
+            setOnboardingOpen(true);
+            return undefined;
+          }
+          return refreshAccounts();
+        })
         .then(active => {
           if (active === undefined) return;
           if (active && localStorage.getItem(ONBOARDING_COMPLETE_STORAGE_KEY) !== "complete") {
@@ -4930,7 +4941,7 @@ export function App() {
   return <ExtensionAccount.Provider value={profile?.id??""}><LauncherIconProvider value={iconPreferences} onLoadError={restoreIconSet}>
     {profile?.id&&accountHydrated&&!onboardingOpen&&!previewOnboarding&&<ExtensionRunner key={profile.id} running={gameRunning} notify={extensionNotice}/>}
     {!accountHydrated ? <OnboardingSplash /> : onboardingOpen || previewOnboarding ? (
-      <OnboardingFlow initial={settings} onExitPreview={previewOnboarding ? () => setPreviewOnboarding(false) : undefined} onPreviewCosmetics={import.meta.env.DEV && !previewOnboarding ? () => {
+      <OnboardingFlow key={String(recoverStorage)} recoverStorage={recoverStorage && !previewOnboarding} initial={settings} onExitPreview={previewOnboarding ? () => setPreviewOnboarding(false) : undefined} onPreviewCosmetics={import.meta.env.DEV && !previewOnboarding ? () => {
       localStorage.setItem(ONBOARDING_COMPLETE_STORAGE_KEY, "complete");
       setOnboardingOpen(false);
       setLockerSection("Hats");

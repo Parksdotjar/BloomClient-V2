@@ -24,7 +24,7 @@ try {
             case "list_minecraft_accounts": return { accounts: active ? [active] : [], activeId: active?.id };
             case "onboarding_storage": return {defaultPath:"P:/Default",path:null,existing:preview};
             case "init_onboarding_storage": return;
-            case "choose_game_directory": return "P:/Fixture instances";
+            case "choose_onboarding_folder": return {path:"P:/Fixture instances/Delight Client",existing:false};
             case "request_microsoft_device_code": return { attempt_id:"fixture-" + (++loginAttempt), user_code:"TEST1234", verification_uri:"https://www.microsoft.com/link" };
             case "cancel_microsoft_login": return;
             case "complete_microsoft_login": return new Promise(resolve => {
@@ -107,7 +107,7 @@ try {
       await open("Settings");
       const [settings,flag]=await page.evaluate(()=>[JSON.parse(localStorage.getItem("bloom-settings")),localStorage.getItem("bloom-onboarding-complete-v1")]);
       assert.deepEqual([settings.theme,settings.accent,settings.gameDirectory,flag],["light","#a78bfa",".minecraft/instances/","complete"]);
-      assert.deepEqual(await page.evaluate(()=>window.calls.filter(x=>x.cmd==="init_onboarding_storage").map(x=>x.args.parent)),["P:/Fixture instances"]);
+      assert.deepEqual(await page.evaluate(()=>window.calls.filter(x=>x.cmd==="init_onboarding_storage").map(x=>x.args.path)),["P:/Fixture instances/Delight Client"]);
       console.log("First launch applied the selected settings after the simulated Microsoft callback.");
 
     }
