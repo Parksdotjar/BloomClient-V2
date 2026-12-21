@@ -39,13 +39,21 @@ type Providers = BTreeMap<String, BTreeSet<String>>;
 static LOADER_GRAPH: OnceLock<Mutex<HashMap<String, Providers>>> = OnceLock::new();
 
 pub(crate) fn add_loader_providers(providers: &mut Providers, loader: &str) {
+    merge_loader(providers, loader, true);
+}
+
+pub(crate) fn add_local_loader_providers(providers: &mut Providers, loader: &str) {
+    merge_loader(providers, loader, false);
+}
+
+fn merge_loader(providers: &mut Providers, loader: &str, allow_download: bool) {
     let cache = LOADER_GRAPH.get_or_init(Mutex::default);
     let available = cache
         .lock()
         .ok()
         .and_then(|loaded| loaded.get(loader).cloned());
     let available = available.or_else(|| {
-        let discovered = read_loader_providers(loader)?;
+        let discovered = read_loader_providers(loader, allow_download)?;
         if let Ok(mut loaded) = cache.lock() {
             if loaded.len() >= 32 {
                 loaded.clear();
@@ -61,7 +69,7 @@ pub(crate) fn add_loader_providers(providers: &mut Providers, loader: &str) {
     }
 }
 
-fn read_loader_providers(loader: &str) -> Option<Providers> {
+fn read_loader_providers(loader: &str, allow_download: bool) -> Option<Providers> {
     if loader.len() > 80
         || !loader.as_bytes().first().is_some_and(u8::is_ascii_digit)
         || !loader
@@ -86,6 +94,9 @@ fn read_loader_providers(loader: &str) -> Option<Providers> {
             .read_to_end(&mut bytes)
             .ok()?;
     } else {
+        if !allow_download {
+            return None;
+        }
         let client = reqwest::blocking::Client::builder()
             .user_agent("DelightClient/PackWorkspace")
             .redirect(reqwest::redirect::Policy::none())
@@ -172,7 +183,11 @@ pub(crate) fn inspect(
                     .filter(|range| *range != "*")
                     .map(|range| format!(" ({range})"))
                     .unwrap_or_default();
-                Some(format!("{label} needs {id}{range}."))
+                if id == "mixinextras" {
+                    Some(format!("Check Fabric Loader for {label}. Its bundled MixinExtras{range} could not be verified."))
+                } else {
+                    Some(format!("{label} needs {id}{range}."))
+                }
             } else {
                 conflict.map(|(id, _)| format!("{label} conflicts with {id}."))
             };
