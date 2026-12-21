@@ -895,7 +895,11 @@ pub(super) fn check_staged_fabric_requirements(
                     }
                     return Err(StagedIssue {
                         files: BTreeSet::from([picked.file.file_name.clone()]),
-                        message: format!("{name} needs a compatible {id}."),
+                        message: if id == "mixinextras" {
+                            format!("Check Fabric Loader for {name}. Its bundled MixinExtras could not be verified.")
+                        } else {
+                            format!("{name} needs a compatible {id}.")
+                        },
                     });
                 }
             }

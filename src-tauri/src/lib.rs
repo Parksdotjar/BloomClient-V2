@@ -2520,16 +2520,17 @@ async fn toggle_instance_content(
     if category == "mods" {
         return run_mod_edit(&state, move || {
             let config = load_instance(&instance_id)?;
-            let pins = workspace_install::updates::mod_maintenance_pins(&config)?;
-            if pins.iter().any(|pin| {
-                pin.file_name.trim_end_matches(".disabled").eq_ignore_ascii_case(file_name.trim_end_matches(".disabled"))
-            }) {
-                return Err("This mod is pinned to the installed pack release. Change it through a pack update.".into());
-            }
             if cosmetics::is_managed_file(&file_name)
                 && cosmetics::set_file_enabled(&config, &file_name, enabled)?
             {
                 return Ok(());
+            }
+            // A pack pins the bytes, but players control whether they load.
+            let pins = workspace_install::updates::mod_maintenance_pins(&config)?;
+            if pins.iter().any(|pin| {
+                pin.file_name.trim_end_matches(".disabled").eq_ignore_ascii_case(file_name.trim_end_matches(".disabled"))
+            }) {
+                return toggle_local_file(&config, &category, &file_name, enabled);
             }
             if enabled && file_name.to_ascii_lowercase().ends_with(".jar.disabled") {
                 let mods = existing_content_folder(&config, "mods", true)?
@@ -2568,6 +2569,9 @@ fn toggle_local_file(
         format!("{file_name}.disabled")
     };
     if target_name != file_name {
+        if category == "mods" && enabled {
+            instance_health::verify_enable(&folder, &source)?;
+        }
         let destination = folder.join(target_name);
         if std::fs::symlink_metadata(&destination).is_ok() {
             return Err("A file already uses that name.".into());
@@ -2594,10 +2598,6 @@ fn delete_instance_content(
         return Err("Invalid content filename.".into());
     }
     let config = load_instance(&instance_id)?;
-    if category == "mods" && config.featured_pack.as_ref().is_some_and(|pack| pack.mods.iter().any(|pin|
-        pin.file_name.eq_ignore_ascii_case(file_name.trim_end_matches(".disabled")))) {
-        return Err("This mod belongs to the curated release. Update the pack as a set from the catalog.".into());
-    }
     let folder = content_folder(&config, &category)?;
     let target = folder.join(&file_name);
     if !target.is_file() {

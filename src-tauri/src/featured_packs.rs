@@ -293,6 +293,11 @@ pub(crate) struct Release {
     pub(crate) defaults: BTreeMap<String, String>,
 }
 
+enum ModChoice {
+    Disabled,
+    Removed,
+}
+
 impl Release {
     fn managed_hashes(&self) -> BTreeMap<String, String> {
         let mut files = self.defaults.clone();
@@ -386,6 +391,13 @@ impl Release {
         })
     }
     fn verify_mods(&self, game: &Path) -> Result<(), String> {
+        self.mod_choices(game, true).map(|_| ())
+    }
+
+    // Only fresh installs require every original file. Keep validating the
+    // contents of any managed files still present in an installed instance.
+    fn mod_choices(&self, game: &Path, strict: bool) -> Result<Vec<(&PlayerFile, ModChoice)>, String> {
+        let mut choices = Vec::new();
         let folder = game.join("mods");
         if let Ok(meta) = fs::symlink_metadata(&folder) {
             if !meta.is_dir() || crate::instance_actions::linked(&meta) {
@@ -396,25 +408,40 @@ impl Release {
             if !crate::workspace_player::safe_content_name(&file.file_name, ".jar") {
                 return Err("The curated mod receipt contains an invalid filename.".into());
             }
-            let path = folder.join(&file.file_name);
-            let meta = fs::symlink_metadata(&path).map_err(|_| {
-                format!(
-                    "{} is missing. Use Repair in the instance menu.",
-                    file.file_name
-                )
-            })?;
+            let mut path = folder.join(&file.file_name);
+            let disabled = folder.join(format!("{}.disabled", file.file_name));
+            if !strict {
+                let exists = |path: &Path| match fs::symlink_metadata(path) {
+                    Ok(_) => Ok(true),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+                    Err(e) => Err(e.to_string()),
+                };
+                match (exists(&path)?, exists(&disabled)?) {
+                    (true, true) => return Err(format!("Keep only one copy of {} in Mods.", file.file_name)),
+                    (true, false) => (),
+                    (false, false) => {
+                        choices.push((file, ModChoice::Removed));
+                        continue;
+                    }
+                    (false, true) => {
+                        choices.push((file, ModChoice::Disabled));
+                        path = disabled;
+                    }
+                }
+            }
+            let meta = fs::symlink_metadata(&path).map_err(|e| format!("{}: {e}", file.file_name))?;
             if crate::instance_actions::linked(&meta)
                 || !meta.is_file()
                 || meta.len() != file.size
                 || content_transfer::hash(&path)? != file.sha512
             {
                 return Err(format!(
-                    "{} differs from the curated release. Move the changed file aside and choose Repair.",
+                    "{} differs from the curated release. Move the changed file out of Mods or restore the original.",
                     file.file_name
                 ));
             }
         }
-        Ok(())
+        Ok(choices)
     }
     pub(super) fn verify_install(&self, game: &Path) -> Result<(), String> {
         self.verify_mods(game)?;
@@ -447,7 +474,7 @@ pub(super) fn before_play(config: &crate::InstanceConfig) -> Result<(), String> 
     let Some(pack) = &config.featured_pack else {
         return Ok(());
     };
-    pack.verify_mods(crate::readable_instance_root(config, true)?)
+    pack.mod_choices(crate::readable_instance_root(config, true)?, false).map(|_| ())
 }
 
 /// A curated update builds a separate instance. Carry local changes into the
@@ -470,9 +497,28 @@ pub(super) fn carry_over(
             .map(|(name, hash)| (managed_path_key(name), hash))
             .collect::<BTreeMap<_, _>>()
     };
-    let old_files = index(previous);
+    let mut old_files = index(previous);
     let new_files = index(next);
-    previous.verify_mods(source)?;
+    for (file, choice) in previous.mod_choices(source, false)? {
+        let disabled = matches!(choice, ModChoice::Disabled);
+        if disabled {
+            old_files.insert(managed_path_key(format!("mods/{}.disabled", file.file_name)), file.sha512.clone());
+        }
+        // Change only the verified staging copy. Match renamed Modrinth
+        // releases by project and embedded files by their exact name.
+        if let Some(updated) = next.mods.iter().find(|candidate| {
+            candidate.project_id == file.project_id
+                && (file.project_id.is_some() || candidate.file_name == file.file_name)
+        }) {
+            let path = target.join("mods").join(&updated.file_name);
+            if disabled {
+                fs::rename(path, target.join("mods").join(format!("{}.disabled", updated.file_name)))
+                    .map_err(|e| e.to_string())?;
+            } else {
+                fs::remove_file(path).map_err(|e| e.to_string())?;
+            }
+        }
+    }
     copy_personal(source, &old_files, &new_files, &previous.defaults, target, cancel)
 }
 
@@ -974,6 +1020,40 @@ mod tests {
         next.verify_mods(&new).unwrap();
         assert!(!new.join("mods").join(&previous.mods[0].file_name).exists());
         assert!(!old.join("mods").join(&next.mods[0].file_name).exists());
+    }
+
+    #[test]
+    fn curated_mod_choices_survive_launch_and_updates() {
+        let fixture = Fixture::new();
+        let old = fixture.0.join("old");
+        let pack = Archive::for_release(Edition::DelightfullyOptimized, "2.0.0").unwrap();
+        crate::extract_pack_overrides(&pack, &old).unwrap();
+        let (mut index, _, _, _) = crate::read_fabric_pack_index(&pack).unwrap();
+        index["files"] = serde_json::json!([]);
+        let release = Release::from_archive(Edition::DelightfullyOptimized, &index).unwrap();
+        let config = example_config(&old, &release);
+        let name = &release.mods[0].file_name;
+        let enabled = old.join("mods").join(name);
+        let disabled = old.join("mods").join(format!("{name}.disabled"));
+        crate::toggle_local_file(&config, "mods", name, false).unwrap();
+        before_play(&config).unwrap();
+        assert!(release.verify_install(&old).is_err());
+        let staged = fixture.0.join("off");
+        crate::extract_pack_overrides(&pack, &staged).unwrap();
+        carry_over(&config, &release, &staged, &AtomicBool::new(false)).unwrap();
+        assert!(staged.join("mods").join(disabled.file_name().unwrap()).is_file());
+        crate::toggle_local_file(&config, "mods", &format!("{name}.disabled"), true).unwrap();
+        before_play(&config).unwrap();
+        fs::copy(&enabled, &disabled).unwrap();
+        assert!(before_play(&config).is_err());
+        fs::remove_file(&disabled).unwrap();
+        fs::remove_file(enabled).unwrap();
+        before_play(&config).unwrap();
+        assert!(release.verify_install(&old).is_err());
+        let staged = fixture.0.join("removed");
+        crate::extract_pack_overrides(&pack, &staged).unwrap();
+        carry_over(&config, &release, &staged, &AtomicBool::new(false)).unwrap();
+        assert!(!staged.join("mods").join(name).exists());
     }
 
     #[test]

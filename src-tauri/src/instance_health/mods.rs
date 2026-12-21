@@ -742,6 +742,10 @@ fn dependencies(inv: &Inventory, loader: &str, out: &mut Vec<Finding>) -> bool {
                 format!("{target} {wanted}")
             };
             let Some(candidates) = inv.providers.get(target) else {
+                // The loader may not have been downloaded yet.
+                if target == "mixinextras" && matches!(loader, "fabric" | "quilt") {
+                    continue;
+                }
                 if rule.kind == Kind::Requires {
                     let mut finding = Finding::new(
                         "mod.missing",
@@ -798,6 +802,7 @@ fn dependencies(inv: &Inventory, loader: &str, out: &mut Vec<Finding>) -> bool {
                     "warning"
                 };
                 let advice=match target.as_str(){
+                    "mixinextras" if loader == "fabric"=>"Check the Fabric Loader version. It supplies MixinExtras.",
                     "minecraft"=>"Choose a release of this mod built for your Minecraft version.",
                     "java"=>"Check the Java runtime selected for this instance.",
                     "fabricloader"|"quilt_loader"|"forge"|"neoforge"=>"Review this instance’s loader version or use an older compatible release of the mod.",
@@ -806,7 +811,11 @@ fn dependencies(inv: &Inventory, loader: &str, out: &mut Vec<Finding>) -> bool {
                 out.push(Finding::new(
                     "mod.version",
                     level,
-                    format!("{package} needs {needed}"),
+                    if target == "mixinextras" && loader == "fabric" {
+                        format!("Check Fabric Loader for {package}")
+                    } else {
+                        format!("{package} needs {needed}")
+                    },
                     format!(
                         "Detected {target} {actual}. The declared version range does not match."
                     ),
@@ -944,6 +953,11 @@ pub(super) fn scan(ctx: &Context<'_>, out: &mut Vec<Finding>) {
         inv.providers
             .insert(id.into(), v.into_iter().filter(|s| text(s)).collect());
     }
+    if loader == "fabric" && inv.packages.iter().any(|m| m.rules.iter().any(|r| r.id == "mixinextras")) {
+        if let Some(version) = crate::fabric_loader::current_version(ctx.config) {
+            crate::pack_compatibility::runtime::add_local_loader_providers(&mut inv.providers, &version);
+        }
+    }
     duplicates(&inv, ctx.root, &dir, &mut findings);
     let partial = !overridden && dependencies(&inv, &loader, &mut findings);
     if let Some(first) = inv.wrong_loader.first() {
@@ -1040,6 +1054,25 @@ mod tests {
         assert!(inv.providers["bar"].contains("2.2"));
         let mut found = vec![];
         assert!(!dependencies(&inv, "fabric", &mut found));
+        assert!(found.is_empty());
+    }
+
+    #[test]
+    fn mixinextras_is_a_loader_requirement_without_a_mod_download() {
+        let mut inv = Inventory::default();
+        let app = jar(&[(FABRIC, br#"{"id":"app","version":"1","depends":{"mixinextras":">=0.5.4"}}"#)]);
+        inv.inspect(Cursor::new(app), "fabric", "app.jar", 0).unwrap();
+        let mut found = Vec::new();
+        dependencies(&inv, "fabric", &mut found);
+        assert!(found.is_empty());
+        inv.providers.insert("mixinextras".into(), ["0.3.5".into()].into());
+        dependencies(&inv, "fabric", &mut found);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].code, "mod.version");
+        assert!(found[0].dependency.is_none());
+        inv.providers.insert("mixinextras".into(), ["0.5.5".into()].into());
+        found.clear();
+        dependencies(&inv, "fabric", &mut found);
         assert!(found.is_empty());
     }
 

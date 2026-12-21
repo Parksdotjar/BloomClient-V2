@@ -69,6 +69,10 @@ fn providers(
     let mut result = Providers::new();
     result.insert("minecraft".into(), BTreeSet::from([config.version.clone()]));
     if let Some(loader) = fabric_loader::current_version(config) {
+        if files.values().flatten().any(|file| ["depends", "breaks", "conflicts"].iter()
+            .any(|field| file.meta[*field].get("mixinextras").is_some())) {
+            crate::pack_compatibility::runtime::add_local_loader_providers(&mut result, &loader);
+        }
         result.insert("fabricloader".into(), BTreeSet::from([loader]));
     }
     let mut budget = 128 * 1024 * 1024;
@@ -126,6 +130,14 @@ fn dependency_rows(files: &Inventory, available: &Providers) -> Vec<Value> {
                     continue;
                 };
                 for (key, predicate) in map {
+                    if key == "mixinextras" {
+                        if available.contains_key(key)
+                            && (field == "depends") != has_provider(available, key, predicate, field == "depends")
+                        {
+                            warnings.push("Check Fabric Loader’s bundled MixinExtras version.".into());
+                        }
+                        continue;
+                    }
                     if field == "depends" {
                         needs.push(key);
                     }
@@ -145,4 +157,28 @@ fn dependency_rows(files: &Inventory, available: &Providers) -> Vec<Value> {
     }
     rows.sort_by_key(|r| r["warnings"].as_array().unwrap().is_empty());
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loader_libraries_are_not_actionable_mod_dependencies() {
+        let file = ModFile {
+            path: "app.jar".into(),
+            file_name: "app.jar".into(),
+            meta: serde_json::json!({"depends":{"mixinextras":">=0.5.4","library":"*"}}),
+        };
+        let files = Inventory::from([("app".into(), vec![file])]);
+        let mut available = Providers::new();
+        for (version, count) in [(None, 1), (Some("0.3.5"), 2), (Some("0.5.5"), 1)] {
+            if let Some(version) = version {
+                available.insert("mixinextras".into(), [version.into()].into());
+            }
+            let row = &dependency_rows(&files, &available)[0];
+            assert_eq!(row["needs"], serde_json::json!(["library"]));
+            assert_eq!(row["warnings"].as_array().unwrap().len(), count);
+        }
+    }
 }
