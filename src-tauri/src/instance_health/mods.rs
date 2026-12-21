@@ -733,7 +733,10 @@ fn dependencies(inv: &Inventory, loader: &str, out: &mut Vec<Finding>) -> bool {
                 return true;
             }
             let target = &rule.id;
-            let package = &m.id;
+            let package = match m.id.as_str() {
+                "bloom_cosmetics" => "Delight Cosmetics & Tweaks",
+                id => id,
+            };
             let wanted = rule.versions.join(" or ");
             let wanted = label(&wanted);
             let needed = if wanted == "*" {
@@ -1035,6 +1038,18 @@ mod tests {
         assert!(check().iter().any(|f| f.code == "mod.missing"));
         fs::write(mods.join(name), jar(&[(FABRIC, br#"{"id":"bloom_cosmetics","version":"1"}"#)])).unwrap();
         assert!(check().iter().any(|f| f.code == "mod.missing"));
+        let mut pack = config.clone();
+        pack.featured_pack = Some(serde_json::from_value(serde_json::json!({
+            "edition":"delightfully-optimized", "version":"2.6.2", "mods":[], "defaults":{}
+        })).unwrap());
+        assert!(!crate::cosmetics::supported(&pack));
+        let renderer = mods.join(name);
+        assert!(crate::cosmetics::animation_bundle(&pack, &renderer).unwrap().is_none());
+        fs::write(&renderer, bundle).unwrap();
+        assert!(crate::cosmetics::animation_bundle(&pack, &renderer).unwrap().is_some());
+        let mut findings = vec![];
+        scan(&Context { config: &pack, ..ctx }, &mut findings);
+        assert!(!findings.iter().any(|f| f.title.contains("player_animation_library")));
         fs::remove_dir_all(root).unwrap();
     }
 

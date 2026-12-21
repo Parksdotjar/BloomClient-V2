@@ -51,27 +51,77 @@ export function OnboardingSplash() {
   </div>;
 }
 
+type StorageState = { defaultPath: string; path: string | null; existing: boolean; recovery: boolean; revision: string };
+type FolderChoice = { path: string; existing: boolean };
+const displayPath = (path: string) => path.replace(/^\\\\\?\\UNC\\/i, "\\\\").replace(/^\\\\\?\\/, "");
+
 export function OnboardingFlow({
-  initial, onExitPreview, onComplete,
+  initial, onExitPreview, onComplete, recoverStorage,
   onPreviewCosmetics,
 }: {
   initial: SetupChoices;
+  recoverStorage?: boolean;
   onExitPreview?: () => void;
   onComplete: (profile: OnboardingProfile, choices: SetupChoices) => void;
   onPreviewCosmetics?: () => void;
 }) {
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState(recoverStorage ? 2 : 0);
   const [choices, setChoices] = useState<SetupChoices>(() => ({
     theme: initial.theme, accent: initial.accent,
   }));
-  const [storage, setStorage] = useState<{defaultPath:string; path:string | null; existing:boolean}>();
-  const [parentFolder, setParentFolder] = useState("");
-  const [useDefault, setUseDefault] = useState(false);
-  useEffect(() => {
-    invoke<{defaultPath:string; path:string | null; existing:boolean}>("onboarding_storage")
-      .then(setStorage).catch(() => setError("Couldn’t read the launcher location."));
-  }, []);
   const preview = Boolean(onExitPreview);
+  const [storage, setStorage] = useState<StorageState>();
+  const [folder, setFolder] = useState<FolderChoice>();
+  const [useDefault, setUseDefault] = useState(false);
+  const [storageBusy, setStorageBusy] = useState(false);
+  const recovery = !preview && Boolean(storage?.recovery);
+  const locked = !preview && Boolean(storage?.existing);
+  const defaultSelected = !folder && (useDefault || (!recovery && !storage?.path));
+  const readLocation = async () => {
+    setStorageBusy(true);
+    setError("");
+    try {
+      const next = await invoke<StorageState>("onboarding_storage");
+      setStorage(next);
+      setFolder(undefined);
+      setUseDefault(false);
+      if (recoverStorage && !next.recovery) window.location.reload();
+    } catch (e) {
+      setError(String(e));
+    } finally { setStorageBusy(false); }
+  };
+  useEffect(() => { void readLocation(); }, []);
+  const browse = async () => {
+    setStorageBusy(true);
+    setError("");
+    try {
+      const selected = await invoke<FolderChoice | null>("choose_onboarding_folder");
+      if (selected) { setFolder(selected); setUseDefault(false); }
+    } catch (e) { setError(String(e)); }
+    finally { setStorageBusy(false); }
+  };
+  const advance = async () => {
+    setError("");
+    if (step !== 2 || preview) { setStep(step + 1); return; }
+    setStorageBusy(true);
+    try {
+      const state = storage ?? await invoke<StorageState>("onboarding_storage");
+      if (!state.existing) {
+        if (state.recovery && !folder && !useDefault) { setStorage(state); return; }
+        await invoke("init_onboarding_storage", {path: folder?.path ?? null, revision: state.revision});
+        if (state.recovery || folder?.existing) {
+          // Reload accounts and instances from the chosen library, never from the stale profile.
+          localStorage.removeItem("bloom-profile");
+          window.location.reload();
+          return;
+        }
+        setStorage({...state, path: folder?.path ?? null, existing: Boolean(folder)});
+        setFolder(undefined);
+      }
+      setStep(3);
+    } catch (e) { setError(String(e)); }
+    finally { setStorageBusy(false); }
+  };
   const attempt = useRef(0);
   const cancelLogin = useRef<(() => void) | null>(null);
   const [phase, setPhase] = useState<Phase>("welcome");
@@ -112,12 +162,6 @@ export function OnboardingFlow({
       return;
     }
     try {
-      if (parentFolder) {
-        await invoke("init_onboarding_storage", {parent:parentFolder});
-        setStorage(current => current && ({...current, existing:true, path:parentFolder.replace(/[\\/]$/, "") + "/Delight Client"}));
-        setUseDefault(false);
-        setParentFolder("");
-      }
       if (attempt.current !== attemptId) return;
       cancelLogin.current?.();
       cancelLogin.current = beginMicrosoftLogin(device => {
@@ -169,7 +213,7 @@ export function OnboardingFlow({
       style={{ "--setup-accent": choices.accent } as CSSProperties}>
       <OnboardingTitlebar />
       <nav className="setup-navigation" aria-label="Setup progress">
-        {step > 0 && (step < 3 || phase === "welcome" || phase === "error") && <button className="setup-back" onClick={() => {if (phase === "error") setPhase("welcome"); setStep(step - 1);}}><ArrowLeft size={16} /> Back</button>}
+        {step > 0 && !(recoverStorage && step === 2) && (step < 3 || phase === "welcome" || phase === "error") && <button className="setup-back" onClick={() => {if (phase === "error") setPhase("welcome"); setStep(step - 1);}}><ArrowLeft size={16} /> Back</button>}
         <div className="setup-progress" role="progressbar" aria-label={steps[step]} aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={step + 1}>
           <i style={{ width: ((step + 1) / steps.length * 100) + "%" }} />
         </div>
@@ -178,8 +222,8 @@ export function OnboardingFlow({
       <main className="onboarding-main">
         <section className={`onboarding-flow phase-${phase}`} aria-label={steps[step]}>
           {step < 3 && <div className="onboarding-step setup-choice" key={step}>
-            <h1>{["Choose your appearance", "Pick an accent color", "Where should Delight live?"][step]}</h1>
-            <p>{["Follow your system appearance or choose a look for Delight.", "Your selection colors highlights and controls across the launcher.", "Choose where Delight stores its launcher data, Minecraft files and new instances."][step]}</p>
+            <h1>{["Choose your appearance", "Pick an accent color", recovery ? "Reconnect your library" : "Where should Delight live?"][step]}</h1>
+            <p>{["Follow your system appearance or choose a look for Delight.", "Your selection colors highlights and controls across the launcher.", recovery ? "Your saved folder is unavailable. Reconnect the drive or choose a folder below. Your old files stay where they are." : "Choose where Delight stores its launcher data, Minecraft files and new instances."][step]}</p>
             {step === 0 && <div className="setup-modes">{modes.map(({value, label, Icon}) =>
               <button key={value} aria-pressed={choices.theme === value} onClick={() => setChoices({...choices, theme: value})}>
                 <AppearanceThumbnail mode={value} />
@@ -192,23 +236,27 @@ export function OnboardingFlow({
               <CustomAccentPicker rainbow value={choices.accent} onApply={accent => setChoices(current => ({...current, accent}))} />
             </div>}
             {step === 2 && <div className="setup-storage" role="group" aria-label="Client location">
-              <button aria-pressed={!parentFolder && (useDefault || !storage?.path)} disabled={!preview && Boolean(storage?.path)}
-                onClick={() => {setParentFolder(""); setUseDefault(true); setError("");}}>
-                <FolderOpen size={20}/><span><strong>Default location</strong><small>{(preview ? storage?.defaultPath.replace(/([\\/])BloomClient$/i, "$1Delight Client") : storage?.defaultPath) ?? "System application data"}</small></span>
+              {recovery && <div className="storage-retry">
+                <small>{storage?.path ? displayPath(storage.path) : "The saved location is invalid."}</small>
+                <button type="button" className="setup-reset" disabled={storageBusy} onClick={readLocation}>Check again</button>
+              </div>}
+              <button aria-pressed={defaultSelected} disabled={storageBusy || (locked && Boolean(storage?.path))}
+                onClick={() => {setFolder(undefined); setUseDefault(true); setError("");}}>
+                <FolderOpen size={20}/><span><strong>Default location</strong><small>{storage?.defaultPath ? displayPath(storage.defaultPath) : "System application data"}</small></span>
               </button>
-              <button aria-pressed={Boolean(parentFolder || (!useDefault && storage?.path))} disabled={!preview && (!storage || storage.existing)}
-                onClick={async () => {try {
-                  const folder = await invoke<string | null>("choose_game_directory");
-                  if (folder) setParentFolder(folder);
-                  setError("");
-                } catch { setError("Couldn’t open the folder picker. Try again."); }}}>
-                <FolderOpen size={20}/><span><strong>Choose a location</strong>
-                <small>{parentFolder ? parentFolder.replace(/[\\/]$/, "") + "/Delight Client" : storage?.path ?? "Create a Delight Client folder on another drive"}</small></span>
+              <button aria-pressed={Boolean(folder || (!recovery && !useDefault && storage?.path))} disabled={storageBusy || locked}
+                onClick={browse}>
+                <FolderOpen size={20}/><span><strong>{folder?.existing ? "Reconnect this library" : "Choose a location"}</strong>
+                <small>{folder ? displayPath(folder.path) : locked && storage?.path ? displayPath(storage.path) : "Select your old Delight Client folder or a parent for a new one"}</small></span>
               </button>
-              {!preview && storage?.existing && <small>Your existing library keeps its current location.</small>}
-              {error && <p role="alert">{error}</p>}
+              {locked && <small>Your existing library keeps its current location.</small>}
+              {error && <div className="storage-retry"><small role="alert">{error}</small>
+                {!recovery && <button className="setup-reset" onClick={readLocation} disabled={storageBusy}>Check again</button>}
+              </div>}
             </div>}
-            <button className="onboarding-primary" onClick={() => {setError(""); setStep(step + 1);}}>Next <ArrowRight size={16}/></button>
+            <button className="onboarding-primary" disabled={step === 2 && (storageBusy || (recovery && !useDefault && !folder))} onClick={advance}>
+              {step === 2 && recovery ? "Use this folder" : "Next"} <ArrowRight size={16}/>
+            </button>
           </div>}
           {step === 3 && <>
           {phase === "welcome" && <div className="onboarding-step onboarding-welcome">

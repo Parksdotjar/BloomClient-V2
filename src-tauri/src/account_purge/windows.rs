@@ -479,7 +479,15 @@ fn finish(id: u32) -> Result<(), String> {
     let path = plan_path()?;
     let targets = read_plan(&path, &journal)?;
     wait_for_launcher(id)?;
-    for target in &targets {
+    remove_local_files(&targets)?;
+    // NSIS removes the plan and its Credential Manager receipt after the
+    // installed executable is gone. If Windows stops the uninstall here, the
+    // next startup can resume without signing in or re-creating any profile.
+    Ok(())
+}
+
+fn remove_local_files(targets: &[Target]) -> Result<(), String> {
+    for target in targets {
         // WebView2 may retain handles briefly after the last window closes.
         let mut result = target.remove();
         for _ in 0..8 {
@@ -492,10 +500,44 @@ fn finish(id: u32) -> Result<(), String> {
         result?;
     }
     remove_credentials()?;
-    // NSIS removes the plan and its Credential Manager receipt after the
-    // installed executable is gone. If Windows stops the uninstall here, the
-    // next startup can resume without signing in or re-creating any profile.
     Ok(())
+}
+
+// This path has no account removal receipt, server request or caller-supplied paths.
+fn review_local_removal() -> Result<bool, String> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        MessageBoxW, IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_YESNO,
+    };
+    let uninstall = installed_uninstaller()?;
+    let current_plan = || -> Result<Vec<Target>, String> {
+        if plan_path()?.try_exists().map_err(|e| e.to_string())? || read_journal()?.is_some() {
+            return Err("Finish or cancel the pending account removal in Delight first.".into());
+        }
+        plan(
+            &known_folder(&FOLDERID_RoamingAppData)?,
+            &known_folder(&FOLDERID_LocalAppData)?,
+            uninstall.parent().ok_or(INSTALL_ERROR)?,
+        )
+    };
+    let targets = current_plan()?;
+    let paths = targets.iter().map(|t| t.path.display().to_string()).collect::<Vec<_>>().join("\n");
+    if paths.len() > 1500 || paths.lines().count() > 16 {
+        return Err("Too many folders to review safely. Uninstall with your data kept.".into());
+    }
+    let body = format!(
+        "Permanently delete local Delight data for every profile on this Windows user?\n\nThis removes saved sign-ins, settings, instances and worlds in the folders listed below. Your online accounts stay intact. Back up your worlds first.\n\n{paths}\n\nThis cannot be undone. Choose No to cancel."
+    );
+    let text: Vec<u16> = body.encode_utf16().chain([0]).collect();
+    let approved = unsafe {
+        MessageBoxW(None, PCWSTR(text.as_ptr()), w!("Delete Delight data on this PC?"),
+            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2)
+    };
+    if approved != IDYES { return Ok(false); }
+    if current_plan()? != targets {
+        return Err("The list of local folders changed. Review it again.".into());
+    }
+    remove_local_files(&targets)?;
+    Ok(true)
 }
 
 fn startup() -> Result<bool, String> {
@@ -563,7 +605,22 @@ fn recover_startup(path: &Path) -> Result<bool, String> {
 }
 pub(crate) fn handle_startup() -> bool {
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() == Some("--complete-account-purge".as_ref()) {
+    let command = args.next();
+    if command.as_deref() == Some("--review-local-removal".as_ref()) {
+        match review_local_removal() {
+            Ok(true) => return true,
+            Ok(false) => std::process::exit(2),
+            Err(error) => {
+                rfd::MessageDialog::new()
+                    .set_title("Local removal stopped")
+                    .set_description(format!("{error}\nYou can still uninstall with local data kept."))
+                    .set_level(rfd::MessageLevel::Error)
+                    .show();
+                std::process::exit(1);
+            }
+        }
+    }
+    if command.as_deref() == Some("--complete-account-purge".as_ref()) {
         let result = args
             .next()
             .and_then(|s| s.to_str()?.parse::<u32>().ok())

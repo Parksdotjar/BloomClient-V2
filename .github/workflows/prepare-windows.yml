@@ -12,6 +12,9 @@ on:
       - '.github/workflows/prepare-windows.yml'
       - '.github/workflows/release.yml'
       - 'scripts/ci/**'
+      - 'src-tauri/windows/installer.nsi'
+      - 'src-tauri/src/account_purge/windows.rs'
+      - 'src-tauri/src/setup_storage.rs'
 
 permissions:
   contents: read
@@ -81,3 +84,13 @@ jobs:
           $exe = Get-Item inspection/bloomclient.exe
           if ($exe.VersionInfo.ProductVersion -notin @($version, "$version.0")) { throw "Product version mismatch" }
           node scripts/ci/check-payload.mjs
+
+  reinstall:
+    if: github.event_name == 'pull_request' && github.repository == 'Parksdotjar/BloomClient-V2'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/package-windows

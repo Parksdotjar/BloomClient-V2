@@ -1762,66 +1762,13 @@ fn custom_storage_root() -> Result<Option<std::path::PathBuf>, String> {
     read_storage_marker(&marker)
 }
 
-fn read_storage_marker(marker: &std::path::Path) -> Result<Option<std::path::PathBuf>, String> {
-    let bytes = match std::fs::read(marker) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.to_string()),
-    };
-    let path: std::path::PathBuf = serde_json::from_slice(&bytes).map_err(|_| "Invalid Delight storage location.")?;
-    if !path.is_absolute() || !path.join(".delight-storage").is_file() {
-        return Err("Your Delight folder is unavailable. Reconnect its drive and try again.".into());
-    }
-    Ok(Some(path))
-}
+mod setup_storage;
+use setup_storage::read_storage_marker;
 
 fn bloom_data_dir() -> Result<std::path::PathBuf, String> {
     let path = custom_storage_root()?.unwrap_or(storage_anchor()?);
     std::fs::create_dir_all(path.join("instances")).map_err(|e| e.to_string())?;
     Ok(path)
-}
-
-#[tauri::command]
-fn onboarding_storage() -> Result<serde_json::Value, String> {
-    let root = custom_storage_root()?;
-    let data = bloom_data_dir()?;
-    let existing = root.is_some() || data.join("minecraft-accounts.json").is_file()
-        || std::fs::read_dir(data.join("instances")).map_err(|e| e.to_string())?
-            .any(|entry| entry.map_or(true, |entry| entry.path().extension().is_some_and(|ext| ext == "json")));
-    Ok(serde_json::json!({"defaultPath":storage_anchor()?, "path":root, "existing":existing}))
-}
-
-#[tauri::command]
-fn init_onboarding_storage(parent: String) -> Result<(), String> {
-    let parent = std::fs::canonicalize(parent).map_err(|_| "Choose an available folder.")?;
-    let root = parent.join("Delight Client");
-    if custom_storage_root()?.as_ref() == Some(&root) { return Ok(()); }
-    if onboarding_storage()?["existing"] == true {
-        return Err("This installation already has a library. Its location is fixed during setup.".into());
-    }
-    let anchor = std::fs::canonicalize(bloom_data_dir()?).map_err(|e| e.to_string())?;
-    if root.starts_with(&anchor) || anchor.starts_with(&root) {
-        return Err("Choose a folder outside the current launcher data folder.".into());
-    }
-    write_storage_marker(&anchor, &root)
-}
-
-fn write_storage_marker(anchor: &std::path::Path, root: &std::path::Path) -> Result<(), String> {
-    std::fs::create_dir(&root).map_err(|e| format!("Could not create a new Delight Client folder here: {e}"))?;
-    let owner = root.join(".delight-storage");
-    let temp = anchor.join(format!("storage-location-{}.tmp", uuid::Uuid::new_v4()));
-    let result = (|| {
-        std::fs::write(&owner, b"1")?;
-        std::fs::write(&temp, serde_json::to_vec(root)?)?;
-        std::fs::hard_link(&temp, anchor.join("storage-location-v1.json"))
-    })();
-    let _ = std::fs::remove_file(temp);
-    if result.is_err() {
-        let _ = std::fs::remove_file(owner);
-        let _ = std::fs::remove_dir(root);
-    }
-    result.map_err(|e: std::io::Error| format!("Could not save the launcher location: {e}"))
-
 }
 
 fn java_major(path: &str) -> Option<u32> {
@@ -5698,8 +5645,9 @@ pub fn run() {
             content_downloads::dismiss_content_download,
             launch_minecraft,
             choose_game_directory,
-            onboarding_storage,
-            init_onboarding_storage,
+            setup_storage::onboarding_storage,
+            setup_storage::choose_onboarding_folder,
+            setup_storage::init_onboarding_storage,
             exit_application,
             reserve_launcher_update,
             launcher_update::check_launcher_update,
@@ -5776,33 +5724,12 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        read_storage_marker, write_storage_marker,
         account_credential_name, allowed_pack_download, content_import_details,
         existing_task_matches, fabric_profile_artifacts, required_task_sha1,
         resolve_instance_target, safe_pack_path, split_credential_secret,
         trusted_fabric_api_download, trusted_fabric_artifact_url, trusted_fabric_repository,
         trusted_java_package_url, trusted_java_release_asset_url, InstanceConfig,
     };
-
-    #[test]
-    fn storage_choice_survives_reopening_and_never_adopts_another_library() {
-        let scratch = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
-        std::fs::create_dir(&scratch).unwrap();
-        let marker = scratch.join("storage-location-v1.json");
-        let root = scratch.join("Delight Client");
-        assert_eq!(read_storage_marker(&marker).unwrap(), None);
-        write_storage_marker(&scratch, &root).unwrap();
-        assert_eq!(read_storage_marker(&marker).unwrap(), Some(root.clone()));
-        assert!(write_storage_marker(&scratch, &root).is_err());
-        let other = scratch.join("other");
-        assert!(write_storage_marker(&scratch, &other).is_err());
-        assert!(!other.exists());
-        std::fs::remove_file(root.join(".delight-storage")).unwrap();
-        assert!(read_storage_marker(&marker).is_err());
-        std::fs::remove_dir(root).unwrap();
-        std::fs::remove_file(marker).unwrap();
-        std::fs::remove_dir(scratch).unwrap();
-    }
 
     #[test]
     fn reauthentication_updates_the_verified_uuid_once_and_preserves_selection() {
