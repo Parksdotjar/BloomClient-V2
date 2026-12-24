@@ -18,11 +18,34 @@ function itemKey(value) {
   return { id: value.id, revision: value.revision };
 }
 
-function colors(value, hat, back) {
+function colors(value, hat, back, sparkles) {
   const keys = back ? ["left", "right", "trim", "rightOuter", "plunger"] : hat ? ["left", "right", "trim", "rightOuter"] : ['left', 'right', 'trim'];
+  if (sparkles) keys.push('sparkle');
   requireValue(value && typeof value === 'object' && Object.keys(value).length === keys.length, 'invalid_wing_colors');
   requireValue(keys.every(key => typeof value[key] === 'string' && colorPattern.test(value[key])), 'invalid_wing_colors');
   return Object.fromEntries(keys.map(key => [key, value[key].toLowerCase()]));
+}
+
+// The two palette layouts coexist on older and newer clients. Keep them
+// independent so saving on an old build cannot erase a custom sparkle color.
+// ":" is outside the item ID alphabet, so the preference keys cannot collide.
+function preferenceKey(id, defaults) {
+  return defaults.sparkle ? id + ':sparkle' : id;
+}
+
+function configuredColors(row, defaults) {
+  if (!row.owner) return null;
+  if (defaults.sparkle && row.sparkleColors) return JSON.parse(row.sparkleColors);
+  if (!row.configured) return null;
+  const saved = JSON.parse(row.configured);
+  if (!defaults.sparkle) return saved;
+  // Only the legacy Yuletide revision used white as a placeholder.
+  if (row.id === 'yuletide-wings') {
+    for (const key of ['left', 'right', 'trim']) {
+      if (saved[key] === '#ffffff') saved[key] = defaults[key];
+    }
+  }
+  return { ...saved, sparkle: defaults.sparkle };
 }
 
 export class WingStorage {
@@ -72,7 +95,8 @@ export class WingStorage {
     requireValue(typeof value.name === 'string' && !!value.name.trim() && value.name.length <= 120, 'invalid_wing_name');
     const gift = this.gifts.find(item => item.id === id && item.revision === revision);
     if (gift) requireValue((value.slot ?? (this.hat ? 'hat' : undefined)) === gift.slot, 'invalid_wing_slot');
-    const defaults = colors(value.defaults, this.hat, this.prefix === 'wing_' && value.slot === 'back');
+    const sparkles = this.prefix === 'wing_' && value.slot === undefined && value.defaults?.sparkle !== undefined;
+    const defaults = colors(value.defaults, this.hat, this.prefix === 'wing_' && value.slot === 'back', sparkles);
     const name = value.name.trim();
     return this.transaction(() => {
       const previous = this.prepare('SELECT * FROM wing_revisions WHERE id=? AND revision=?').get(id, revision);
@@ -99,14 +123,17 @@ export class WingStorage {
     const gifts = player ? this.gifts : [];
     const included = gifts.map(() => '(r.id=? AND r.revision=?)').join(' OR ') || '0';
     return this.prepare(
-      'SELECT * FROM (SELECT r.*, (c.uuid IS NOT NULL OR ' + included + ') AS owner, p.colors AS configured ' +
+      'SELECT * FROM (SELECT r.*, (c.uuid IS NOT NULL OR ' + included + ') AS owner, p.colors AS configured, ' +
+      's.colors AS sparkleColors ' +
       'FROM wing_revisions r LEFT JOIN wing_claims c ON c.id=r.id AND c.uuid=? ' +
-      'LEFT JOIN wing_colors p ON p.id=r.id AND p.uuid=? WHERE r.published=1) ' +
+      'LEFT JOIN wing_colors p ON p.id=r.id AND p.uuid=? ' +
+      "LEFT JOIN wing_colors s ON s.id=r.id||':sparkle' AND s.uuid=? WHERE r.published=1) " +
       'WHERE (?=0 OR owner) ORDER BY name,revision LIMIT 1000'
-    ).all(...gifts.flatMap(item => [item.id, item.revision]), player, player, +ownedOnly).map(row => ({
-      id: row.id, revision: row.revision, name: row.name, defaults: JSON.parse(row.colors), owned: !!row.owner,
-      configured: row.owner && row.configured ? JSON.parse(row.configured) : null,
-    }));
+    ).all(...gifts.flatMap(item => [item.id, item.revision]), player, player, player, +ownedOnly).map(row => {
+      const defaults = JSON.parse(row.colors);
+      const configured = configuredColors(row, defaults);
+      return { id: row.id, revision: row.revision, name: row.name, defaults, owned: !!row.owner, configured };
+    });
   }
 
   claim(player, value) {
@@ -130,12 +157,13 @@ export class WingStorage {
       if (!this.available(key)) throw new ApiError(404, 'wing_unavailable');
       if (!this.owns(player, key.id, key.revision)) throw new ApiError(403, 'wing_not_owned');
       const revision = this.prepare('SELECT colors FROM wing_revisions WHERE id=? AND revision=?').get(key.id, key.revision);
-      const selected = colors(value.colors, this.hat, Object.hasOwn(JSON.parse(revision.colors), 'plunger'));
+      const defaults = JSON.parse(revision.colors);
+      const selected = colors(value.colors, this.hat, Object.hasOwn(defaults, 'plunger'), Object.hasOwn(defaults, 'sparkle'));
       this.prepare('INSERT INTO wing_equipment VALUES(?,?,?,?) ON CONFLICT(uuid) DO UPDATE SET ' +
         'id=excluded.id,revision=excluded.revision,colors=excluded.colors')
         .run(player, key.id, key.revision, JSON.stringify(selected));
       this.prepare('INSERT INTO wing_colors VALUES(?,?,?) ON CONFLICT(uuid,id) DO UPDATE SET colors=excluded.colors')
-        .run(player, key.id, JSON.stringify(selected));
+        .run(player, preferenceKey(key.id, defaults), JSON.stringify(selected));
       return { ...key, colors: selected };
     });
   }

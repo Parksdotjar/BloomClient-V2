@@ -34,13 +34,24 @@ export const cloakShop = resource("shop-cloaks", id => directory<{items: ShopClo
 export const cloakEquipment = resource("equipped-cloak", id => directory<{capeId: string | null}>("/v1/cosmetics/me", id), data => data?.capeId === null || typeof data?.capeId === "string", 15_000);
 
 function models(category: "wings" | "hats" | "buddies", mode: "shop" | "locker") {
-  return resource(category + "-" + mode, async player => {
+  return resource((category === "wings" ? "wings-v2" : category) + "-" + mode, async player => {
     const [assets, data] = await Promise.all([installedWings(), wingRequest<WingCatalog>("GET", mode, player === "public" ? undefined : player, undefined, category)]);
     const items = data.items.flatMap(item => {
       const local = assets.get(item.id + ":" + item.revision);
       return local ? [{ ...item, slot: local.slot, previewRevision: local.previewRevision }] : [];
     });
-    return { ...data, items };
+    // Older clients keep the original model. Offer only one Yuletide card
+    // and project old equipment into the new palette without saving on read.
+    const upgraded = items.find(item => item.id === "yuletide-wings" && item.defaults.sparkle);
+    if (!upgraded) return { ...data, items };
+    const wearingLegacy = data.equipped?.id === upgraded.id && data.equipped.revision !== upgraded.revision;
+    return {
+      ...data,
+      items: items.filter(item => item.id !== upgraded.id || item === upgraded),
+      equipped: wearingLegacy
+        ? { id: upgraded.id, revision: upgraded.revision, colors: upgraded.configured ?? upgraded.defaults }
+        : data.equipped,
+    };
   }, value => Array.isArray(value?.items));
 }
 export const modelPages = {

@@ -39,7 +39,8 @@ export function readWing(bytes) {
   need(wing.format === 1 && typeof wing.id === 'string' && id.test(wing.id), 'Unsupported wing format or ID.');
   need(typeof wing.name === 'string' && !!wing.name.trim() && wing.name.length <= 120, 'Invalid wing name.');
   need(wing.slot === undefined || wing.slot === 'hat' || wing.slot === 'back' || wing.slot === 'buddy', 'Invalid cosmetic slot.');
-  const palette = wing.slot === 'back' ? [...tints, 'rightOuter', 'plunger'] : wing.slot === 'hat' ? [...tints, 'rightOuter'] : tints;
+  const sparkles = wing.slot === undefined && wing.defaults?.sparkle !== undefined;
+  const palette = sparkles ? [...tints, 'sparkle'] : wing.slot === 'back' ? [...tints, 'rightOuter', 'plunger'] : wing.slot === 'hat' ? [...tints, 'rightOuter'] : tints;
   need(Object.keys(wing.defaults ?? {}).length === palette.length && palette.every(tint => /^#[a-fA-F0-9]{6}$/.test(wing.defaults[tint])), 'Invalid wing color controls.');
   need(Number.isInteger(wing.duration) && wing.duration >= 1 && wing.duration <= 10000, 'Invalid flap duration.');
   need(Array.isArray(wing.frames) && wing.frames.length >= 2 && wing.frames.length <= 800, 'Invalid flap frames.');
@@ -53,6 +54,13 @@ export function readWing(bytes) {
   }
   need(previous === wing.duration && wing.frames[0].time === 0, 'The flap must cover the clip.');
   need(Array.isArray(wing.batches) && wing.batches.length >= 2 && wing.batches.length <= 300, 'Invalid wing batches.');
+  if (sparkles) {
+    for (const key of palette) {
+      need(wing.batches.some(batch => batch.tint === key &&
+        batch.color?.toLowerCase() === wing.defaults[key].toLowerCase()),
+        'Every sparkling wing control must match a visible source shade.');
+    }
+  }
   let vertices = 0;
   for (const batch of wing.batches) {
     need(batch.fullBright === undefined || typeof batch.fullBright === 'boolean', 'Invalid light override.');
@@ -60,8 +68,10 @@ export function readWing(bytes) {
       batch.bounce >= 0 && batch.bounce <= 1), 'Invalid hat bounce weight.');
     need(Number.isInteger(batch.matrix) && batch.matrix >= 0 && batch.matrix < matrixCount &&
       (palette.includes(batch.tint) || batch.tint === 'fixed' && /^#[a-fA-F0-9]{6}$/.test(batch.color)), 'Invalid wing batch binding.');
+    if (batch.tint === 'sparkle') need(batch.fullBright === true, 'Sparkles must use full brightness.');
+    if (batch.color !== undefined) need(/^#[a-fA-F0-9]{6}$/.test(batch.color), 'Invalid source shade.');
     if (wing.slot === 'back') {
-      need(/^#[a-fA-F0-9]{6}$/.test(batch.color), 'Invalid source shade.');
+      need(batch.color !== undefined, 'Missing source shade.');
       need(batch.shineRow === undefined || (Number.isInteger(batch.shineRow) && batch.shineRow >= 0 && batch.shineRow < 21 && batch.tint === 'rightOuter'), 'Invalid liquid shine row.');
     }
     need(texture.test(batch.texture) && files[batch.texture], 'Wing batch references a missing texture.');
@@ -69,7 +79,7 @@ export function readWing(bytes) {
       batch.vertices.every(finite), 'Invalid wing geometry.');
     vertices += batch.vertices.length / 8;
   }
-  need(vertices <= 9216 && (wing.slot ? palette : ['left', 'right']).every(side => wing.batches.some(batch => batch.tint === side)), 'Invalid wing sides or vertex count.');
+  need(vertices <= 9216 && (wing.slot || sparkles ? palette : ['left', 'right']).every(side => wing.batches.some(batch => batch.tint === side)), 'Invalid wing sides or vertex count.');
   for (const file of Object.keys(files).filter(name => texture.test(name))) picture(files[file], 1024);
   picture(files['preview.png'], 1200);
   need(files['preview.png'].length <= 1024 * 1024, 'Shop thumbnail exceeds 1 MB.');

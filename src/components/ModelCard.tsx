@@ -32,7 +32,7 @@ export default function ModelCard({ item, colors }: { item: WingRevision; colors
   const [ready, setReady] = useState(false);
   const palette = useRef(colors);
   palette.current = colors;
-  const key = [item.revision, colors.left, colors.right, colors.trim, colors.rightOuter, colors.plunger].join("/");
+  const key = [item.revision, colors.left, colors.right, colors.trim, colors.rightOuter, colors.plunger, colors.sparkle].join("/");
   useLayoutEffect(() => {
     const canvas = ref.current!;
     const fitKey = () => key + "/" + Math.round(canvas.clientWidth * pixelRatio()) + "x" + Math.round(canvas.clientHeight * pixelRatio());

@@ -141,6 +141,7 @@ public final class DelightWings {
             if (!asked.contains(player) || item == null || !item.id().equals(selected.id)) continue;
             if (selected.colors == null) continue;
             selected.colors.validate(hat);
+            if (item.defaults().sparkle() != null) selected.colors.forTint("sparkle");
             if ("back".equals(item.slot())) { selected.colors.forTint("rightOuter"); selected.colors.forTint("plunger"); }
             next.put(player, selected);
             loaded.computeIfAbsent(item.revision(), unused -> load(item));
