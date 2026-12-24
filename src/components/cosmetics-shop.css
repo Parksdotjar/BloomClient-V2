@@ -152,3 +152,16 @@
 .store-feature-art .cape-display .cape-display-object,
 .store-card-art .cape-display .cape-display-object,
 .store-partner-samples .cape-display .cape-display-object { width: 100%; height: 100%; filter: none; }
+
+.store-category { display: grid; gap: 12px; min-width: 0; margin-top: 12px; }
+.store-category + .store-category { margin-top: 24px; }
+.store-category > header, .store-category h3 { display:flex; align-items:center; gap:8px; }
+.store-category > header { justify-content:space-between; }
+.store-category h3 { margin:0; font-size:14px; font-weight:600; }
+
+.store-card-open strong { margin-top: 9px; }
+.store-card .store-owned {
+  position:absolute; inset:-1px; border-radius:inherit; pointer-events:none;
+  z-index:2; display:grid; place-items:center; color:white; background:rgb(0 0 0 / 58%);
+}
+.store-card:has(:focus-visible) .store-owned { background:rgb(0 0 0 / 40%); }

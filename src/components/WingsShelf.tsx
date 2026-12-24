@@ -33,7 +33,7 @@ export function WingsShelf({ mode, client, category = "wings", accountId, motion
   const catalog = useMemo(() => {
     const data = panel.value;
     if (!data) return undefined;
-    const slot = category === "buddies" ? "buddy" : category === "hats" ? "hat" : category === "back" ? "back" : undefined;
+    const slot = category === "auras" ? "aura" : category === "buddies" ? "buddy" : category === "hats" ? "hat" : category === "back" ? "back" : undefined;
     return { ...data, equipped: optimistic === undefined ? data.equipped : optimistic, items: data.items.filter(item => item.slot === slot) };
   }, [panel.value, category, optimistic]);
   const [selected, setSelected] = useState<string | null>();
@@ -67,7 +67,7 @@ export function WingsShelf({ mode, client, category = "wings", accountId, motion
   }
 
   const item = catalog?.items.find(offer => detailOnly ? offer.id === initialId : offer.revision === (selected === undefined ? initialSelection : selected));
-  const labels = category === "wings" && item?.defaults.sparkle
+  const labels = item?.id === "waffle-flurry" ? { left:"Toasted crust", right:"Highlights" } : category === "wings" && item?.defaults.sparkle
     ? { left: "Left wing", right: "Right wing", trim: "Gold clasp", sparkle: "Sparkles" }
     : item?.id === "waffle-hat"
     ? { left: "Golden waffle", right: "Toasted crust", trim: "Maple syrup", rightOuter: "Butter" }
@@ -99,7 +99,7 @@ export function WingsShelf({ mode, client, category = "wings", accountId, motion
   const equipped = catalog?.equipped;
   const wearing = !!item && equipped?.id === item.id && equipped?.revision === item.revision;
   const finish = item ? draft ?? (wearing ? equipped.colors : item.configured) ?? item.defaults : undefined;
-  const dirty = !!finish && wearing && tintKeys.some(key => finish[key] !== equipped?.colors[key]);
+  const dirty = !!finish && wearing && (tintKeys.some(key => finish[key] !== equipped?.colors[key]) || JSON.stringify(finish.aura) !== JSON.stringify(equipped?.colors.aura));
 
   function claim(offer: WingOffer) {
     void change(async () => {
@@ -164,13 +164,26 @@ export function WingsShelf({ mode, client, category = "wings", accountId, motion
           }}
             onPreview={color => setPreview(current => color ? { key, color } : current?.key === key ? undefined : current)}/>
         </div>)}
-        <button type="button" className="wing-reset" onClick={() => setDraft(item.defaults)}>Restore default colors</button>
+        {finish.aura && <div className="aura-controls">
+          {([
+            ["density","Density",10,100],["size",item.id === "snow-aura" ? "Flake size" : "Waffle size",50,150],
+            ["spread","Spread",50,150],["opacity","Opacity",10,100],["speed","Fall speed",50,200],
+            ["sway",item.id === "snow-aura" ? "Sway" : "Drift and crumbs",0,200],
+          ] as const).map(([key,label,min,max]) => {
+            const value = finish.aura![key];
+            return <label key={key}>{label}<output>{key === "speed" ? value/100 + "×" : value + "%"}</output>
+              <input type="range" min={min} max={max} step={5} value={value} aria-label={label}
+                onChange={e=>setDraft({...finish,aura:{...finish.aura!,[key]:e.currentTarget.valueAsNumber}})}/>
+            </label>;
+          })}
+        </div>}
+        <button type="button" className="wing-reset" onClick={() => setDraft(item.defaults)}>{finish.aura ? "Restore defaults" : "Restore default colors"}</button>
       </fieldset>
       {shop ? <button className={item.owned ? "locker-equip wing-open-locker" : "locker-equip"} disabled={pending || !accountId} onClick={() => item.owned ? onOpenLocker(item.id) : claim(item)}>
         {item.owned ? <><span>In Locker</span><ArrowRight size={16} aria-hidden="true" /></> : !accountId ? "Sign in to add" : pending ? "Adding…" : "Add to Locker"}
       </button> : <div className="wing-actions">
           <button className="locker-equip" disabled={pending || (wearing && !dirty)} onClick={() => equip({ id: item.id, revision: item.revision, colors: finish })}>
-            {pending ? "Saving…" : wearing ? dirty ? "Save colors" : "Equipped" : "Equip"}
+            {pending ? "Saving…" : wearing ? dirty ? (finish.aura ? "Save settings" : "Save colors") : "Equipped" : "Equip"}
           </button>
           {wearing && <button className="locker-equip" disabled={pending} onClick={() => equip({ id: null })}>Unequip</button>}
         </div>}
@@ -201,7 +214,7 @@ export function WingsShelf({ mode, client, category = "wings", accountId, motion
               </div>
           </article>;
         })}
-      </div> : <div className="locker-inline-state">{shop ? "No " + label + " are available for this build." : hats ? "Hats you add from Shop appear here." : category === "back" ? "Back cosmetics you add from Shop appear here." : category === "buddies" ? "Buddies you add from Shop appear here." : "Wings you add from Shop appear here."}</div>}
+      </div> : <div className="locker-inline-state">{shop ? "No " + label + " are available for this build." : hats ? "Hats you add from Shop appear here." : category === "back" ? "Back cosmetics you add from Shop appear here." : category === "auras" ? "Auras you add from Shop appear here." : category === "buddies" ? "Buddies you add from Shop appear here." : "Wings you add from Shop appear here."}</div>}
     </section>}
     {client && !shop ? <ClientInspection
       selection={item?.revision}
@@ -209,8 +222,8 @@ export function WingsShelf({ mode, client, category = "wings", accountId, motion
       close={() => { setSelected(null); setPreview(undefined); }}
       player={{
         skinUuid: accountId, motion, model: item && colors ? { item, colors } : undefined,
-        front: !item || item.slot === "hat" || item.slot === "buddy",
-        focus: !item || item.slot === "buddy" ? "body" : item.slot === "hat" ? "head" : "back",
+        front: !item || item.slot === "hat" || item.slot === "aura" || item.slot === "buddy",
+        focus: !item || item.slot === "aura" || item.slot === "buddy" ? "body" : item.slot === "hat" ? "head" : "back",
       }}>
       {details}
     </ClientInspection> : !item ? skinPreview : colors && <aside className="locker-detail wing-detail" aria-label={item.name + " preview"}>

@@ -21,6 +21,7 @@ export type PlayerPreviewProps = {
   animation?: CapeAnimation | null;
   model?: Gear;
   additional?: Gear;
+  fourth?: Gear;
   third?: Gear;
 };
 
@@ -39,6 +40,7 @@ function PlayerCanvas(props: PlayerPreviewProps) {
     motion = true,
     model,
     additional,
+    fourth,
     third,
     texture,
     animation,
@@ -183,6 +185,7 @@ function PlayerCanvas(props: PlayerPreviewProps) {
     if (selected.model) gear.push({ kind: "model", ...selected.model });
     if (selected.additional) gear.push({ kind: "model", ...selected.additional });
     if (selected.third) gear.push({ kind: "model", ...selected.third });
+    if (selected.fourth) gear.push({ kind: "model", ...selected.fourth });
     if (selected.texture) gear.push({ kind: "cloak", texture: selected.texture, animation: selected.animation });
     setAssetState("loading");
     viewer.setVisible(true);
@@ -191,6 +194,7 @@ function PlayerCanvas(props: PlayerPreviewProps) {
       .then(() => {
         if (!live) return;
         if (current.current.model) viewer.setColors(0, current.current.model.colors);
+        if (current.current.fourth) viewer.setColors(3, current.current.fourth.colors);
         if (current.current.third) viewer.setColors(2, current.current.third.colors);
         if (current.current.additional) viewer.setColors(1, current.current.additional.colors);
         setAssetState("ready");
@@ -206,6 +210,7 @@ function PlayerCanvas(props: PlayerPreviewProps) {
   }, [
     model?.item.id,
     model?.item.revision,
+    fourth?.item.id, fourth?.item.revision,
     third?.item.id,
     third?.item.revision,
     additional?.item.id,
@@ -224,9 +229,10 @@ function PlayerCanvas(props: PlayerPreviewProps) {
   ]);
   useEffect(() => {
     if (model) target.current?.setColors(0, model.colors);
+    if (fourth) target.current?.setColors(3, fourth.colors);
     if (third) target.current?.setColors(2, third.colors);
     if (additional) target.current?.setColors(1, additional.colors);
-  }, [model?.colors, additional?.colors, third?.colors]);
+  }, [model?.colors, additional?.colors, third?.colors, fourth?.colors]);
 
   useEffect(() => {
     const still = outgoing.current, live = canvas.current;
@@ -261,7 +267,7 @@ function PlayerCanvas(props: PlayerPreviewProps) {
       ? "Live hat preview"
       : model.item.slot === "back"
         ? "Live back cosmetic preview"
-        : model.item.slot === "buddy" ? "Live shoulder buddy preview" : "Live wing preview"
+        : model.item.slot === "aura" ? "Live aura preview" : model.item.slot === "buddy" ? "Live shoulder buddy preview" : "Live wing preview"
     : "Drag to rotate, scroll to zoom";
   const character = <canvas
     ref={canvas}

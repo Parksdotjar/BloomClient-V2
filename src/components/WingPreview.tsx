@@ -21,6 +21,7 @@ export function WingPreview(props: WornPreviewProps) {
   const { item, colors, motion, accountId, skinTexture, variant, additional, front, capeTexture, capeAnimation } =
     props;
   const gear = useMemo(() => ({ item, colors }), [item, colors]);
+  if (props.cosmeticOnly && item.slot === "aura") return <div className="wing-preview wing-card-preview"><img src={wingThumbnail(item)} alt={item.name} /></div>;
   if (props.cosmeticOnly)
     return (
       <Suspense
@@ -41,8 +42,8 @@ export function WingPreview(props: WornPreviewProps) {
       skinUuid={accountId}
       skinTexture={skinTexture}
       variant={variant}
-      front={front ?? (item.slot === "hat" || item.slot === "buddy")}
-      focus={front || item.slot === "buddy" ? "body" : item.slot === "hat" ? "head" : "back"}
+      front={front ?? (item.slot === "hat" || item.slot === "aura" || item.slot === "buddy")}
+      focus={front || item.slot === "aura" || item.slot === "buddy" ? "body" : item.slot === "hat" ? "head" : "back"}
       texture={capeTexture}
       animation={capeAnimation}
     />

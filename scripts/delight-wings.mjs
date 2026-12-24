@@ -38,14 +38,20 @@ export function readWing(bytes) {
   const wing = JSON.parse(strFromU8(files['wing.json']));
   need(wing.format === 1 && typeof wing.id === 'string' && id.test(wing.id), 'Unsupported wing format or ID.');
   need(typeof wing.name === 'string' && !!wing.name.trim() && wing.name.length <= 120, 'Invalid wing name.');
-  need(wing.slot === undefined || wing.slot === 'hat' || wing.slot === 'back' || wing.slot === 'buddy', 'Invalid cosmetic slot.');
+  need(wing.slot === undefined || wing.slot === 'hat' || wing.slot === 'back' || wing.slot === 'buddy' || wing.slot === 'aura', 'Invalid cosmetic slot.');
   const sparkles = wing.slot === undefined && wing.defaults?.sparkle !== undefined;
-  const palette = sparkles ? [...tints, 'sparkle'] : wing.slot === 'back' ? [...tints, 'rightOuter', 'plunger'] : wing.slot === 'hat' ? [...tints, 'rightOuter'] : tints;
-  need(Object.keys(wing.defaults ?? {}).length === palette.length && palette.every(tint => /^#[a-fA-F0-9]{6}$/.test(wing.defaults[tint])), 'Invalid wing color controls.');
+  const aura = wing.slot === 'aura';
+  const palette = aura ? ['left','right'] : sparkles ? [...tints, 'sparkle'] : wing.slot === 'back' ? [...tints, 'rightOuter', 'plunger'] : wing.slot === 'hat' ? [...tints, 'rightOuter'] : tints;
+  need(Object.keys(wing.defaults ?? {}).length === palette.length + Number(aura) && palette.every(tint => /^#[a-fA-F0-9]{6}$/.test(wing.defaults[tint])), 'Invalid wing color controls.');
   need(Number.isInteger(wing.duration) && wing.duration >= 1 && wing.duration <= 10000, 'Invalid flap duration.');
   need(Array.isArray(wing.frames) && wing.frames.length >= 2 && wing.frames.length <= 800, 'Invalid flap frames.');
   const matrixCount = wing.frames[0].matrices?.length;
-  need(matrixCount >= 1 && matrixCount <= 34, 'Invalid flap matrix count.');
+  need(matrixCount >= 1 && matrixCount <= (aura ? 56 : 34), 'Invalid flap matrix count.');
+  if (aura) {
+    need(wing.aura?.length === matrixCount && wing.aura.every(v => Array.isArray(v) && v.length === 3 && v.every(finite) && v[2] >= 0 && v[2] < 1), 'Invalid aura anchors.');
+    need(['density','size','spread','opacity','speed','sway'].every(k => wing.defaults.aura?.[k] === 100), 'Invalid aura defaults.');
+    need(wing.batches.every(b => finite(b.mix) && b.mix >= 0 && b.mix <= 1), 'Invalid aura shading.');
+  }
   let previous = -1;
   for (const { time, matrices } of wing.frames) {
     need(Number.isInteger(time) && time > previous && matrices.length === matrixCount &&

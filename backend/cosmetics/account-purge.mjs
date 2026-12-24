@@ -18,7 +18,7 @@ export function purgeCosmetics(store,{website,players}) {
         if (db.prepare('SELECT 1 FROM capes WHERE current_revision=?').get(id)) owned.add(cape_id);
       }
       db.prepare('UPDATE partner_review_events SET reviewer_id=NULL WHERE reviewer_id IN (?,?)').run(compact,player);
-      for (const table of ['sessions','players','wing_equipment','wing_colors','wing_claims','hat_equipment','hat_colors','hat_claims']) {
+      for (const table of ['sessions','players','wing_equipment','wing_colors','wing_claims','hat_equipment','hat_colors','hat_claims','aura_equipment','aura_colors','aura_claims']) {
         db.prepare('DELETE FROM '+table+' WHERE uuid=?').run(compact);
       }
       db.prepare('DELETE FROM minecraft_proofs WHERE profile_id=?').run(compact);

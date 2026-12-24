@@ -59,6 +59,7 @@ export class SqliteCosmeticsStore {
       CREATE TABLE IF NOT EXISTS cape_migrations(id TEXT PRIMARY KEY);`);
     this.wings = new WingStorage(this.db, work => this.transaction(work));
     this.hats = new WingStorage(this.db, work => this.transaction(work), 'hats');
+    this.auras = new WingStorage(this.db, work => this.transaction(work), 'auras');
     this.buddies = new WingStorage(this.db, work => this.transaction(work), 'buddies');
     this.partnerPages = new PartnerPages(this);
     this.transaction(() => {

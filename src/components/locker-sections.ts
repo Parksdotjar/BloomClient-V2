@@ -1,5 +1,5 @@
 import {
-  StarIcon, BackpackIcon, BaseballCapIcon, FeatherIcon, FlagIcon, PersonArmsSpreadIcon,
+  MagicWandIcon, StarIcon, BackpackIcon, BaseballCapIcon, FeatherIcon, FlagIcon, PersonArmsSpreadIcon,
   StackIcon, StorefrontIcon, TShirtIcon, UsersIcon,
 } from "../launcher-icons";
 
@@ -9,6 +9,7 @@ export const shopCategories = [
   { label: "Back", icon: BackpackIcon },
   { label: "Hats", icon: BaseballCapIcon },
   { label: "Buddies", icon: StarIcon },
+  { label: "Auras", icon: MagicWandIcon },
 ] as const;
 
 export type ShopCategory = typeof shopCategories[number]["label"];

@@ -1,20 +1,23 @@
 import { strFromU8, unzipSync } from "fflate";
 import { invoke } from "./invoke";
 
-export type CosmeticCategory = "wings" | "hats" | "back" | "buddies";
+export type CosmeticCategory = "wings" | "hats" | "back" | "buddies" | "auras";
 export type Tint = "left" | "right" | "trim" | "rightOuter" | "plunger" | "sparkle";
-export type WingColors = Record<"left" | "right" | "trim", string> & Partial<Record<"rightOuter" | "plunger" | "sparkle", string>>;
-export type WingRevision = { id: string; revision: string; name: string; defaults: WingColors; previewRevision?: string; slot?: "hat" | "back" | "buddy" };
+export type AuraSettings = Record<"density" | "size" | "spread" | "opacity" | "speed" | "sway", number>;
+export type WingColors = {aura?: AuraSettings} & Record<"left" | "right", string> & Partial<Record<"trim" | "rightOuter" | "plunger" | "sparkle", string>>;
+export type WingRevision = { id: string; revision: string; name: string; defaults: WingColors; previewRevision?: string; slot?: "hat" | "back" | "buddy" | "aura" };
 export type WingOffer = WingRevision & { owned: boolean; configured?: WingColors | null };
 export type EquippedWing = Pick<WingRevision, "id" | "revision"> & { colors: WingColors };
 export type WingCatalog = { items: WingOffer[]; equipped?: EquippedWing | null; localPreview?: boolean };
-export type WingBatch = { matrix: number; texture: string; tint: Tint | "fixed"; color?: string; shineRow?: number; vertices: number[] };
+export type WingBatch = { mix?: number; matrix: number; texture: string; tint: Tint | "fixed"; color?: string; shineRow?: number; vertices: number[] };
 export type WingRuntime = {
-  id: string; duration: number; slot?: "hat" | "back" | "buddy";
+  id: string; duration: number; slot?: "hat" | "back" | "buddy" | "aura";
+  aura?: [number,number,number][];
   frames: { time: number; matrices: number[][] }[];
   batches: WingBatch[];
 };
 export const cosmeticColorLabels = {
+  auras: { left: "Snowflakes", right: "Secondary" },
   buddies: { left: "Scarf", right: "Wool", trim: "Feet" },
   back: { left: "Needle tip", right: "Nozzle", trim: "Casing", rightOuter: "Liquid", plunger: "Plunger" },
   wings: { left: "Left wing", right: "Right wing", trim: "Metal trim" },

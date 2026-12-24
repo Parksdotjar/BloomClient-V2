@@ -203,6 +203,33 @@ async function run() {
   await call("PUT", "admin/studio/wings", "local-owner-player", wing, 403);
   await call("POST", "admin/studio/session", null, { password: "test-invalid-passphrase" }, 401);
   const { token } = await call("POST", "admin/studio/session", null, { password }, 201);
+  if (process.argv.includes("--auras")) {
+    const effects = entries.filter(e => e.slot === "aura");
+    assert.deepEqual(effects.map(e=>e.id).sort(), ["snow-aura","waffle-flurry"]);
+    for (const aura of effects) {
+      const { id, revision, defaults } = aura;
+      const ref = {id,revision}, player = "local-preview-player";
+      await call("PUT", "admin/studio/auras", token, aura);
+      await call("POST", "auras/claim", player, ref, 404);
+      await call("POST", "admin/studio/auras/publish", token, ref);
+      await call("PUT", "auras/equipped", player, {...ref,colors:defaults}, 403);
+      await call("POST", "auras/claim", player, ref);
+      for (const density of [-1,101,72,"100"]) {
+        await call("PUT","auras/equipped",player,{...ref,colors:{...defaults,aura:{...defaults.aura,density}}},400);
+      }
+      const custom={...defaults,left:"#aabbcc",aura:{...defaults.aura,speed:125,density:70}};
+      await call("PUT","auras/equipped",player,{...ref,colors:custom});
+      assert.deepEqual((await call("GET","auras/equipped?uuids="+previewPlayer+","+other)).items,[{uuid:previewPlayer,...ref,colors:custom}]);
+      assert.equal((await call("GET","auras/locker","local-other-player")).equipped,null);
+      await call("PUT","auras/equipped",player,{id:null});
+      const locker=await call("GET","auras/locker",player);
+      assert.equal(locker.equipped,null);
+      assert.deepEqual(locker.items.find(e=>e.id===id).configured,custom);
+    }
+    await call("DELETE", "admin/studio/session", token);
+    console.log("Aura ownership, settings, public visibility and removal passed.");
+    return;
+  }
   await call("PUT", "admin/studio/wings", token, wing);
   await call("PUT", "admin/studio/wings", token, { ...wing, name: "Conflicting name" }, 409);
   await call("POST", "wings/claim", "local-preview-player", key, 404);

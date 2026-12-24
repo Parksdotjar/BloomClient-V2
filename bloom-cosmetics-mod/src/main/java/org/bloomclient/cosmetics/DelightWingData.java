@@ -21,7 +21,10 @@ final class DelightWingData {
     private static final int MIB = 1024 * 1024;
     private static final Gson JSON = new Gson();
 
-    record Colors(String left, String right, String trim, String rightOuter, String plunger, String sparkle) {
+    record Colors(String left, String right, String trim, String rightOuter, String plunger, String sparkle, AuraMotion.Settings aura) {
+        Colors(String left, String right, String trim, String rightOuter, String plunger, String sparkle) {
+            this(left,right,trim,rightOuter,plunger,sparkle,null);
+        }
         Colors(String left, String right, String trim, String rightOuter, String plunger) {
             this(left, right, trim, rightOuter, plunger, null);
         }
@@ -30,8 +33,14 @@ final class DelightWingData {
             if (hex == null || hex.length() != 7 || hex.charAt(0) != '#') throw new IllegalArgumentException("Invalid wing color");
             return Integer.parseUnsignedInt(hex, 1, 7, 16);
         }
-        void validate(boolean hat) {
-            parse(left); parse(right); parse(trim);
+        void validate(boolean hat) { validate(hat,false); }
+        void validate(boolean hat, boolean effect) {
+            parse(left); parse(right);
+            if (effect) {
+                if (aura == null || !aura.valid()) throw new IllegalArgumentException("Invalid aura settings");
+                return;
+            }
+            parse(trim);
             if (hat) parse(rightOuter);
         }
         int forTint(String tint) {
@@ -51,7 +60,7 @@ final class DelightWingData {
     }
     record Catalog(int format, List<Item> entries) {}
     record Frame(int time, float[][] matrices) {}
-    record Batch(int matrix, String texture, String tint, String color, Integer shineRow, float[] vertices, float bounce, boolean fullBright) {
+    record Batch(int matrix, String texture, String tint, String color, Integer shineRow, float[] vertices, float bounce, boolean fullBright, float mix) {
         int packedLight(int sceneLight) { return fullBright ? 0x00f000f0 : sceneLight; }
 
         private static double brightness(int rgb) {
@@ -75,7 +84,7 @@ final class DelightWingData {
         }
         int rgb(Colors selected) { return "fixed".equals(tint) ? Colors.parse(color) : selected.forTint(tint); }
     }
-    record Model(int format, String id, String slot, Colors defaults, int duration, List<Frame> frames, List<Batch> batches, MochiMotion.Rig mochi) {
+    record Model(int format, String id, String slot, Colors defaults, int duration, List<Frame> frames, List<Batch> batches, MochiMotion.Rig mochi, float[][] aura) {
         Matrix4f[] pose(long timeMs) {
             int time = (int) Math.floorMod(timeMs, duration);
             int lo = 0, hi = frames.size() - 1;
@@ -104,8 +113,8 @@ final class DelightWingData {
         for (Item item : catalog.entries) {
             if (!item.id.matches("[a-z0-9][a-z0-9_-]{0,63}") || !item.revision.matches("[0-9a-f]{64}") ||
                 byRevision.putIfAbsent(item.revision, item) != null) throw new IOException("Invalid Wing entry");
-            if (item.slot != null && !item.hat() && !"back".equals(item.slot) && !"buddy".equals(item.slot)) throw new IOException("Invalid cosmetic slot");
-            item.defaults.validate(item.hat());
+            if (item.slot != null && !item.hat() && !"back".equals(item.slot) && !"buddy".equals(item.slot) && !"aura".equals(item.slot)) throw new IOException("Invalid cosmetic slot");
+            item.defaults.validate(item.hat(), "aura".equals(item.slot));
             if (item.defaults.sparkle != null) {
                 if (item.slot != null) throw new IOException("Sparkle colors are for wings only");
                 Colors.parse(item.defaults.sparkle);
@@ -138,7 +147,17 @@ final class DelightWingData {
             model.frames.getLast().time != model.duration || model.batches.size() > 300)
             throw new IOException("Invalid wing runtime data");
         int count = model.frames.getFirst().matrices.length;
-        if (count < 1 || count > 34) throw new IOException("Invalid wing matrix count");
+        boolean effect = "aura".equals(item.slot);
+        if (effect != (model.aura != null)) throw new IOException("Invalid aura slot");
+        if (effect) {
+            if (model.aura.length != count) throw new IOException("Invalid aura anchors");
+            for (var a : model.aura)
+                if (a.length != 3 || !bounded(a) || a[2]<0 || a[2]>=1) throw new IOException("Invalid aura origin");
+            for (var b : model.batches)
+                if (!Float.isFinite(b.mix) || b.mix<0 || b.mix>1 || !"texture-0.png".equals(b.texture))
+                    throw new IOException("Invalid aura material");
+        }
+        if (count < 1 || count > (effect ? 56 : 34)) throw new IOException("Invalid wing matrix count");
         if (model.mochi != null) model.mochi.validate(model.id, model.slot, count);
         int previous = -1;
         for (Frame frame : model.frames) {

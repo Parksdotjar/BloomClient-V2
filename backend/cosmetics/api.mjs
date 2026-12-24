@@ -206,7 +206,7 @@ export function createCosmeticsApi({ store, owners = [], verifyJoin = verifyMine
       } catch(e) { json(response,e.status||503,{error:e.status?e.message:'Partner workspace unavailable'}); }
       return true;
     }
-    if (!/^\/v1\/(capes(?:\/|$)|(?:wings|hats|buddies)(?:\/|$)|cosmetics(?:\/|$)|admin\/(?:capes|studio)(?:\/|$))/.test(pathname)) return false;
+    if (!/^\/v1\/(capes(?:\/|$)|(?:wings|hats|buddies|auras)(?:\/|$)|cosmetics(?:\/|$)|admin\/(?:capes|studio)(?:\/|$))/.test(pathname)) return false;
     try {
       if (!enabled) throw new ApiError(503,'cosmetics_not_configured');
       const method = request.method;
@@ -248,7 +248,7 @@ export function createCosmeticsApi({ store, owners = [], verifyJoin = verifyMine
         const token = bearer(request);
         if (!/^bst_[\w-]{43}$/.test(token)) throw new ApiError(401,'studio_session_required');
         studioSessions.delete(hash(token)); json(response,200,{ok:true});
-      } else if (/^\/v1\/(?:wings\/|hats\/|buddies\/|admin\/studio\/(?:wings|hats|buddies)(?:\/|$))/.test(pathname)) {
+      } else if (/^\/v1\/(?:wings\/|hats\/|buddies\/|auras\/|admin\/studio\/(?:wings|hats|buddies|auras)(?:\/|$))/.test(pathname)) {
         await wingRequest(pathname,method,{store,request,url,json,response,owner:wingOwner,identity,readBody,limit});
       } else if (/^\/v1\/capes\/assets\/[^/]+$/.test(pathname) && method === 'GET' && store.leasedAsset) {
         const bytes = await store.leasedAsset(pathname.split('/')[4]);

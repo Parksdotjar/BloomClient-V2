@@ -6,6 +6,7 @@ export type Surface = {
   texture: TexImageSource;
   layer: "opaque" | "cutout" | "outer";
   doubleSided?: boolean;
+  opacity?: number;
   packed?: boolean;
   tint?: Float32Array;
   uvTransform?: Float32Array;
@@ -32,6 +33,7 @@ precision highp float;
 uniform sampler2D artwork;
 uniform vec3 tint, light;
 uniform vec2 intensity;
+uniform float opacity;
 uniform int pass, packedColor;
 in vec2 pixel;
 in vec3 normal;
@@ -40,6 +42,7 @@ vec3 linearize(vec3 x){return mix(x / 12.92, pow((x + .055) / 1.055,vec3(2.4)),g
 vec3 encode(vec3 x){return mix(12.92*x,1.055*pow(x,vec3(1./2.4))-.055,greaterThan(x,vec3(.0031308)));}
 void main(){
   vec4 texel=texture(artwork,pixel);
+  if(pass==4){if(texel.a<.1) discard; color=vec4(texel.rgb*tint,texel.a*opacity); return;}
   if(pass==1 && texel.a<(packedColor==1?.1:.5)) discard;
   if(pass==2 && texel.a<.999) discard;
   if(pass==3 && (texel.a<=0. || texel.a>=.999)) discard;
@@ -110,6 +113,7 @@ export function createGpu(gl: WebGL2RenderingContext) {
     light = at("light");
   const intensity = at("intensity"),
     pass = at("pass"),
+    opacity = at("opacity"),
     packed = at("packedColor");
   const buffers = new Map<Float32Array, BufferSet>(),
     textures = new Map<TexImageSource, Texture>();
@@ -248,6 +252,7 @@ export function createGpu(gl: WebGL2RenderingContext) {
     if (last?.matrix !== mesh.matrix) gl.uniformMatrix4fv(model, false, mesh.matrix);
     if (!last || last.uvTransform !== mesh.uvTransform) gl.uniform4fv(atlas, mesh.uvTransform ?? full);
     if (!last || last.tint !== mesh.tint) gl.uniform3fv(tint, mesh.tint ?? white);
+    if (kind === 4) gl.uniform1f(opacity, mesh.opacity ?? 1);
     if (!last || previousPass !== kind) gl.uniform1i(pass, kind);
     if (!last || last.packed !== mesh.packed) gl.uniform1i(packed, mesh.packed ? 1 : 0);
     previous = d;
@@ -277,8 +282,16 @@ export function createGpu(gl: WebGL2RenderingContext) {
     gl.uniform2f(intensity, ambient, directional);
     // Depth-writing passes establish visibility before translucent pixels are composited.
     for (const d of draws)
-      if (d.mesh.visible !== false)
+      if (d.mesh.visible !== false && d.mesh.opacity === undefined)
         drawPart(d, d.mesh.layer === "opaque" ? 0 : d.mesh.layer === "cutout" ? 1 : 2, 0, d.buffers.count);
+    if (draws.some(d => d.mesh.opacity !== undefined)) {
+      gl.depthMask(false);
+      gl.enable(gl.BLEND);
+      for (const d of draws) if (d.mesh.opacity !== undefined && d.mesh.visible !== false)
+        drawPart(d, 4, 0, d.buffers.count);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
     if (blended.length) {
       for (const t of blended) {
         const m = t.draw.mesh.matrix;
