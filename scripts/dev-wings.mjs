@@ -28,7 +28,7 @@ export async function startLocalWings(root, viteHttpServer) {
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://" + host);
     await attachSession(request);
-    if (!/^\/v1\/(wings|hats|buddies)\//.test(url.pathname) || !(await api.handle(request, response, url.pathname, url))) {
+    if (!/^\/v1\/(wings|hats|buddies|auras)\//.test(url.pathname) || !(await api.handle(request, response, url.pathname, url))) {
       response.writeHead(404).end();
     }
   });
@@ -43,8 +43,8 @@ export async function startLocalWings(root, viteHttpServer) {
   } catch (error) {
     store.close();
     if (error.code !== "EADDRINUSE") throw error;
-    for (const category of ["wings", "hats", "buddies"]) {
-      const expected = entries.filter(entry => (entry.slot === "hat" ? "hats" : entry.slot === "buddy" ? "buddies" : "wings") === category);
+    for (const category of ["wings", "hats", "buddies", "auras"]) {
+      const expected = entries.filter(entry => (entry.slot === "hat" ? "hats" : entry.slot === "aura" ? "auras" : entry.slot === "buddy" ? "buddies" : "wings") === category);
       if (!expected.length) continue;
       const response = await fetch(`http://${host}:${port}/v1/${category}/shop`, { signal: AbortSignal.timeout(2000) });
       const catalog = response.ok ? await response.json() : null;
@@ -61,9 +61,9 @@ export async function startLocalWings(root, viteHttpServer) {
     server.closeAllConnections();
   });
   try {
-    for (const category of ["wings", "hats", "buddies"]) {
+    for (const category of ["wings", "hats", "buddies", "auras"]) {
       const collection = store[category];
-      const offers = entries.filter(entry => (entry.slot === "hat" ? "hats" : entry.slot === "buddy" ? "buddies" : "wings") === category);
+      const offers = entries.filter(entry => (entry.slot === "hat" ? "hats" : entry.slot === "aura" ? "auras" : entry.slot === "buddy" ? "buddies" : "wings") === category);
       if (!offers.length) continue;
       const previous = collection.equipped(player);
       const preview = offers.find(entry => entry.id === previous?.id) ?? offers[0];

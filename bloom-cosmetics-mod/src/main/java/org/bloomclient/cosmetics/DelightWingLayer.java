@@ -48,6 +48,7 @@ final class DelightWingLayer extends FeatureRenderer<PlayerEntityRenderState, Pl
                 helper.register(new DelightWingLayer(player, DelightWings.get()));
                 helper.register(new DelightWingLayer(player, DelightWings.hats()));
                 helper.register(new DelightWingLayer(player, DelightWings.buddies()));
+                helper.register(new DelightWingLayer(player, DelightWings.auras()));
             }
         });
     }
@@ -59,6 +60,23 @@ final class DelightWingLayer extends FeatureRenderer<PlayerEntityRenderState, Pl
         matrices.push();
         try {
             getContextModel().getRootPart().applyTransform(matrices);
+            if (source == DelightWings.auras()) {
+                matrices.scale(.0625f, -.0625f, -.0625f);
+                matrices.translate(0, -5, -2);
+                var texture = asset.textures().get("texture-0.png");
+                if (texture == null) return;
+                var frame = AuraMotion.frame(asset.model(), asset.colors(), System.nanoTime()/1_000_000L, auraFacing(state.id));
+                queue.submitCustom(matrices, RenderLayers.entityTranslucent(texture), (entry, consumer) -> {
+                    for (var batch : asset.model().batches()) {
+                        var transform = frame[batch.matrix()];
+                        if (transform == null) continue;
+                        int tint = AuraMotion.tint(asset.colors(), batch.mix());
+                        emit(batch.vertices(), transform, (point, normal, u, v) ->
+                            consumer.vertex(entry, point.x, point.y, point.z).color(tint).texture(u, v).overlay(OverlayTexture.DEFAULT_UV).light(0xf000f0).normal(entry, normal.x, normal.y, normal.z));
+                    }
+                });
+                return;
+            }
             (hat ? getContextModel().head : getContextModel().body).applyTransform(matrices);
             matrices.scale(.0625f, -.0625f, -.0625f);
             if (hat) matrices.translate(0, 7.375f, 0);
@@ -96,6 +114,7 @@ final class DelightWingLayer extends FeatureRenderer<PlayerEntityRenderState, Pl
                 helper.register(new DelightWingLayer(player, DelightWings.get()));
                 helper.register(new DelightWingLayer(player, DelightWings.hats()));
                 helper.register(new DelightWingLayer(player, DelightWings.buddies()));
+                helper.register(new DelightWingLayer(player, DelightWings.auras()));
             }
         });
     }
@@ -107,6 +126,23 @@ final class DelightWingLayer extends FeatureRenderer<PlayerEntityRenderState, Pl
         matrices.pushPose();
         try {
             getParentModel().root().translateAndRotate(matrices);
+            if (source == DelightWings.auras()) {
+                matrices.scale(.0625f, -.0625f, -.0625f);
+                matrices.translate(0, -5, -2);
+                var texture = asset.textures().get("texture-0.png");
+                if (texture == null) return;
+                var frame = AuraMotion.frame(asset.model(), asset.colors(), System.nanoTime()/1_000_000L, auraFacing(state.id));
+                queue.submitCustomGeometry(matrices, RenderTypes.entityTranslucent(texture), (entry, consumer) -> {
+                    for (var batch : asset.model().batches()) {
+                        var transform = frame[batch.matrix()];
+                        if (transform == null) continue;
+                        int tint = AuraMotion.tint(asset.colors(), batch.mix());
+                        emit(batch.vertices(), transform, (point, normal, u, v) ->
+                            consumer.addVertex(entry, point).setColor(tint).setUv(u, v).setOverlay(OverlayTexture.NO_OVERLAY).setLight(0xf000f0).setNormal(entry, normal));
+                    }
+                });
+                return;
+            }
             (hat ? getParentModel().head : getParentModel().body).translateAndRotate(matrices);
             matrices.scale(.0625f, -.0625f, -.0625f);
             if (hat) matrices.translate(0, 7.375f, 0);
@@ -213,6 +249,13 @@ final class DelightWingLayer extends FeatureRenderer<PlayerEntityRenderState, Pl
         /*if (client.world == null || !(client.world.getEntity(entityId) instanceof AbstractClientPlayerEntity player)) return null;
         *///?}
         if (player.isInvisible()) return null;
+        if (source == DelightWings.auras()) {
+            if (player == client.player && client.options.getPerspective().isFirstPerson()) return null;
+            if (client.player != null && player != client.player) {
+                double dx=player.getX()-client.player.getX(), dy=player.getY()-client.player.getY(), dz=player.getZ()-client.player.getZ();
+                if (dx*dx+dy*dy+dz*dz > 48*48) return null;
+            }
+        }
         if (hat) {
             var slot = net.minecraft.entity.EquipmentSlot.HEAD;
             var head = player.getEquippedStack(slot);
@@ -246,6 +289,20 @@ final class DelightWingLayer extends FeatureRenderer<PlayerEntityRenderState, Pl
         *///?}
         return motion.computeIfAbsent(player, ignored -> new HatBounce())
             .sample(age, player.getX(), player.getY(), player.getZ(), player.isOnGround(), yaw);
+    }
+
+    private static float auraFacing(int id) {
+        var client = MinecraftClient.getInstance();
+        //? if <26.1 {
+        if (!(client.world.getEntityById(id) instanceof AbstractClientPlayerEntity player)) return 0;
+        return client.gameRenderer.getCamera().getYaw() - player.bodyYaw + 180;
+        //?} elif <26.2 {
+        /*if (!(client.world.getEntity(id) instanceof AbstractClientPlayerEntity player)) return 0;
+        return client.gameRenderer.getMainCamera().yRot() - player.yBodyRot + 180;
+        *///?} else {
+        /*if (!(client.world.getEntity(id) instanceof AbstractClientPlayerEntity player)) return 0;
+        return client.gameRenderer.mainCamera().yRot() - player.yBodyRot + 180;
+        *///?}
     }
 
     private static Matrix4f displaced(Matrix4f shared, float weight, HatBounce.Motion motion) {

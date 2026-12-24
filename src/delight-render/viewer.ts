@@ -129,7 +129,9 @@ export function createDelightViewer(canvas: HTMLCanvasElement, options: Options 
         : framing === "studio"
           ? 43.82
           : Math.max(42.4, 11 / (Math.tan(fov / 2) * aspect) + 4);
-    const radius = baseRadius * view.zoom;
+    const auraRadius = selection.some(s => s.kind === "model" && s.item.slot === "aura")
+      ? Math.max(22, 16 / aspect) / Math.tan(fov / 2) + 7 : 0;
+    const radius = Math.max(baseRadius, auraRadius) * view.zoom;
     const blend = framing === "studio" ? 0 : Math.min(1, (1 - view.zoom) / 0.72);
     const point = anchors[focus];
     target[0] = point[0] * blend;
@@ -152,7 +154,7 @@ export function createDelightViewer(canvas: HTMLCanvasElement, options: Options 
     let animated = false;
     for (const item of wearables) {
       if (!item) continue;
-      const running = item.update(frame.cosmeticTime, rig.matrices, cosmeticMotion);
+      const running = item.update(frame.cosmeticTime, rig.matrices, cosmeticMotion, camera);
       if (cosmeticMotion && item.animated && running !== false) animated = true;
     }
     motion.setCosmeticAnimated(animated);
@@ -267,7 +269,7 @@ export function createDelightViewer(canvas: HTMLCanvasElement, options: Options 
         const item = wearables[i],
           colors = palettes[i];
         if (colors) item?.setColors?.(colors);
-        item?.update(motion.currentFrame().cosmeticTime, rig.matrices, cosmeticMotion);
+        item?.update(motion.currentFrame().cosmeticTime, rig.matrices, cosmeticMotion, camera);
       }
       select();
       motion.setCosmeticAnimated(cosmeticMotion && wearables.some((item) => item?.animated));

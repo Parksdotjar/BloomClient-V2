@@ -33,7 +33,7 @@ export const cloakLocker = resource("owned-cloaks", id => directory<{items: Lock
 export const cloakShop = resource("shop-cloaks", id => directory<{items: ShopCloak[]; featuredId?: string | null; offline?: boolean}>("/v1/capes/shop", id), data => Array.isArray(data?.items), 15_000);
 export const cloakEquipment = resource("equipped-cloak", id => directory<{capeId: string | null}>("/v1/cosmetics/me", id), data => data?.capeId === null || typeof data?.capeId === "string", 15_000);
 
-function models(category: "wings" | "hats" | "buddies", mode: "shop" | "locker") {
+function models(category: "wings" | "hats" | "buddies" | "auras", mode: "shop" | "locker") {
   return resource((category === "wings" ? "wings-v2" : category) + "-" + mode, async player => {
     const [assets, data] = await Promise.all([installedWings(), wingRequest<WingCatalog>("GET", mode, player === "public" ? undefined : player, undefined, category)]);
     const items = data.items.flatMap(item => {
@@ -56,6 +56,7 @@ function models(category: "wings" | "hats" | "buddies", mode: "shop" | "locker")
 }
 export const modelPages = {
   wings: { shop: models("wings", "shop"), locker: models("wings", "locker") },
+  auras: { shop: models("auras", "shop"), locker: models("auras", "locker") },
   buddies: { shop: models("buddies", "shop"), locker: models("buddies", "locker") },
   hats: { shop: models("hats", "shop"), locker: models("hats", "locker") },
 };

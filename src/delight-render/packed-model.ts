@@ -9,7 +9,7 @@ import {
 import { mat4, multiply } from "./math";
 import type { CosmeticMesh, CosmeticScene } from "./cosmetics";
 
-type Paint = Pick<WingBatch, "texture" | "tint" | "color" | "shineRow"> & { base: number; shade?: number };
+type Paint = Pick<WingBatch, "mix" | "texture" | "tint" | "color" | "shineRow"> & { base: number; shade?: number };
 type Group = { joint: number; palette: boolean; paint: number; geometry: CosmeticMesh["geometry"] };
 type Model = ReturnType<typeof prepare>;
 const models = new Map<string, Model>();
@@ -41,12 +41,13 @@ function prepare(model: WingRuntime, files: Record<string, Uint8Array>, defaults
     if (!bytes || !batch.vertices.length || batch.vertices.length % 32 !== 0)
       throw Error("Invalid cosmetic batch");
     sources[batch.texture] = bytes;
-    const key = [batch.texture, batch.tint, batch.color, batch.shineRow].join("/");
+    const key = [batch.texture, batch.tint, batch.color, batch.mix, batch.shineRow].join("/");
     let paint = keys.get(key);
     if (paint === undefined) {
       paint = paints.length;
       keys.set(key, paint);
       paints.push({
+        mix: batch.mix,
         texture: batch.texture,
         tint: batch.tint,
         color: batch.color,
@@ -113,6 +114,7 @@ function prepare(model: WingRuntime, files: Record<string, Uint8Array>, defaults
     parts.reduce((n, p) => n + p.geometry.indices.byteLength + p.geometry.vertices.byteLength, 0);
   const finalShineRow = paints.reduce((last, paint) => Math.max(last, paint.shineRow ?? -1), -1);
   return {
+    aura: model.aura,
     parts,
     paints,
     sources,
@@ -221,6 +223,12 @@ export async function loadPackedModel(
           const shine = delta === 0 ? 0.23 : delta === 1 ? 0.14 : delta === 2 ? 0.07 : 0;
           color = p.shade === undefined ? chosen : cosmeticShade(chosen, p.base, p.shade, shine);
         }
+        if (model.aura && p.mix !== undefined) {
+          const a = rgb(colors.left), b = rgb(colors.right);
+          color = 0;
+          for (let shift = 0; shift < 24; shift += 8)
+            color |= Math.round(((a >> shift) & 255) * (1-p.mix) + ((b >> shift) & 255) * p.mix) << shift;
+        }
         const r = color >> 16,
           g = (color >> 8) & 255,
           b = color & 255;
@@ -259,6 +267,7 @@ export async function loadPackedModel(
     recolor(-100);
     // Draft 3 seats this published tail at the waist, in torso-local coordinates.
     const lowerTail = item.id === "mochi-tail" && item.revision === "081c4bac3210f3bf13d81e3d258ae2b5af1ec4d8ba9cda5b033f08f54b2f0bde";
+    const facing = mat4();
     const anchor = item.slot === "hat" ? "hat" : "back";
     return {
       meshes,
@@ -268,7 +277,9 @@ export async function loadPackedModel(
         colors = next;
         dirty = true;
       },
-      update(elapsed, anchors, motion = true) {
+      update(elapsed, anchors, motion = true, camera) {
+        const settings = colors.aura;
+        if (settings) elapsed *= settings.speed / 100;
         const time = model.moving ? (motion ? elapsed % model.duration : Math.min(825, model.duration)) : 0;
         if (time !== jointTime) {
           const keys = model.keysAt;
@@ -285,7 +296,25 @@ export async function loadPackedModel(
           }
           jointTime = time;
         }
-        for (let j = 0; j < joints.length; j++) multiply(world[j], anchors[anchor], joints[j]);
+        if (model.aura && settings) {
+          // Retain the authored drift while spacing the particle origins independently.
+          if (camera) for (let x=0; x<3; x++) for (let y=0; y<3; y++)
+            facing[x*4+y] = camera[y*4+x];
+          const spread = settings.spread/100, drift = settings.sway/100;
+          for (let j=0; j<joints.length; j++) {
+            const [x,z] = model.aura[j], local=joints[j], out=world[j];
+            multiply(out, facing, local);
+            for(let k=0;k<12;k++) out[k] *= settings.size/100;
+            out[12] = x*spread + (local[12]-x)*drift;
+            out[13] = local[13]+19;
+            out[14] = z*spread + (local[14]-2-z)*drift;
+          }
+          for(let i=0;i<meshes.length;i++){
+            const j=model.parts[i].joint, local=joints[j];
+            meshes[i].opacity=settings.opacity/100;
+            meshes[i].visible=model.aura[j][2] < settings.density/100 && Math.hypot(local[0],local[1],local[2])>.011;
+          }
+        } else for (let j = 0; j < joints.length; j++) multiply(world[j], anchors[anchor], joints[j]);
         const shine = motion && model.hasShine ? Math.floor((elapsed % 5000) / 45) - 2 : -100;
         recolor(shine > model.finalShineRow + 2 ? -100 : shine);
         return motion && (model.moving || model.hasShine);

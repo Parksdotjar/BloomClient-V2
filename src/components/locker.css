@@ -377,8 +377,6 @@
 @container (max-width: 480px) {
   .desktop-locker .locker-model-product .wing-detail { grid-template-columns: minmax(0, 1fr); }
   .desktop-locker .locker-model-product .wing-preview { grid-row: auto; }
-  .desktop-locker .equipped-workspace { grid-template-columns: minmax(0, 1fr); }
-  .equipped-workspace .locker-detail { grid-row: 1; }
 }
 
 /* Fade only the painted surface so PNGs, model previews and footer controls stay crisp. */
@@ -399,4 +397,64 @@
 }
 .desktop-locker :is(.locker-detail > .locker-preview, .cloak-inspector-stage, .published-stage, .look-slot-art.filled) {
   background: var(--cosmetic-card);
+}
+
+.aura-controls { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(128px,100%),1fr)); gap:10px 16px; grid-column:1/-1; }
+.aura-controls label { display:grid; grid-template-columns:1fr auto; align-items:center; font-size:12px; }
+.aura-controls output { font-variant-numeric:tabular-nums; color:var(--muted); }
+.aura-controls input { grid-column:1/-1; width:100%; margin:4px 0; accent-color:var(--text); }
+.desktop-locker .wardrobe-gallery .wing-detail:has(.aura-controls) { gap:8px; }
+.desktop-locker .wardrobe-gallery .wing-detail:has(.aura-controls) > .locker-preview {
+  height:clamp(176px,calc(100dvh - 536px),370px);
+}
+.ch-locker .ch-inspection:has(.aura-controls) .ch-inspection-controls {
+  min-height:0; flex-shrink:1; overflow-y:auto; scrollbar-width:thin;
+}
+
+/* Keep the same equipment map in the launcher and Client, including empty slots. */
+.desktop-locker .locker-content.equipped-workspace {
+  --bank: min(28%, var(--slot-width, 260px));
+  grid-template-columns: var(--bank) minmax(0, 1fr) var(--bank);
+  grid-template-rows: auto 1fr auto 1fr auto;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(6px, 1.3vh, 16px) clamp(6px, 1.4cqw, 22px);
+}
+.desktop-locker:not(.ch-locker) .equipped-workspace { height: clamp(440px, 72vh, 760px); }
+.desktop-locker .equipped-workspace > .look-slots { display: contents; }
+.equipped-workspace .look-slot[data-slot="Hats"] { grid-area: 1 / 2; }
+.equipped-workspace .look-slot[data-slot="Buddies"] { grid-area: 2 / 1; align-self: end; }
+.equipped-workspace .look-slot[data-slot="Back"] { grid-area: 3 / 1; }
+.equipped-workspace .look-slot[data-slot="Wings"] { grid-area: 4 / 1; align-self: start; }
+.equipped-workspace .look-slot[data-slot="Cloaks"] { grid-area: 2 / 3; align-self: end; }
+.equipped-workspace .look-slot[data-slot="Minecraft capes"] { grid-area: 3 / 3; }
+.equipped-workspace .look-slot[data-slot="Auras"] { grid-area: 4 / 3; align-self: start; }
+.equipped-workspace .look-slot[data-slot="Skins"] { grid-area: 5 / 2; }
+.equipped-workspace .look-slot:is([data-slot="Hats"], [data-slot="Skins"]) {
+  justify-self: center;
+  width: min(100%, var(--slot-width, 260px));
+}
+.desktop-locker .equipped-workspace > .locker-detail {
+  grid-area: 2 / 2 / 5 / 3;
+  align-self: stretch;
+  position: relative;
+  top: auto;
+}
+.desktop-locker .equipped-workspace .locker-detail > .locker-preview,
+.desktop-locker .equipped-workspace .cape-preview canvas {
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 0;
+}
+.equipped-workspace .look-source-errors { grid-area: 6 / 1 / 7 / -1; }
+@container (max-width: 730px) {
+  .desktop-locker .equipped-workspace .look-slot {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    text-align: center;
+    padding: 6px;
+    gap: 4px;
+  }
+  .equipped-workspace .look-slot-copy { max-width: 100%; }
+  .equipped-workspace .look-slot-arrow { display: none; }
 }

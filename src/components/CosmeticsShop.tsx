@@ -62,7 +62,7 @@ function Store({ accountId, modelAccountId, motion, onAdded, onOpenLocker, onNot
   const restorePosition = useRef<(() => void) | undefined>(undefined);
   const nextFocus = useRef<string | undefined>(undefined);
   const { pages, errors, busy, refresh, markOwned } = useShopCatalog(accountId, modelAccountId);
-  const items = useMemo(() => [...(pages.cloaks?.items ?? []), ...(pages.wings?.items ?? []), ...(pages.hats?.items ?? []), ...(pages.buddies?.items ?? [])], [pages]);
+  const items = useMemo(() => [...(pages.cloaks?.items ?? []), ...(pages.wings?.items ?? []), ...(pages.hats?.items ?? []), ...(pages.buddies?.items ?? []), ...(pages.auras?.items ?? [])], [pages]);
   const surface = useChangedRows(Object.keys(pages).length ? items : undefined, accountId ?? "public");
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
@@ -115,7 +115,7 @@ function Store({ accountId, modelAccountId, motion, onAdded, onOpenLocker, onNot
   const backLabel = "Back to catalog";
   const listCount = filtered.length;
   const pageSize = 24;
-  const pageCount = Math.ceil(listCount / pageSize);
+  const pageCount = category === "All" ? 1 : Math.ceil(listCount / pageSize);
   const pageNumber = Math.min(requestedPage, Math.max(1, pageCount));
   const first = (pageNumber - 1) * pageSize;
   function changeQuery(value: string) { setQuery(value); setPage(1); }
@@ -126,7 +126,7 @@ function Store({ accountId, modelAccountId, motion, onAdded, onOpenLocker, onNot
   </nav>;
   const backButton = <button type="button" className="store-back" onClick={back}><ArrowLeftIcon size={15}/>{backLabel}</button>;
   const openItem = (item: ShopOffer) => navigate({ type: "item", id: item.id, category: item.category });
-  const sourceNames = { cloaks: "Cloaks", wings: "Wings and back items", hats: "Hats", buddies: "Buddies" };
+  const sourceNames = { cloaks: "Cloaks", wings: "Wings and back items", hats: "Hats", buddies: "Buddies", auras: "Auras" };
   const stale = (Object.keys(sourceNames) as (keyof typeof sourceNames)[]).filter(k => errors[k] || pages[k]?.offline);
   const loading = !Object.keys(pages).length && !stale.length;
   const toolbar = <div className="store-toolbar">
@@ -139,13 +139,16 @@ function Store({ accountId, modelAccountId, motion, onAdded, onOpenLocker, onNot
   function grid(offers: ShopOffer[]) {
     return <><div className="store-grid">{offers.slice(first, first + pageSize).map(item => {
       const key = item.category + ":" + item.id;
-      return <article className="store-card" data-collection-id={item.id} key={key}>
-        <button type="button" className="store-card-open" aria-label={"Preview " + item.name} data-store-link={key} onClick={() => openItem(item)}>
+      return <article className="store-card" data-owned={item.owned || undefined} data-collection-id={item.id} key={key}>
+        <button type="button" className="store-card-open" aria-label={"Preview " + item.name + (item.owned ? ", owned" : "")} data-store-link={key} onClick={() => openItem(item)}>
           <span className="store-card-art cosmetic-preview-surface"><Artwork item={item} motion={motion}/></span>
-          <span className="store-card-type">{item.category}</span><strong>{item.name}</strong>
+          <strong>{item.name}</strong>
         </button>
         {item.partner && <button className="store-byline" type="button" aria-label={"View " + item.partner.name + "'s partner page"} data-store-link={"by:" + key} onClick={() => onPartner(item.partner!.id)}>{item.partner.name}<VerifiedMark creator={item.partner}/><ArrowRightIcon size={12}/></button>}
         {item.category === "Cloaks" ? action(item) : <button type="button" className="shop-claim" data-store-link={"inspect:" + key} onClick={() => openItem(item)}>View item<ArrowRightIcon size={13}/></button>}
+        {item.owned && <span className="store-owned" aria-hidden="true">
+          <svg viewBox="0 0 48 48" width="48" height="48"><path d="M8 25 19 36 40 13" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="6.5"/></svg>
+        </span>}
       </article>;
     })}</div>{pagination}</>;
   }
@@ -161,7 +164,18 @@ function Store({ accountId, modelAccountId, motion, onAdded, onOpenLocker, onNot
         <header className="store-section-head"><h2>Catalog</h2>{toolbar}</header>
         <div className="store-filters" role="group" aria-label="Shop categories">{[{ label: "All", icon: StackIcon } as const, ...shopCategories].map(({ label, icon: Icon }) =>
           <button type="button" key={label} aria-pressed={label === category} onClick={() => { setCategory(label); setPage(1); }}><Icon size={15}/><span className="segment-label">{label}</span></button>)}</div>
-        {filtered.length ? grid(filtered) : empty(loading || busy ? "Loading cosmetics…" : text ? "No matching cosmetics." : stale.length ? "Catalog items are unavailable." : "No cosmetics are available here yet.")}
+        {filtered.length ? shopCategories.map(({label,icon: Icon}) => {
+          const offers = filtered.filter(item => item.category === label);
+          if (!offers.length) return null;
+          return <section key={label} className="store-category" aria-label={label}>
+            <header><h3><Icon size={16}/>{label}</h3>
+              {category === "All" && offers.length > pageSize && <button type="button" className="store-back" onClick={() => {
+                setCategory(label); setPage(1); surface.current?.scrollIntoView({block:"start"});
+              }}>View all {offers.length}<ArrowRightIcon size={14}/></button>}
+            </header>
+            {grid(offers)}
+          </section>;
+        }) : empty(loading || busy ? "Loading cosmetics…" : text ? "No matching cosmetics." : stale.length ? "Catalog items are unavailable." : "No cosmetics are available here yet.")}
       </section>
     </>}
     {route.type === "item" && (detail?.category === "Cloaks" ? <ShopCloakDetail item={detail} accountId={accountId} motion={motion} action={action(detail)}

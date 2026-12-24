@@ -18,7 +18,20 @@ function itemKey(value) {
   return { id: value.id, revision: value.revision };
 }
 
-function colors(value, hat, back, sparkles) {
+const auraBounds = {density:[10,100],size:[50,150],spread:[50,150],opacity:[10,100],speed:[50,200],sway:[0,200]};
+function colors(value, hat, back, sparkles, aura) {
+  if (aura) {
+    const settings = value?.aura;
+    requireValue(settings && typeof settings === 'object' && Object.keys(settings).length === 6 &&
+      Object.keys(value).length === 3 && ['left','right'].every(k => typeof value[k] === 'string' && colorPattern.test(value[k])), 'invalid_aura');
+    const normalized = {};
+    for (const [key,[min,max]] of Object.entries(auraBounds)) {
+      const n = settings[key];
+      requireValue(Number.isInteger(n) && n >= min && n <= max && n % 5 === 0, 'invalid_aura');
+      normalized[key] = n;
+    }
+    return {left:value.left.toLowerCase(), right:value.right.toLowerCase(), aura:normalized};
+  }
   const keys = back ? ["left", "right", "trim", "rightOuter", "plunger"] : hat ? ["left", "right", "trim", "rightOuter"] : ['left', 'right', 'trim'];
   if (sparkles) keys.push('sparkle');
   requireValue(value && typeof value === 'object' && Object.keys(value).length === keys.length, 'invalid_wing_colors');
@@ -53,7 +66,7 @@ export class WingStorage {
     this.db = db;
     this.gifts = includedItems.filter(item => item.category === category);
     this.hat = category === 'hats';
-    this.prefix = { wings: 'wing_', hats: 'hat_', buddies: 'buddy_' }[category];
+    this.prefix = { wings: 'wing_', hats: 'hat_', buddies: 'buddy_', auras: 'aura_' }[category];
     if (!this.prefix) throw new Error('Unknown equipment category');
     this.transaction = transaction;
     const schema = (
@@ -95,8 +108,9 @@ export class WingStorage {
     requireValue(typeof value.name === 'string' && !!value.name.trim() && value.name.length <= 120, 'invalid_wing_name');
     const gift = this.gifts.find(item => item.id === id && item.revision === revision);
     if (gift) requireValue((value.slot ?? (this.hat ? 'hat' : undefined)) === gift.slot, 'invalid_wing_slot');
+    requireValue((this.prefix === 'aura_') === (value.slot === 'aura'), 'invalid_wing_slot');
     const sparkles = this.prefix === 'wing_' && value.slot === undefined && value.defaults?.sparkle !== undefined;
-    const defaults = colors(value.defaults, this.hat, this.prefix === 'wing_' && value.slot === 'back', sparkles);
+    const defaults = colors(value.defaults, this.hat, this.prefix === 'wing_' && value.slot === 'back', sparkles, this.prefix === 'aura_');
     const name = value.name.trim();
     return this.transaction(() => {
       const previous = this.prepare('SELECT * FROM wing_revisions WHERE id=? AND revision=?').get(id, revision);
@@ -158,7 +172,7 @@ export class WingStorage {
       if (!this.owns(player, key.id, key.revision)) throw new ApiError(403, 'wing_not_owned');
       const revision = this.prepare('SELECT colors FROM wing_revisions WHERE id=? AND revision=?').get(key.id, key.revision);
       const defaults = JSON.parse(revision.colors);
-      const selected = colors(value.colors, this.hat, Object.hasOwn(defaults, 'plunger'), Object.hasOwn(defaults, 'sparkle'));
+      const selected = colors(value.colors, this.hat, Object.hasOwn(defaults, 'plunger'), Object.hasOwn(defaults, 'sparkle'), this.prefix === 'aura_');
       this.prepare('INSERT INTO wing_equipment VALUES(?,?,?,?) ON CONFLICT(uuid) DO UPDATE SET ' +
         'id=excluded.id,revision=excluded.revision,colors=excluded.colors')
         .run(player, key.id, key.revision, JSON.stringify(selected));
@@ -178,7 +192,7 @@ export class WingStorage {
 }
 
 export async function wingRequest(path, method, { store, request, url, json, response, owner, identity, readBody, limit }) {
-  const category = /^\/v1\/(?:admin\/studio\/)?(wings|hats|buddies)(?:\/|$)/.exec(path)?.[1];
+  const category = /^\/v1\/(?:admin\/studio\/)?(wings|hats|buddies|auras)(?:\/|$)/.exec(path)?.[1];
   const wings = store[category];
   const playerPath = '/v1/' + category + '/';
   const studioPath = '/v1/admin/studio/' + category;

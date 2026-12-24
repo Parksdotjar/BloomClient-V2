@@ -15,7 +15,7 @@ type Snapshot = { player: DOMRect; previous?: HTMLDivElement };
 
 function parts(root: HTMLElement) {
   return Array.from(root.querySelectorAll<HTMLElement>([
-    ".locker-detail-copy", ".hat-helmet", ".wing-colors legend", ".wing-color", ".wing-reset",
+    ".locker-detail-copy", ".hat-helmet", ".wing-colors legend", ".wing-color", ".aura-controls", ".wing-reset",
     ".wing-actions button", ".locker-skin-model", ".locker-detail-base > :not(.locker-detail-copy)",
   ].join(",")));
 }

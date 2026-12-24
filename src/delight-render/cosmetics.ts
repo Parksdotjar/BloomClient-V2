@@ -28,6 +28,7 @@ export type CosmeticMesh = {
   texture: TexImageSource;
   layer: "opaque" | "cutout" | "outer";
   doubleSided?: boolean;
+  opacity?: number;
   packed?: boolean;
   uvTransform?: Float32Array;
   tint?: Float32Array;
@@ -37,7 +38,7 @@ export type CosmeticMesh = {
 export type CosmeticScene = {
   meshes: readonly CosmeticMesh[];
   animated: boolean;
-  update(timeMs: number, anchors: RigMatrices, motion?: boolean): boolean;
+  update(timeMs: number, anchors: RigMatrices, motion?: boolean, camera?: Float32Array): boolean;
   setColors?(colors: WingColors): void;
   dispose(): void;
 };

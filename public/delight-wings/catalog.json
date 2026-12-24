@@ -144,6 +144,44 @@
       "previewRevision": "7a23d585c289e29a82acd4b122458fc940909126422026149699d5f9f5c3c39c"
     },
     {
+      "id": "snow-aura",
+      "name": "Snow Aura",
+      "defaults": {
+        "left": "#ffffff",
+        "right": "#bce6ff",
+        "aura": {
+          "density": 100,
+          "size": 100,
+          "spread": 100,
+          "opacity": 100,
+          "speed": 100,
+          "sway": 100
+        }
+      },
+      "revision": "8f50f1ef36cfd5f3652fb1bf6e0fc6700936179af49d8e82e49a3c20edc6df27",
+      "slot": "aura",
+      "previewRevision": "83a4bdb6768b6cb98d52b21581f9370133e55b05d9eeff11d836e035764deb3d"
+    },
+    {
+      "id": "waffle-flurry",
+      "name": "Waffle Flurry",
+      "defaults": {
+        "left": "#ff7e15",
+        "right": "#fff4a1",
+        "aura": {
+          "density": 100,
+          "size": 100,
+          "spread": 100,
+          "opacity": 100,
+          "speed": 100,
+          "sway": 100
+        }
+      },
+      "revision": "9e3598155dcb08cb461c4f139d4ce6d01a44058afeabfeed1933a4f199282af3",
+      "slot": "aura",
+      "previewRevision": "66a572a8e606df7cbf19efc0bbfa9130f6a58ff82dd8e85e8928ed550de0f56c"
+    },
+    {
       "id": "eclipse-angel-wings",
       "name": "Eclipse Angel Wings",
       "defaults": {

@@ -26,6 +26,8 @@ public final class DelightWings {
     private static final DelightWings INSTANCE = new DelightWings("wings");
     private static final DelightWings HATS = new DelightWings("hats");
     private static final DelightWings BUDDIES = new DelightWings("buddies");
+    private static final DelightWings AURAS = new DelightWings("auras");
+    static DelightWings auras() { return AURAS; }
     private final String category;
     private final boolean hat;
 
@@ -78,7 +80,7 @@ public final class DelightWings {
         try {
             Map<String, DelightWingData.Item> matching = new HashMap<>();
             DelightWingData.catalog().forEach((key, item) -> {
-                if (item.hat() == hat && "buddy".equals(item.slot()) == (this == BUDDIES)) matching.put(key, item);
+                if ("aura".equals(item.slot()) == (this == AURAS) && item.hat() == hat && "buddy".equals(item.slot()) == (this == BUDDIES)) matching.put(key, item);
             });
             catalog = Map.copyOf(matching);
         }
@@ -140,7 +142,7 @@ public final class DelightWings {
             var item = catalog.get(selected.revision);
             if (!asked.contains(player) || item == null || !item.id().equals(selected.id)) continue;
             if (selected.colors == null) continue;
-            selected.colors.validate(hat);
+            selected.colors.validate(hat, this == AURAS);
             if (item.defaults().sparkle() != null) selected.colors.forTint("sparkle");
             if ("back".equals(item.slot())) { selected.colors.forTint("rightOuter"); selected.colors.forTint("plunger"); }
             next.put(player, selected);

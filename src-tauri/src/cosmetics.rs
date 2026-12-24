@@ -610,6 +610,9 @@ pub async fn cosmetics_request(
             | ("GET" | "PUT", "/v1/capes/saved")
             | ("GET", "/v1/capes/locker")
             | ("GET", "/v1/wings/locker")
+            | ("GET", "/v1/auras/locker")
+            | ("POST", "/v1/auras/claim")
+            | ("PUT", "/v1/auras/equipped")
             | ("GET", "/v1/buddies/locker")
             | ("POST", "/v1/buddies/claim")
             | ("PUT", "/v1/buddies/equipped")
@@ -622,11 +625,11 @@ pub async fn cosmetics_request(
             | ("POST", "/v1/capes/claim")
             | ("PUT", "/v1/capes/equipped")
             | ("PUT", "/v1/cosmetics/badge")
-    ) || (method == "GET" && matches!(path.as_str(), "/v1/capes/shop" | "/v1/wings/shop" | "/v1/hats/shop" | "/v1/buddies/shop") && account_id.is_some());
-    if !authorized && !(method == "GET" && matches!(path.as_str(), "/v1/capes" | "/v1/capes/shop" | "/v1/wings/shop" | "/v1/hats/shop" | "/v1/buddies/shop")) {
+    ) || (method == "GET" && matches!(path.as_str(), "/v1/capes/shop" | "/v1/wings/shop" | "/v1/hats/shop" | "/v1/buddies/shop" | "/v1/auras/shop") && account_id.is_some());
+    if !authorized && !(method == "GET" && matches!(path.as_str(), "/v1/capes" | "/v1/capes/shop" | "/v1/wings/shop" | "/v1/hats/shop" | "/v1/buddies/shop" | "/v1/auras/shop")) {
         return Err("Unsupported cosmetics operation".into());
     }
-    let model_cosmetic = path.starts_with("/v1/wings/") || path.starts_with("/v1/hats/") || path.starts_with("/v1/buddies/");
+    let model_cosmetic = path.starts_with("/v1/wings/") || path.starts_with("/v1/hats/") || path.starts_with("/v1/buddies/") || path.starts_with("/v1/auras/");
     #[cfg(any(debug_assertions, feature = "local-cosmetics-test"))]
     if model_cosmetic && local_wings_preview() {
         let client = reqwest::Client::builder()
