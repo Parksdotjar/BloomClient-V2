@@ -52,5 +52,13 @@ fn main() {
         code,
     )
     .unwrap();
+    println!("cargo:rerun-if-changed=../dist/client-mode.json");
+    let manifest = match std::fs::read_to_string("../dist/client-mode.json") {
+        Ok(text) => text,
+        Err(_) if !release => String::new(),
+        Err(_) => panic!("Build the optional Client package with npm run build first"),
+    };
+    std::fs::write(std::path::Path::new(&std::env::var("OUT_DIR").unwrap())
+        .join("client-mode.json"), manifest).unwrap();
     tauri_build::build()
 }

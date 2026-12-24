@@ -650,6 +650,15 @@ dialog.au-dialog {
   position: fixed;
   inset: auto;
   margin: 0;
+  padding: 0;
+  overflow: visible;
+  background: transparent;
+  border: 0;
+}
+.au-option-list {
+  position: relative;
+  max-height: inherit;
+  box-sizing: border-box;
   padding: 5px;
   background: var(--fill);
   color: var(--fg);

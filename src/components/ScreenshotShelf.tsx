@@ -1,29 +1,34 @@
 import { FolderOpenIcon as FolderOpen } from "../launcher-icons";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { invoke } from "../services/invoke";
 import { ArrowsLeftRightIcon as ArrowLeftRight, CopyIcon as Copy, ImageSquareIcon as ImageIcon, ArrowsClockwiseIcon as RefreshCw, XIcon as X } from "../launcher-icons";
 import { DotsThreeIcon as MoreHorizontal } from "../launcher-icons";
 import { FilterMenu } from "./FilterMenu";
+import type { ClientGalleryRoute } from "./client/ClientGallery";
 import "./screenshot-shelf.css";
 import { ScreenshotComparison } from "./ScreenshotComparison";
 import { ToolbarIconSwap } from "./ConnectedToolbar";
 import { cachedScreenshotShelf, listScreenshots, subscribeScreenshotShelf, screenshotImages, warmScreenshots, type ScreenshotShot as Shot } from "../services/screenshots";
 const action = (shot: Shot, action: string) => invoke<string>("screenshot_action", { instanceId: shot.instanceId, name: shot.name, action });
 const loadComparisonImage = (shot: Shot) => screenshotImages.get(shot, "preview");
-const shotKey = (shot: Shot) => JSON.stringify([shot.instanceId, shot.name]);
-const shotDate = (modified: number) => {
+export const shotKey = (shot: Shot) => JSON.stringify([shot.instanceId, shot.name]);
+const shotTimestamp = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const dateLabel = new Intl.DateTimeFormat(undefined, { dateStyle: "long" });
+export const shotDate = (modified: number) => {
   const date = new Date(modified);
-  return !modified || Number.isNaN(date.getTime()) ? "Unknown date" : date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return !modified || Number.isNaN(date.getTime()) ? "Unknown date" : shotTimestamp.format(date);
 };
-function ScreenshotImage({ shot, preview = false }: { shot: Shot; preview?: boolean }) {
+export function ScreenshotImage({ shot, preview = false, foreground = false }: {
+  shot: Shot; preview?: boolean; foreground?: boolean;
+}) {
   const [src, setSrc] = useState(() => screenshotImages.peek(shot, preview ? "preview" : "thumbnail") || ""); const [error, setError] = useState("");
   useEffect(() => {
     let live = true;
     const kind = preview ? "preview" : "thumbnail";
     setSrc(screenshotImages.peek(shot, kind) || ""); setError("");
-    screenshotImages.get(shot, kind, preview ? 100 : 60).then(value => { if (live) setSrc(value); }).catch(error => { if (live) setError(String(error)); });
+    screenshotImages.get(shot, kind, preview || foreground ? 100 : 60).then(value => { if (live) setSrc(value); }).catch(error => { if (live) setError(String(error)); });
     return () => { live = false; };
-  }, [shot.instanceId, shot.name, shot.modified, shot.revision, preview]);
+  }, [shot.instanceId, shot.name, shot.modified, shot.revision, preview, foreground]);
   return src ? <img src={src} alt={shot.name} /> : <span className="shelf-image-placeholder" title={error}>{error ? <><ImageIcon size={28} /><span>Preview unavailable</span></> : <RefreshCw className="spin" size={24} />}</span>;
 }
 type ShotAction = (shot: Shot, operation: "copy" | "folder") => void;
@@ -69,10 +74,11 @@ function Preview({ shot, close, run, busy }: { shot: Shot; close: () => void; ru
     }}><ScreenshotImage shot={shot} preview /></div>
   </dialog>;
 }
-export function ScreenshotShelf({ filter, libraryName, onMessage }: { filter: string; libraryName: string; onMessage: (message: string, kind?: "notification" | "error") => void }) {
+export function ScreenshotShelf({ client, filter, libraryName, onMessage }: { client?: ClientGalleryRoute; filter: string; libraryName: string; onMessage: (message: string, kind?: "notification" | "error") => void }) {
   const [shots, setShots] = useState<Shot[]>(() => cachedScreenshotShelf()?.items || []);
   const [limit, setLimit] = useState(24);
-  useEffect(() => setLimit(24), [filter]);
+  const [query, setQuery] = useState("");
+  useEffect(() => setLimit(24), [filter, query]);
   const [loading, setLoading] = useState(!cachedScreenshotShelf()); const [error, setError] = useState(""); const [warnings, setWarnings] = useState<string[]>([]);
   const [preview, setPreview] = useState<Shot | null>(null); const [busy, setBusy] = useState(false);
   const [selecting, setSelecting] = useState(false);
@@ -94,6 +100,7 @@ export function ScreenshotShelf({ filter, libraryName, onMessage }: { filter: st
     return () => document.removeEventListener("keydown", escape);
   }, [selecting, comparing, preview]);
   const selectedShots = selected.map(key => shots.find(shot => shotKey(shot) === key)).filter((shot): shot is Shot => !!shot);
+  useEffect(() => { if (selectedShots.length < 2) setComparing(false); }, [selectedShots.length]);
   const showCancel = selecting && selectedShots.length < 2 && (cancelHovered || cancelFocused);
   const compareLabel = showCancel ? "Cancel" : selecting ? `Compare (${selectedShots.length}/2)` : "Compare";
   const request = useRef(0);
@@ -110,20 +117,25 @@ export function ScreenshotShelf({ filter, libraryName, onMessage }: { filter: st
     setShots(data.items); setWarnings(data.warnings);
     setPreview(current => current ? data.items.find(shot => shotKey(shot) === shotKey(current)) || null : null);
   }), []);
-  const filtered = shots.filter(s => !filter || s.instanceId === filter).sort((a, b) => b.modified - a.modified);
-  const groups = new Map<string, Shot[]>();
-  const dateLabel = new Intl.DateTimeFormat(undefined, { dateStyle: "long" });
-  for (const shot of filtered.slice(0, limit)) {
-    const day = shot.modified && Number.isFinite(new Date(shot.modified).getTime()) ? dateLabel.format(shot.modified) : "Unknown date";
-    const group = groups.get(day);
-    if (group) group.push(shot);
-    else groups.set(day, [shot]);
-  }
+  const needle = query.toLowerCase().trim();
+  const filtered = useMemo(() => shots.filter(shot => (!filter || shot.instanceId === filter) && (!needle ||
+    (shot.name + " " + shot.instanceName + " " + shotDate(shot.modified)).toLowerCase().includes(needle)))
+    .sort((a, b) => b.modified - a.modified), [shots, filter, needle]);
+  const groups = useMemo(() => {
+    const byDay = new Map<string, Shot[]>();
+    for (const shot of filtered.slice(0, limit)) {
+      const day = shot.modified && Number.isFinite(new Date(shot.modified).getTime()) ? dateLabel.format(shot.modified) : "Unknown date";
+      const group = byDay.get(day);
+      if (group) group.push(shot);
+      else byDay.set(day, [shot]);
+    }
+    return byDay;
+  }, [filtered, limit]);
   useEffect(() => {
     const visible = filtered.slice(0, limit);
     screenshotImages.prefer(visible);
     warmScreenshots(visible, 50);
-  }, [shots, filter, limit]);
+  }, [filtered, limit]);
   async function run(shot: Shot, operation: string) {setBusy(true);try {await action(shot, operation);if (operation === "copy") onMessage("Image copied to clipboard.");}catch(e){onMessage(String(e), "error");}finally{setBusy(false);}}
   async function exportComparison(render: () => Promise<string>) {
     try {
@@ -131,6 +143,14 @@ export function ScreenshotShelf({ filter, libraryName, onMessage }: { filter: st
       await invoke("save_screenshot_comparison", { png });
     } catch (error) { onMessage(String(error), "error"); }
   }
+  const comparison = comparing && selectedShots.length === 2 && <ScreenshotComparison shots={[selectedShots[0], selectedShots[1]]} loadImage={loadComparisonImage} initialImages={(() => { const a = screenshotImages.peek(selectedShots[0], "preview"), b = screenshotImages.peek(selectedShots[1], "preview"); return a && b ? [a, b] : undefined; })()} close={() => setComparing(false)} cancel={cancelSelection} exportImage={exportComparison} />;
+  if (client) return <client.Gallery {...client} shots={shots} filter={filter} filtered={filtered}
+    groups={groups} more={filtered.length > limit ? () => setLimit(value => value + 24) : undefined}
+    query={query} search={setQuery} loading={loading} refreshing={refreshing} busy={busy}
+    error={error} warnings={warnings} refresh={refresh} preview={preview} open={setPreview} run={run}
+    comparing={selecting} comparison={comparison} selected={selectedShots} toggle={toggleShot}
+    compareTrigger={compareTrigger} cancel={cancelSelection} start={() => setSelecting(true)}
+    compare={() => setComparing(true)}/>;
   return <section className="shot-library"><header className="shot-library-heading">
     <h1>{libraryName}</h1>
     <div className="shot-tools"><button className="shelf-refresh" onClick={()=>void refresh()} disabled={refreshing} aria-label="Refresh screenshots" title="Refresh screenshots"><RefreshCw size={18} className={refreshing ? "spin" : ""} /></button>
@@ -177,7 +197,7 @@ export function ScreenshotShelf({ filter, libraryName, onMessage }: { filter: st
       </section>)}
 
     {!loading && filtered.length > limit && <button className="shelf-more" onClick={()=>setLimit(v=>v+24)}>Show more</button>}
-    {comparing && selectedShots.length === 2 && <ScreenshotComparison shots={[selectedShots[0], selectedShots[1]]} loadImage={loadComparisonImage} initialImages={(() => { const a = screenshotImages.peek(selectedShots[0], "preview"), b = screenshotImages.peek(selectedShots[1], "preview"); return a && b ? [a, b] : undefined; })()} close={() => setComparing(false)} cancel={cancelSelection} exportImage={exportComparison} />}
+    {comparison}
     {preview && <Preview shot={preview} busy={busy} run={run} close={()=>setPreview(null)} />}
   </section>;
 }

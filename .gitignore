@@ -26,3 +26,5 @@ tools/release-manager/publish/
 *.db
 *.db-shm
 *.db-wal
+
+/client-mode-dist/

@@ -1,5 +1,7 @@
+import { DropdownPointer } from "./DropdownPointer";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
+import { centeredMenuLeft } from "../services/menu-position";
 import { LauncherEyedropper } from "./LauncherEyedropper";
 import { EyedropperIcon as Pipette } from "../launcher-icons";
 
@@ -152,7 +154,7 @@ export function CustomAccentPicker({ value, onApply, onPreview, rainbow, label =
       : Math.max(viewportPadding, bounds.top - height - 13);
     setPosition({
       top,
-      left: Math.max(viewportPadding, Math.min(bounds.right - width, window.innerWidth - width - viewportPadding)),
+      left: centeredMenuLeft(bounds, width, viewportPadding),
     });
   };
   const openPicker = () => {
@@ -221,7 +223,7 @@ export function CustomAccentPicker({ value, onApply, onPreview, rainbow, label =
     {sampling && createPortal(<LauncherEyedropper start={sampling} onPick={finishSample}
       onCancel={() => finishSample()} onError={() => { finishSample(); setSampleError("Couldn’t sample the launcher. Try again."); }}/>, document.body)}
     {open && createPortal(
-      <div
+      <><div
         ref={pickerRef}
         className="accent-picker-popover"
         role="dialog"
@@ -291,7 +293,7 @@ export function CustomAccentPicker({ value, onApply, onPreview, rainbow, label =
         <button type="button" className="color-picker-dropper" aria-label="Pick a color from the screen" title="Pick a color from the screen" ref={dropperButton} aria-pressed={!!sampling} onClick={event => void pickPixel(event.clientX, event.clientY)}><Pipette size={16}/></button>
         <button type="button" className="color-picker-apply" disabled={!hexValid} onClick={() => { commit(currentHex); closePicker(true); }}>Apply color</button>
         {sampleError && <span className="eyedropper-error" role="alert">{sampleError}</span>}
-      </div>,
+      </div>{!sampling && <DropdownPointer anchor={triggerRef} />}</>,
       document.body,
     )}
   </>;

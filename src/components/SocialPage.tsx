@@ -1,9 +1,10 @@
+import { DropdownPointer } from "./DropdownPointer";
 import { AccountSkinPortrait } from "./SkinThumbnail";
 import { SocialPlay, type PlayLauncher } from "./SocialPlay";
 import { copyTextWithFeedback } from "../services/clipboard";
 import { FriendsRecovery } from "./FriendsRecovery";
 import { deviceApproved } from "../services/account-panels";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { fitFloatingMenu } from "../services/menu-position";
 import { createPortal } from "react-dom";
 import { invoke } from "../services/invoke";
@@ -73,7 +74,7 @@ type Message = {
   createdAt: number;
   deliveryState: string;
 };
-type Snapshot = { session: SessionState; friends: SocialUser[]; requests: FriendRequests; conversations: Conversation[]; groups: Group[]; invites: InstanceInvite[]; messages: Message[]; syncWarning: string | null };
+type Snapshot = { accountGeneration: number; session: SessionState; friends: SocialUser[]; requests: FriendRequests; conversations: Conversation[]; groups: Group[]; invites: InstanceInvite[]; messages: Message[]; syncWarning: string | null };
 type SocialChange = { cursor: string; changed: boolean; scopes: string[] };
 type SocialMessageSync = { messages: Message[]; syncWarning: string | null };
 type SocialSection = "play" | "messages" | "friends" | "inbox";
@@ -90,7 +91,7 @@ type EncryptionDetails = {
 };
 
 const emptySession: SessionState = { signedIn: false, user: null, needsUsername: false };
-const emptySnapshot: Snapshot = { session: emptySession, friends: [], requests: { incoming: [], outgoing: [] }, conversations: [], groups: [], invites: [], messages: [], syncWarning: null };
+const emptySnapshot: Snapshot = { accountGeneration: 0, session: emptySession, friends: [], requests: { incoming: [], outgoing: [] }, conversations: [], groups: [], invites: [], messages: [], syncWarning: null };
 const reactionChoices = ["👍", "❤️", "😂", "🔥", "🎉", "👀"];
 
 export const userLabel = (user: SocialUser) => user.displayName || user.username || "Delight user";
@@ -136,7 +137,7 @@ function UsernameSetup({ busy, onSave }: { busy: boolean; onSave: (username: str
 }
 
 function FriendRow({ user, active, preview, time, unread, onClick }: { user: SocialUser; active?: boolean; preview?: string; time?: number; unread?: boolean; onClick: () => void }) {
-  return <button className={`social-friend-row ${active ? "active" : ""}`} onClick={onClick}>
+  return <button className={`social-friend-row ${active ? "active" : ""}`} aria-current={active || undefined} onClick={onClick}>
     <Avatar user={user} />
     <span className="social-friend-copy"><b>{userLabel(user)}</b>{preview && <small>{preview}</small>}</span>
     <span className="social-friend-meta">{time ? <time>{formatTime(time)}</time> : null}{unread && <i />}</span>
@@ -163,7 +164,7 @@ function PersonMenu({ anchor, onClose, children }: { anchor: HTMLElement; onClos
   const menu = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(140);
   const bounds = anchor.getBoundingClientRect();
-  const position = fitFloatingMenu(bounds, 190, height, bounds.right - 190);
+  const position = fitFloatingMenu(bounds, 190, height);
   useEffect(() => {
     if (menu.current) setHeight(menu.current.scrollHeight + 2);
     menu.current?.querySelector("button")?.focus();
@@ -176,22 +177,30 @@ function PersonMenu({ anchor, onClose, children }: { anchor: HTMLElement; onClos
     };
   }, [anchor]); // The trigger stays mounted while its menu is open.
   useDismissPopup(true, ".social-member-menu, .social-friend-manage-more, .social-member-menu-trigger", onClose);
-  return createPortal(<div ref={menu} className="social-member-menu social-person-popup" role="group" aria-label="Actions"
-    style={position} onKeyDown={event => { if (event.key === "Escape") anchor.focus(); }} onClick={onClose}>{children}</div>, document.body);
+  return createPortal(<><div ref={menu} className="social-member-menu social-person-popup" role="group" aria-label="Actions"
+    style={position} onKeyDown={event => { if (event.key === "Escape") anchor.focus(); }} onClick={onClose}>{children}</div><DropdownPointer anchor={anchor} /></>, document.body);
 }
 
-function FriendsView({ snapshot, busy, onAdd, onOpen, onRemove }: { snapshot: Snapshot; busy: boolean; onAdd: (name: string) => Promise<boolean>; onOpen: (user: SocialUser) => void; onRemove: (id: string) => void }) {
+function FriendsView({ client, snapshot, busy, onAdd, onOpen, onRemove }: { client?: boolean; snapshot: Snapshot; busy: boolean; onAdd: (name: string) => Promise<boolean>; onOpen: (user: SocialUser) => void; onRemove: (id: string) => void }) {
   const [name, setName] = useState("");
   const [onlineOnly, setOnlineOnly] = useState(false);
-  const people = snapshot.friends.filter(person => !onlineOnly || person.online);
+  const [search, setSearch] = useState("");
+  const term = search.trim().toLowerCase();
+  const people = snapshot.friends.filter(person => (!onlineOnly || person.online) &&
+    (!term || [userLabel(person), person.username, person.minecraftUsername].some(value => value?.toLowerCase().includes(term))));
   const [menuFor, setMenuFor] = useState<{ id: string; anchor: HTMLElement } | null>(null);
   return <section className="social-directory-view">
+    {client && <header className="cx-directory-heading"><h2>Friends</h2>
+      <span>{snapshot.friends.filter(friend => friend.online).length} online · {snapshot.friends.length} total</span></header>}
     <form className="social-add-friend" onSubmit={async event => { event.preventDefault(); const submitted = name.trim(); if (submitted && await onAdd(submitted)) setName(""); }}>
-      <Search size={18} /><input value={name} onChange={event => setName(event.target.value)} placeholder="Enter a Minecraft username" autoComplete="off" /><button aria-label="Add friend" title="Add friend" disabled={busy || name.trim().length < 3}><Plus size={18} /></button>
+      {client ? <UserPlus size={18}/> : <Search size={18} />}<input aria-label="Minecraft username" value={name} onChange={event => setName(event.target.value)} placeholder="Enter a Minecraft username" autoComplete="off" /><button aria-label="Add friend" title="Add friend" disabled={busy || name.trim().length < 3}><Plus size={18} /></button>
     </form>
+    {client && <label className="social-thread-filter cx-friend-search"><Search size={16} />
+      <input aria-label="Search friends" placeholder="Search friends" type="search" value={search} onChange={event => setSearch(event.target.value)} />
+    </label>}
     <div className="social-friend-filters" aria-label="Filter friends"><button aria-pressed={!onlineOnly} onClick={() => setOnlineOnly(false)}>All friends</button><button aria-pressed={onlineOnly} onClick={() => setOnlineOnly(true)}>Online</button></div>
     <div className="social-people-list">
-      {people.length ? people.map(friend => <div key={friend.id} className="social-friend-manage-row"><button className="social-friend-manage-main" data-online={!!friend.online} onClick={() => onOpen(friend)}><Avatar user={friend} /><span><b>{userLabel(friend)}</b><small>{friend.online ? "Online" : "Offline"}</small></span></button><button className="social-friend-manage-more" aria-expanded={menuFor?.id === friend.id} onClick={event => { const anchor = event.currentTarget; setMenuFor(value => value?.id === friend.id ? null : { id: friend.id, anchor }); }} aria-label={`Actions for ${userLabel(friend)}`}><MoreHorizontal size={18} /></button>{menuFor?.id === friend.id && <PersonMenu anchor={menuFor.anchor} onClose={() => setMenuFor(null)}><button onClick={() => { if (friend.username) void copyTextWithFeedback(friend.username); setMenuFor(null); }}>Copy username</button><button onClick={() => onOpen(friend)}>Open direct message</button><button className="danger" disabled={busy} onClick={() => { setMenuFor(null); onRemove(friend.id); }}>Remove friend</button></PersonMenu>}</div>) : <div className="social-empty-list"><UsersRound size={28} /><b>{onlineOnly ? "No friends online" : "No friends yet"}</b>{!onlineOnly && <span>Add someone by their Minecraft username.</span>}</div>}
+      {people.length ? people.map(friend => <div key={friend.id} className="social-friend-manage-row"><button className="social-friend-manage-main" data-online={!!friend.online} onClick={() => onOpen(friend)}><Avatar user={friend} /><span><b>{userLabel(friend)}</b><small>{friend.online ? "Online" : "Offline"}</small></span></button><button className="social-friend-manage-more" aria-expanded={menuFor?.id === friend.id} onClick={event => { const anchor = event.currentTarget; setMenuFor(value => value?.id === friend.id ? null : { id: friend.id, anchor }); }} aria-label={`Actions for ${userLabel(friend)}`}><MoreHorizontal size={18} /></button>{menuFor?.id === friend.id && <PersonMenu anchor={menuFor.anchor} onClose={() => setMenuFor(null)}><button onClick={() => { if (friend.username) void copyTextWithFeedback(friend.username); setMenuFor(null); }}>Copy username</button><button onClick={() => onOpen(friend)}>Open direct message</button><button className="danger" disabled={busy} onClick={() => { setMenuFor(null); onRemove(friend.id); }}>Remove friend</button></PersonMenu>}</div>) : <div className="social-empty-list"><UsersRound size={28} /><b>{term ? "No matching friends" : onlineOnly ? "No friends online" : "No friends yet"}</b>{!term && !onlineOnly && <span>Add someone by their Minecraft username.</span>}</div>}
     </div>
   </section>;
 }
@@ -327,8 +336,26 @@ function ChatBack({onBack}: {onBack: () => void}) {
   return <button className="social-thread-back" aria-label="Back to conversations" title="Back to conversations" onClick={onBack}><ArrowLeft size={18}/></button>;
 }
 
+// The active Minecraft profile owns this small in-memory cache across the
+// Launcher drawer and Client page. Never restore an edit or a reply as a new DM.
+export const SocialDrafts = createContext<Map<string, string> | null>(null);
+function useMessageDraft(owner: string, kind: "friend" | "group", id: string, composing: boolean) {
+  const drafts = useContext(SocialDrafts);
+  const key = JSON.stringify([owner, kind, id]);
+  const state = useState(() => composing ? drafts?.get(key) ?? "" : "");
+  const [text] = state;
+  useLayoutEffect(() => {
+    if (!drafts) return;
+    drafts.delete(key);
+    if (text && composing) {
+      drafts.set(key, text);
+      if (drafts.size > 32) drafts.delete(drafts.keys().next().value!);
+    }
+  }, [drafts, key, text, composing]);
+  return state;
+}
+
 function ConversationView({ onBack, me, friend, messages, invites, busy, encryption, onOpenEncryption, onSend, onEdit, onReact, onPin, onAcceptInvite, onDeclineInvite, onRevokeInvite }: { onBack: () => void; me: SocialUser; friend: SocialUser; messages: Message[]; invites: InstanceInvite[]; busy: boolean; encryption: EncryptionDetails | null; onOpenEncryption: () => void; onSend: (text: string, replyTo?: string) => void; onEdit: (messageId: string, text: string) => void; onReact: (messageId: string, emoji: string, add: boolean) => void; onPin: (messageId: string, pinned: boolean) => void; onAcceptInvite: (invite: InstanceInvite) => void; onDeclineInvite: (id: string) => void; onRevokeInvite: (id: string) => void }) {
-  const [draft, setDraft] = useState("");
   const [emojiOpen, setEmojiOpen] = useState(false);
   useDismissPopup(emojiOpen, ".social-emoji-picker, button[aria-label='Add emoji']", () => setEmojiOpen(false));
   const [replyTo, setReplyTo] = useState<Message | null>(null);
@@ -350,8 +377,8 @@ function ConversationView({ onBack, me, friend, messages, invites, busy, encrypt
     window.addEventListener("blur", close);
     return () => { window.removeEventListener("pointerdown", close); window.removeEventListener("keydown", escape); window.removeEventListener("blur", close); };
   }, []);
-  useEffect(() => { setReplyTo(null); setEditing(null); setDraft(""); setContextMenu(null); setEmojiOpen(false); setPinsOpen(false); }, [friend.id]);
   const blocked = encryption?.status === "key_changed";
+  const [draft, setDraft] = useMessageDraft(me.id, "friend", friend.id, !editing && !replyTo && !blocked);
   const submit = () => { const value = draft.trim(); if (!value || busy || blocked) return; if (editing) onEdit(editing.id, value); else onSend(value, replyTo?.id); setDraft(""); setReplyTo(null); setEditing(null); setEmojiOpen(false); };
   return <section className="social-conversation">
     <header><div><ChatBack onBack={onBack}/><Avatar user={friend} large /><span><b>{userLabel(friend)}</b><small>{friend.online ? "Online" : "Offline"}</small></span></div><div className="social-header-actions"><button className={`social-encryption ${blocked ? "warning" : ""}`} onClick={onOpenEncryption}>{blocked ? <ShieldAlert size={17} /> : <LockKeyhole size={17} />} {blocked ? "Review encryption" : "Encryption"}</button><button className={`social-pins-button ${pinsOpen ? "active" : ""}`} onClick={() => setPinsOpen(value => !value)} aria-label="Pinned messages" title="Pinned messages" aria-expanded={pinsOpen} data-has-pins={pinnedMessages.length > 0}><Pin size={17} /></button></div></header>
@@ -376,7 +403,7 @@ function ConversationView({ onBack, me, friend, messages, invites, busy, encrypt
     </div>
     {blocked ? <div className="social-encryption-stop"><ShieldAlert size={21} /><span><b>Review encryption before sending</b><small>Your existing messages are still available.</small></span><button onClick={onOpenEncryption}>Review</button></div> : <div className="social-composer">
       <div className="social-compose-stack">{(replyTo || editing) && <div className="social-compose-reference"><span>{editing ? <Pencil size={14} /> : <Reply size={14} />}<b>{editing ? "Editing message" : `Replying to ${replyTo?.senderId === me.id ? "yourself" : userLabel(friend)}`}</b><small>{editing?.text || replyTo?.text || "Screenshot"}</small></span><button onClick={() => { setReplyTo(null); setEditing(null); if (editing) setDraft(""); }} aria-label="Cancel"><X size={15} /></button></div>}<div className="social-compose-field"><textarea value={draft} onChange={event => setDraft(event.target.value.slice(0, 2000))} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submit(); } }} rows={1} placeholder={editing ? "Edit message" : `Message @${friend.username}`} />
-        <div className="social-compose-tools"><button onClick={() => setEmojiOpen(value => !value)} aria-label="Add emoji" aria-expanded={emojiOpen}><Smile size={19} /></button>{emojiOpen && <div className="social-emoji-picker">{reactionChoices.map(emoji => <button key={emoji} onClick={() => { setDraft(value => value.length + emoji.length <= 2000 ? value + emoji : value); setEmojiOpen(false); }}>{emoji}</button>)}</div>}
+        <div className="social-compose-tools"><button onClick={() => setEmojiOpen(value => !value)} aria-label="Add emoji" aria-expanded={emojiOpen}><Smile size={19} /></button>{emojiOpen && <><div className="social-emoji-picker">{reactionChoices.map(emoji => <button key={emoji} onClick={() => { setDraft(value => value.length + emoji.length <= 2000 ? value + emoji : value); setEmojiOpen(false); }}>{emoji}</button>)}</div><DropdownPointer within=".social-composer" /></>}
           <button className="social-send" onClick={submit} disabled={busy || !draft.trim()} aria-label="Send message"><Send size={20} /></button>
         </div></div></div>
     </div>}
@@ -393,7 +420,7 @@ function GroupAvatar({ group, size = "normal", editable = false, onPick }: { gro
 }
 
 function GroupRow({ group, active, message, onClick }: { group: Group; active: boolean; message?: Message; onClick: () => void }) {
-  return <button className={`social-group-row ${active ? "active" : ""}`} onClick={onClick}>
+  return <button className={`social-group-row ${active ? "active" : ""}`} aria-current={active || undefined} onClick={onClick}>
     <GroupAvatar group={group} />
     <span><b>{group.name}</b><small>{message?.text || `${group.members.length} members`}</small></span>
     {message && <time>{formatTime(message.createdAt)}</time>}
@@ -401,7 +428,6 @@ function GroupRow({ group, active, message, onClick }: { group: Group; active: b
 }
 
 function GroupConversationView({ onBack, me, group, messages, busy, onMembers, onRename, onIcon, onSend, onEdit, onReact, onPin }: { onBack: () => void; me: SocialUser; group: Group; messages: Message[]; busy: boolean; onMembers: () => void; onRename: (name: string) => void; onIcon: (file: File) => void; onSend: (text: string, replyTo?: string) => void; onEdit: (messageId: string, text: string) => void; onReact: (messageId: string, emoji: string, add: boolean) => void; onPin: (messageId: string, pinned: boolean) => void }) {
-  const [draft, setDraft] = useState("");
   const [nameDraft, setNameDraft] = useState(group.name);
   const [editingName, setEditingName] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
@@ -425,7 +451,7 @@ function GroupConversationView({ onBack, me, group, messages, busy, onMembers, o
   }, []);
   useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [group.id, visible.length]);
   useEffect(() => { setNameDraft(group.name); setEditingName(false); }, [group.id, group.name]);
-  useEffect(() => { setReplyTo(null); setEditing(null); setDraft(""); setContextMenu(null); setEmojiOpen(false); setPinsOpen(false); }, [group.id]);
+  const [draft, setDraft] = useMessageDraft(me.id, "group", group.id, !editing && !replyTo);
   const submit = () => { const value = draft.trim(); if (!value || busy) return; if (editing) onEdit(editing.id, value); else onSend(value, replyTo?.id); setDraft(""); setReplyTo(null); setEditing(null); setEmojiOpen(false); };
   const commitName = () => { const value = nameDraft.trim(); setEditingName(false); if (value.length >= 2 && value !== group.name) onRename(value); else setNameDraft(group.name); };
   return <section className="social-conversation social-group-conversation">
@@ -445,7 +471,7 @@ function GroupConversationView({ onBack, me, group, messages, busy, onMembers, o
     </div>
     <div className="social-composer social-group-composer">
       <div className="social-compose-stack">{(replyTo || editing) && <div className="social-compose-reference"><span>{editing ? <Pencil size={14} /> : <Reply size={14} />}<b>{editing ? "Editing message" : `Replying to ${replyTo?.senderId === me.id ? "yourself" : userLabel(member(replyTo?.senderId || ""))}`}</b><small>{editing?.text || replyTo?.text || "Screenshot"}</small></span><button onClick={() => { setReplyTo(null); setEditing(null); if (editing) setDraft(""); }} aria-label="Cancel"><X size={15} /></button></div>}<div className="social-compose-field"><textarea value={draft} onChange={event => setDraft(event.target.value.slice(0, 2000))} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submit(); } }} rows={1} placeholder={editing ? "Edit message" : `Message ${group.name}`} />
-        <div className="social-compose-tools"><button onClick={() => setEmojiOpen(value => !value)} aria-label="Add emoji" aria-expanded={emojiOpen}><Smile size={19} /></button>{emojiOpen && <div className="social-emoji-picker">{reactionChoices.map(emoji => <button key={emoji} onClick={() => { setDraft(value => value.length + emoji.length <= 2000 ? value + emoji : value); setEmojiOpen(false); }}>{emoji}</button>)}</div>}
+        <div className="social-compose-tools"><button onClick={() => setEmojiOpen(value => !value)} aria-label="Add emoji" aria-expanded={emojiOpen}><Smile size={19} /></button>{emojiOpen && <><div className="social-emoji-picker">{reactionChoices.map(emoji => <button key={emoji} onClick={() => { setDraft(value => value.length + emoji.length <= 2000 ? value + emoji : value); setEmojiOpen(false); }}>{emoji}</button>)}</div><DropdownPointer within=".social-composer" /></>}
           <button className="social-send" onClick={submit} disabled={busy || !draft.trim()} aria-label="Send message"><Send size={20} /></button>
         </div></div></div>
     </div>
@@ -463,7 +489,7 @@ function GroupDrawer({ group, friends, me, busy, onClose, onCreate, onAdd, onRem
   if (!group) return <aside className="social-group-drawer">
     <header><div><b>New group chat</b><span>Up to 10 people</span></div><button onClick={onClose} aria-label="Close"><X size={19} /></button></header>
     <label className="social-group-name"><span>Group name</span><input value={name} onChange={event => setName(event.target.value.slice(0, 48))} placeholder="Group name" autoFocus /></label>
-    <div className="social-drawer-list">{candidates.map(friend => <button key={friend.id} className={`social-drawer-person ${selected.includes(friend.id) ? "selected" : ""}`} onClick={() => setSelected(current => current.includes(friend.id) ? current.filter(id => id !== friend.id) : current.length < 9 ? [...current, friend.id] : current)}><Avatar user={friend} /><span><b>{userLabel(friend)}</b><small>{friend.online ? "Online" : "Offline"}</small></span><i>{selected.includes(friend.id) && <Check size={15} />}</i></button>)}</div>
+    <div className="social-drawer-list">{candidates.map(friend => <button key={friend.id} aria-pressed={selected.includes(friend.id)} className={`social-drawer-person ${selected.includes(friend.id) ? "selected" : ""}`} onClick={() => setSelected(current => current.includes(friend.id) ? current.filter(id => id !== friend.id) : current.length < 9 ? [...current, friend.id] : current)}><Avatar user={friend} /><span><b>{userLabel(friend)}</b><small>{friend.online ? "Online" : "Offline"}</small></span><i>{selected.includes(friend.id) && <Check size={15} />}</i></button>)}</div>
     <button className="social-drawer-primary" disabled={busy || name.trim().length < 2 || !selected.length} onClick={() => void onCreate(name.trim(), selected).then(ok => { if (ok) onClose(); })}><UsersRound size={18} /> Create group</button>
   </aside>;
   return <aside className="social-group-drawer">
@@ -510,10 +536,12 @@ export function DevicePairing({ trusted, onConnected }: { trusted: boolean; onCo
   </details>;
 }
 
-export function SocialPage({ onNotify, onInstanceImported, destination, ...launcher }: PlayLauncher & { onNotify: (message: string, kind?: "error" | "notification") => void; onInstanceImported: (result: ModpackShareImport) => void; destination?: SocialDestination }) {
+export function SocialPage({ onNotify, onInstanceImported, destination, clientSignIn, ...launcher }: PlayLauncher & { clientSignIn?: () => void; onNotify: (message: string, kind?: "error" | "notification") => void; onInstanceImported: (result: ModpackShareImport) => void; destination?: SocialDestination }) {
+  const drafts = useContext(SocialDrafts);
   const [session, setSession] = useState<SessionState>(emptySession);
   const [snapshot, setSnapshot] = useState<Snapshot>(emptySnapshot);
   const [threadOpen, setThreadOpen] = useState(false);
+  const client = !!clientSignIn;
   const [section, setSection] = useState<SocialSection>("play");
   const [selectedFriendId, setSelectedFriendId] = useState<string | null>(null);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
@@ -527,6 +555,28 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
   const [loadFailed, setLoadFailed] = useState(false);
   const [query, setQuery] = useState("");
   const [encryptionOpen, setEncryptionOpen] = useState(false);
+  const detailTrigger = useRef<HTMLElement | null>(null);
+  const socialBody = useRef<HTMLDivElement>(null);
+  function openGroupDetail(view: "members" | "create") {
+    if (clientSignIn) detailTrigger.current = document.activeElement as HTMLElement | null;
+    setEncryptionOpen(false);
+    setGroupDrawer(view);
+  }
+  function closeDetail() {
+    setGroupDrawer(null);
+    setEncryptionOpen(false);
+    const previous = detailTrigger.current;
+    detailTrigger.current = null;
+    if (clientSignIn) requestAnimationFrame(() => {
+      if (previous?.isConnected && previous.getClientRects().length) previous.focus({ preventScroll: true });
+    });
+  }
+  useEffect(() => {
+    if (!client || (!groupDrawer && !encryptionOpen)) return;
+    const body = socialBody.current;
+    if (!body || body.querySelector(":scope > aside")?.contains(document.activeElement)) return;
+    body.querySelector<HTMLElement>(":scope > aside > header button")?.focus({ preventScroll: true });
+  }, [client, groupDrawer, encryptionOpen]);
   const [encryptionLoading, setEncryptionLoading] = useState(false);
   const [encryptionDetails, setEncryptionDetails] = useState<EncryptionDetails | null>(null);
   const selectedFriendIdRef = useRef<string | null>(null);
@@ -536,7 +586,7 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
   const hydrationSequence = useRef(0);
   const mutationVersion = useRef(0);
   const mutationInFlight = useRef(0);
-  const outboundQueue = useRef<Promise<void>>(Promise.resolve());
+  const outboundQueue = useRef<Promise<void> | null>(null);
   const activity = useMemo(() => new Map(snapshot.conversations.map(thread => [thread.friend.id, thread.updatedAt])), [snapshot.conversations]);
   const friends = useMemo(() => [...snapshot.friends].sort((a, b) => (activity.get(b.id) ?? 0) - (activity.get(a.id) ?? 0)), [snapshot.friends, activity]);
   const groups = useMemo(() => [...snapshot.groups].sort((a, b) => b.updatedAt - a.updatedAt), [snapshot.groups]);
@@ -546,6 +596,18 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
   const selectedFriend = selectedGroup ? null : explicitFriend ?? friends[0] ?? null;
   const activeFriendId = selectedFriend?.id;
   const activeGroupId = selectedGroup?.id;
+  // A DM can also open from Friends or a game notification. Reveal it in the
+  // local rail without scrolling the whole page or moving a list already in view.
+  useLayoutEffect(() => {
+    if (!client || !threadOpen || section !== "messages") return;
+    const list = socialBody.current?.querySelector<HTMLElement>(".social-rail-lists");
+    const row = list?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (!list || !row || !list.clientHeight) return;
+    const edge = list.getBoundingClientRect();
+    const rect = row.getBoundingClientRect();
+    if (rect.top < edge.top) list.scrollTop -= edge.top - rect.top;
+    else if (rect.bottom > edge.bottom) list.scrollTop += rect.bottom - edge.bottom;
+  }, [client, threadOpen, section, activeFriendId, activeGroupId]);
   useEffect(() => {
     if (activeGroupId && activeGroupId !== selectedGroupId) setSelectedGroupId(activeGroupId);
     if (activeFriendId && activeFriendId !== selectedFriendId) setSelectedFriendId(activeFriendId);
@@ -554,6 +616,7 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
   useEffect(() => {
     if (!destination) return;
     setThreadOpen(!!destination.friendId);
+    if (destination.friendId) setDirectOpen(true);
     setSelectedFriendId(destination.friendId ?? null);
     setSelectedGroupId(null);
     setGroupDrawer(null);
@@ -581,6 +644,7 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
         if (next.syncWarning && next.syncWarning !== lastSyncWarning.current) onNotify(next.syncWarning, "error");
         lastSyncWarning.current = next.syncWarning;
       } else {
+        drafts?.clear();
         setSession(state);
         if (!state.signedIn) setSnapshot(emptySnapshot);
       }
@@ -593,16 +657,19 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
       if (requestNumber !== loadSequence.current || mutationInFlight.current > 0 || versionAtStart !== mutationVersion.current) return false;
       const message = String(error);
       if (message.includes("device_storage_limit")) {
+        drafts?.clear();
         setDeviceLimit(true);
         setLoading(false);
         return true;
       }
       if (message.replace(/^Error: /,"") === "device_approval_required") {
+        drafts?.clear();
         setNeedsApproval(true);
         setLoading(false);
         return true;
       }
       if (message === "Your Delight Social sign-in expired. Sign in again.") {
+        drafts?.clear();
         setSession(emptySession);
         setSnapshot(emptySnapshot);
         setLoading(false);
@@ -648,7 +715,11 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
 
   const refreshEncryption = async (friendId: string, open = false) => {
     const requestNumber = ++encryptionSequence.current;
-    if (open) setEncryptionOpen(true);
+    if (open) {
+      if (clientSignIn) detailTrigger.current = document.activeElement as HTMLElement | null;
+      setGroupDrawer(null);
+      setEncryptionOpen(true);
+    }
     setEncryptionLoading(true);
     try {
       const details = await invoke<EncryptionDetails>("social_encryption_details", { friendId });
@@ -738,9 +809,27 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
     mutationVersion.current += 1;
     if (mutationInFlight.current === 0) void load(true);
   };
-  const enqueueOutbound = <T,>(task: () => Promise<T>) => {
-    const result = outboundQueue.current.then(task, task);
-    outboundQueue.current = result.then(() => undefined, () => undefined);
+  const enqueueOutbound = (command: string, args: Record<string, unknown>) => {
+    const player = snapshot.session.user?.id;
+    const accountGeneration = snapshot.accountGeneration;
+    const previous = outboundQueue.current;
+    const send = async () => {
+      if (!player) throw Error("Select a Minecraft account before sending.");
+      // The drawer can close while an earlier message is in flight. Only
+      // re-read the selection for queued work. Native checks every dispatch.
+      if (previous) {
+        const active = await invoke<{ id: string; accountGeneration: number } | null>("get_saved_minecraft_profile");
+        if (!active || active.id.replaceAll("-", "").toLowerCase() !== player.replaceAll("-", "").toLowerCase()
+            || active.accountGeneration !== accountGeneration) {
+          throw Error("Your account changed. The queued chat action was cancelled.");
+        }
+      }
+      return invoke<Message>(command, { ...args, player, accountGeneration });
+    };
+    const result = previous ? previous.then(send) : send();
+    const done = result.then(() => undefined, () => undefined);
+    outboundQueue.current = done;
+    void done.then(() => { if (outboundQueue.current === done) outboundQueue.current = null; });
     return result;
   };
 
@@ -782,17 +871,31 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
     <span>Friends is reconnecting…</span>
     <button type="button" onClick={() => { setLoading(true); void hydrate(true); }}>Try again</button>
   </div>;
-  if (!session.signedIn) return <section className="social-auth-state"><h1>Friends</h1><p>Select a Minecraft account in the launcher to use Friends.</p></section>;
-  if (session.needsUsername) return <UsernameSetup busy={busy} onSave={username => { setBusy(true); void invoke<SocialUser>("social_set_username", { username }).then(() => { setLoading(true); window.dispatchEvent(new Event(socialDirectoryChanged)); onNotify("Delight account username saved."); return hydrate(true); }).catch(error => { setLoading(false); onNotify(String(error), "error"); }).finally(() => setBusy(false)); }} />;
-  if (!session.user) return <section className="social-auth-state"><h1>Friends</h1><p>Select a Minecraft account in the launcher to use Friends.</p></section>;
+  if (session.signedIn && session.needsUsername) return <UsernameSetup busy={busy} onSave={username => { setBusy(true); void invoke<SocialUser>("social_set_username", { username }).then(() => { setLoading(true); window.dispatchEvent(new Event(socialDirectoryChanged)); onNotify("Delight account username saved."); return hydrate(true); }).catch(error => { setLoading(false); onNotify(String(error), "error"); }).finally(() => setBusy(false)); }} />;
+  if (!session.signedIn || !session.user) return <section className="social-auth-state">
+    {clientSignIn ? <><UsersRound size={32} /><h1>Social</h1><p>Sign in with your Minecraft account to join a party or chat with friends.</p>
+      <button className="cl-button" onClick={clientSignIn}>Sign in</button></>
+      : <><h1>Friends</h1><p>Select a Minecraft account in the launcher to use Friends.</p></>}
+  </section>;
 
   const lastFor = (friendId: string) => snapshot.messages.filter(message => !message.groupId && message.friendId === friendId && message.kind === "message").at(-1);
   const lastInviteFor = (friendId: string) => snapshot.invites
     .filter(invite => (invite.sender.id === session.user?.id && invite.recipient.id === friendId) || (invite.recipient.id === session.user?.id && invite.sender.id === friendId))
     .reduce<InstanceInvite | undefined>((latest, invite) => !latest || invite.createdAt > latest.createdAt ? invite : latest, undefined);
   const lastForGroup = (groupId: string) => snapshot.messages.filter(message => message.groupId === groupId && message.kind === "message").at(-1);
-  const openFriend = (friend: SocialUser) => { setSelectedFriendId(friend.id); setSelectedGroupId(null); setGroupDrawer(null); setThreadOpen(true); setSection("messages"); };
-  const openGroup = (group: Group) => { setSelectedGroupId(group.id); setSelectedFriendId(null); setGroupDrawer(null); setThreadOpen(true); setSection("messages"); };
+  const openFriend = (friend: SocialUser) => {
+    if (client && (section !== "messages" || groupDrawer)) {
+      setDirectOpen(true);
+      setQuery("");
+    }
+    setEncryptionOpen(false);
+    setSelectedFriendId(friend.id);
+    setSelectedGroupId(null);
+    setGroupDrawer(null);
+    setThreadOpen(true);
+    setSection("messages");
+  };
+  const openGroup = (group: Group) => { setEncryptionOpen(false); setSelectedGroupId(group.id); setSelectedFriendId(null); setGroupDrawer(null); setThreadOpen(true); setSection("messages"); };
   const sendMessage = async (friendId: string, body: string, replyTo?: string) => {
     if (!session.user) return;
     const temporaryId = `pending-${crypto.randomUUID()}`;
@@ -816,7 +919,7 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
     beginMutation();
     setSnapshot(current => ({ ...current, messages: [...current.messages, pending] }));
     try {
-      const sent = await enqueueOutbound(() => invoke<Message>("social_send_message", { friendId, text: body, replyTo: replyTo || null }));
+      const sent = await enqueueOutbound("social_send_message", { friendId, text: body, replyTo: replyTo || null });
       setSnapshot(current => ({ ...current, messages: current.messages.map(message => message.id === temporaryId ? sent : message) }));
     } catch (error) {
       setSnapshot(current => ({ ...current, messages: current.messages.map(message => message.id === temporaryId ? { ...message, deliveryState: "failed" } : message) }));
@@ -829,7 +932,7 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
     beginMutation();
     setSnapshot(current => ({ ...current, messages: current.messages.map(message => message.id === messageId ? { ...message, text: body, editedAt: Date.now() } : message) }));
     try {
-      const updated = await enqueueOutbound(() => invoke<Message>("social_edit_message", { friendId, messageId, text: body }));
+      const updated = await enqueueOutbound("social_edit_message", { friendId, messageId, text: body });
       setSnapshot(current => ({ ...current, messages: current.messages.map(message => message.id === updated.id ? updated : message) }));
     } catch (error) {
       if (previous) setSnapshot(current => ({ ...current, messages: current.messages.map(message => message.id === messageId ? previous! : message) }));
@@ -844,7 +947,7 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
     beginMutation();
     setSnapshot(current => ({ ...current, messages: [...current.messages, pending] }));
     try {
-      const reaction = await enqueueOutbound(() => invoke<Message>("social_react", { friendId, messageId, emoji, add }));
+      const reaction = await enqueueOutbound("social_react", { friendId, messageId, emoji, add });
       setSnapshot(current => ({ ...current, messages: current.messages.map(message => message.id === temporaryId ? reaction : message) }));
     } catch (error) {
       setSnapshot(current => ({ ...current, messages: current.messages.filter(message => message.id !== temporaryId) }));
@@ -859,7 +962,7 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
     setSnapshot(current => ({ ...current, messages: current.messages.map(message => message.id === messageId ? { ...message, pinned } : message) }));
     setBusy(true);
     try {
-      const updated = await enqueueOutbound(() => invoke<Message>("social_pin_message", { friendId, messageId, pinned }));
+      const updated = await enqueueOutbound("social_pin_message", { friendId, messageId, pinned });
       setSnapshot(current => ({ ...current, messages: current.messages.map(message => message.id === updated.id ? updated : message) }));
     } catch (error) {
       setSnapshot(current => ({ ...current, messages: current.messages.map(message => message.id === messageId ? { ...message, pinned: !pinned } : message) }));
@@ -877,7 +980,7 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
     beginMutation();
     setSnapshot(current => ({ ...current, messages: [...current.messages, pending] }));
     try {
-      const sent = await enqueueOutbound(() => invoke<Message>("social_send_group_message", { groupId, text: body, replyTo: replyTo || null }));
+      const sent = await enqueueOutbound("social_send_group_message", { groupId, text: body, replyTo: replyTo || null });
       setSnapshot(current => ({ ...current, messages: current.messages.map(message => message.id === temporaryId ? sent : message) }));
     } catch (error) {
       setSnapshot(current => ({ ...current, messages: current.messages.map(message => message.id === temporaryId ? { ...message, deliveryState: "failed" } : message) }));
@@ -889,7 +992,7 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
     beginMutation();
     setSnapshot(current => ({ ...current, messages: current.messages.map(message => message.id === messageId ? { ...message, text: body, editedAt: Date.now() } : message) }));
     try {
-      const updated = await enqueueOutbound(() => invoke<Message>("social_edit_group_message", { groupId, messageId, text: body }));
+      const updated = await enqueueOutbound("social_edit_group_message", { groupId, messageId, text: body });
       setSnapshot(current => ({ ...current, messages: current.messages.map(message => message.id === updated.id ? updated : message) }));
     } catch (error) { if (previous) setSnapshot(current => ({ ...current, messages: current.messages.map(message => message.id === messageId ? previous! : message) })); onNotify(String(error), "error"); }
     finally { finishMutation(); }
@@ -901,7 +1004,7 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
     beginMutation();
     setSnapshot(current => ({ ...current, messages: [...current.messages, pending] }));
     try {
-      const reaction = await enqueueOutbound(() => invoke<Message>("social_react_group", { groupId, messageId, emoji, add }));
+      const reaction = await enqueueOutbound("social_react_group", { groupId, messageId, emoji, add });
       setSnapshot(current => ({ ...current, messages: current.messages.map(message => message.id === temporaryId ? reaction : message) }));
     } catch (error) {
       setSnapshot(current => ({ ...current, messages: current.messages.filter(message => message.id !== temporaryId) }));
@@ -915,7 +1018,7 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
     setSnapshot(current => ({ ...current, messages: current.messages.map(message => message.id === messageId ? { ...message, pinned } : message) }));
     setBusy(true);
     try {
-      const updated = await enqueueOutbound(() => invoke<Message>("social_pin_group_message", { groupId, messageId, pinned }));
+      const updated = await enqueueOutbound("social_pin_group_message", { groupId, messageId, pinned });
       setSnapshot(current => ({ ...current, messages: current.messages.map(message => message.id === updated.id ? updated : message) }));
     } catch (error) {
       setSnapshot(current => ({ ...current, messages: current.messages.map(message => message.id === messageId ? { ...message, pinned: !pinned } : message) }));
@@ -963,39 +1066,56 @@ export function SocialPage({ onNotify, onInstanceImported, destination, ...launc
       (list?.querySelector<HTMLElement>(".social-friend-row.active, .social-group-row.active") ?? list?.querySelector<HTMLInputElement>("input"))?.focus({preventScroll:true});
     });
   };
+  const hasContacts = friends.length + groups.length > 0;
+  const messageStart = clientSignIn && <section className="cx-message-start" data-contacts={hasContacts}>
+    <ChatCircleDotsIcon size={32} aria-hidden="true" />
+    <h2>{hasContacts ? "Choose a conversation" : "No conversations yet"}</h2>
+    <div>
+      {friends.length > 0 && <button className="cl-button" onClick={() => openGroupDetail("create")}><UsersRound size={17}/>New group</button>}
+      <button className="cl-button" onClick={() => { setSection("friends"); setGroupDrawer(null); }}><UserPlus size={17}/>Add a friend</button>
+    </div>
+  </section>;
   const threadList = <div className="social-rail">
 
       <label className="social-thread-filter"><Search size={15} /><input aria-label="Search conversations" placeholder="Search conversations…" type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
       <div className="social-rail-lists">
         {query.trim() && !visibleFriends.length && !visibleGroups.length && <small className="social-filter-empty">No matching conversations</small>}
         <section className={`social-rail-section ${directOpen ? "open" : "closed"}`}>
-          <div className="social-rail-heading"><button className="social-rail-collapse" aria-expanded={directOpen} onClick={() => setDirectOpen(value => !value)}><ChevronDown size={15} /><span>Direct messages</span></button><button onClick={() => { setSection("friends"); setGroupDrawer(null); setEncryptionOpen(false); }} aria-label="Add friend"><Plus size={17} /></button></div>
-          {directOpen && <div className="social-conversation-list">{visibleFriends.map(friend => { const message = lastFor(friend.id); const invite = lastInviteFor(friend.id); const inviteIsLatest = invite && (!message || invite.createdAt > message.createdAt); const incoming = invite?.recipient.id === session.user?.id; return <FriendRow key={friend.id} user={friend} active={section === "messages" && selectedFriend?.id === friend.id && !selectedGroup} preview={inviteIsLatest ? (incoming ? `Invited you to play ${invite.instanceName}` : `Invite sent: ${invite.instanceName}`) : message ? (message.text || "Image") : "Start a conversation"} time={inviteIsLatest ? invite.createdAt : message?.createdAt} onClick={() => openFriend(friend)} />; })}</div>}
+          <div className="social-rail-heading"><button className="social-rail-collapse" aria-expanded={directOpen} onClick={() => setDirectOpen(value => !value)}><ChevronDown size={15} /><span>Direct messages</span></button><button onClick={() => { setSection("friends"); setGroupDrawer(null); setEncryptionOpen(false); }} aria-label="Add friend" title="Add friend"><Plus size={17} /></button></div>
+          {client && directOpen && !query.trim() && !friends.length && <small className="social-filter-empty">No direct messages yet</small>}
+          {directOpen && <div className="social-conversation-list">{visibleFriends.map(friend => { const message = lastFor(friend.id); const invite = lastInviteFor(friend.id); const inviteIsLatest = invite && (!message || invite.createdAt > message.createdAt); const incoming = invite?.recipient.id === session.user?.id; return <FriendRow key={friend.id} user={friend} active={section === "messages" && (!clientSignIn || threadOpen) && selectedFriend?.id === friend.id && !selectedGroup} preview={inviteIsLatest ? (incoming ? `Invited you to play ${invite.instanceName}` : `Invite sent: ${invite.instanceName}`) : message ? (message.text || "Image") : "Start a conversation"} time={inviteIsLatest ? invite.createdAt : message?.createdAt} onClick={() => openFriend(friend)} />; })}</div>}
         </section>
         <section className={`social-rail-section ${groupsOpen ? "open" : "closed"}`}>
-          <div className="social-rail-heading"><button className="social-rail-collapse" aria-expanded={groupsOpen} onClick={() => setGroupsOpen(value => !value)}><ChevronDown size={15} /><span>Group chats</span></button><button onClick={() => setGroupDrawer("create")} aria-label="Create group chat"><Plus size={17} /></button></div>
-          {groupsOpen && <div className="social-conversation-list">{visibleGroups.map(group => <GroupRow key={group.id} group={group} active={section === "messages" && selectedGroup?.id === group.id} message={lastForGroup(group.id)} onClick={() => openGroup(group)} />)}</div>}
+          <div className="social-rail-heading"><button className="social-rail-collapse" aria-expanded={groupsOpen} onClick={() => setGroupsOpen(value => !value)}><ChevronDown size={15} /><span>Group chats</span></button><button onClick={() => openGroupDetail("create")} disabled={client && !friends.length} aria-label="Create group chat" title="Create group chat"><Plus size={17} /></button></div>
+          {client && groupsOpen && !query.trim() && !groups.length && <small className="social-filter-empty">No group chats yet</small>}
+          {groupsOpen && <div className="social-conversation-list">{visibleGroups.map(group => <GroupRow key={group.id} group={group} active={section === "messages" && (!clientSignIn || threadOpen) && selectedGroup?.id === group.id} message={lastForGroup(group.id)} onClick={() => openGroup(group)} />)}</div>}
         </section>
       </div>
     </div>;
   return <div className="social-page">
-    <nav className="social-workspace-nav" aria-label="Social views">
+    <nav className={clientSignIn ? "ch-sections cx-tabs" : "social-workspace-nav"} aria-label="Social views">
       {([{id:"play", label:"Party", icon:Gamepad2}, {id:"messages", label:"Messages", icon:ChatCircleDotsIcon},
         {id:"friends", label:"Friends", icon:UsersRound}, {id:"inbox", label:"Inbox", icon:Inbox}] as const).map(({id,label,icon:Icon}) =>
         <button key={id} aria-current={section === id ? "page" : undefined}
           aria-label={label} title={label}
           aria-description={id === "inbox" && inboxCount > 0 ? `${inboxCount} pending` : undefined}
           onClick={() => { setSection(id); setThreadOpen(false); setGroupDrawer(null); setEncryptionOpen(false); }}>
-          <Icon aria-hidden="true" />
+          <Icon aria-hidden="true" size={clientSignIn ? 16 : undefined} />{clientSignIn && <span>{label}</span>}
           {id === "inbox" && inboxCount > 0 && <b aria-hidden="true">{inboxCount > 99 ? "99+" : inboxCount}</b>}
         </button>)}
     </nav>
-    <div className="social-main" data-thread={section === "messages" && threadOpen}>
-      {section === "messages" && <div hidden={threadOpen} className="social-thread-list">{threadList}</div>}
-      {section === "play" ? <SocialPlay {...launcher} me={session.user} friends={snapshot.friends} onFriends={() => setSection("friends")} /> : section === "friends" ? <FriendsView snapshot={snapshot} busy={busy} onAdd={name => action(() => invoke("social_send_friend_request", { username: name }))} onOpen={openFriend} onRemove={id => void action(() => invoke("social_remove_friend", { userId: id }))} /> : section === "inbox" ? <InboxView onAccept={acceptInstanceInvite} onDecline={declineInstanceInvite} onRevoke={revokeInstanceInvite} snapshot={snapshot} busy={busy} onAcceptFriend={id => void action(() => invoke("social_accept_friend_request", { userId: id }))} onDeclineFriend={id => void action(() => invoke("social_decline_friend_request", { userId: id }))} /> : !threadOpen ? null : selectedGroup ? <GroupConversationView onBack={backToMessages} key={selectedGroup.id} me={session.user} group={selectedGroup} messages={snapshot.messages} busy={busy} onMembers={() => setGroupDrawer("members")} onRename={name => updateGroupName(selectedGroup.id, name)} onIcon={file => void updateGroupIcon(selectedGroup.id, file)} onSend={(text, replyTo) => void sendGroupMessage(selectedGroup.id, text, replyTo)} onEdit={(messageId, text) => void editGroupMessage(selectedGroup.id, messageId, text)} onReact={(messageId, emoji, add) => void sendGroupReaction(selectedGroup.id, messageId, emoji, add)} onPin={(messageId, pinned) => void pinGroupMessage(selectedGroup.id, messageId, pinned)} /> : selectedFriend ? <ConversationView onBack={backToMessages} key={selectedFriend.id} me={session.user} friend={selectedFriend} messages={snapshot.messages} invites={snapshot.invites} busy={busy} encryption={encryptionDetails?.friendId === selectedFriend.id ? encryptionDetails : null} onOpenEncryption={() => void refreshEncryption(selectedFriend.id, true)} onSend={(text, replyTo) => void sendMessage(selectedFriend.id, text, replyTo)} onEdit={(messageId, text) => void editMessage(selectedFriend.id, messageId, text)} onReact={(messageId, emoji, add) => void sendReaction(selectedFriend.id, messageId, emoji, add)} onPin={(messageId, pinned) => void pinMessage(selectedFriend.id, messageId, pinned)} onAcceptInvite={invite => void acceptInstanceInvite(invite)} onDeclineInvite={declineInstanceInvite} onRevokeInvite={revokeInstanceInvite} /> : <section className="social-no-conversation"><MessageCircle size={34} /><h2>No conversations yet</h2><p>Create a group chat or add a friend by their Minecraft username.</p><button onClick={() => { setSection("friends"); setGroupDrawer(null); setEncryptionOpen(false); }}><UserPlus size={18} /> Add a friend</button></section>}
+    <div ref={socialBody} className="social-main" data-view={section} data-thread={section === "messages" && threadOpen}
+      onKeyDown={event => {
+        if (!clientSignIn || (!groupDrawer && !encryptionOpen) || event.key !== "Escape" || event.defaultPrevented) return;
+        event.preventDefault();
+        event.stopPropagation();
+        closeDetail();
+      }}>
+      {section === "messages" && <div hidden={!client && threadOpen} className="social-thread-list">{threadList}</div>}
+      {section === "play" ? <SocialPlay {...launcher} client={client} me={session.user} friends={snapshot.friends} onFriends={() => setSection("friends")} /> : section === "friends" ? <FriendsView client={client} snapshot={snapshot} busy={busy} onAdd={name => action(() => invoke("social_send_friend_request", { username: name }))} onOpen={openFriend} onRemove={id => void action(() => invoke("social_remove_friend", { userId: id }))} /> : section === "inbox" ? <InboxView onAccept={acceptInstanceInvite} onDecline={declineInstanceInvite} onRevoke={revokeInstanceInvite} snapshot={snapshot} busy={busy} onAcceptFriend={id => void action(() => invoke("social_accept_friend_request", { userId: id }))} onDeclineFriend={id => void action(() => invoke("social_decline_friend_request", { userId: id }))} /> : !threadOpen ? messageStart : selectedGroup ? <GroupConversationView onBack={backToMessages} key={JSON.stringify([session.user.id, selectedGroup.id])} me={session.user} group={selectedGroup} messages={snapshot.messages} busy={busy} onMembers={() => openGroupDetail("members")} onRename={name => updateGroupName(selectedGroup.id, name)} onIcon={file => void updateGroupIcon(selectedGroup.id, file)} onSend={(text, replyTo) => void sendGroupMessage(selectedGroup.id, text, replyTo)} onEdit={(messageId, text) => void editGroupMessage(selectedGroup.id, messageId, text)} onReact={(messageId, emoji, add) => void sendGroupReaction(selectedGroup.id, messageId, emoji, add)} onPin={(messageId, pinned) => void pinGroupMessage(selectedGroup.id, messageId, pinned)} /> : selectedFriend ? <ConversationView onBack={backToMessages} key={JSON.stringify([session.user.id, selectedFriend.id])} me={session.user} friend={selectedFriend} messages={snapshot.messages} invites={snapshot.invites} busy={busy} encryption={encryptionDetails?.friendId === selectedFriend.id ? encryptionDetails : null} onOpenEncryption={() => void refreshEncryption(selectedFriend.id, true)} onSend={(text, replyTo) => void sendMessage(selectedFriend.id, text, replyTo)} onEdit={(messageId, text) => void editMessage(selectedFriend.id, messageId, text)} onReact={(messageId, emoji, add) => void sendReaction(selectedFriend.id, messageId, emoji, add)} onPin={(messageId, pinned) => void pinMessage(selectedFriend.id, messageId, pinned)} onAcceptInvite={invite => void acceptInstanceInvite(invite)} onDeclineInvite={declineInstanceInvite} onRevokeInvite={revokeInstanceInvite} /> : <section className="social-no-conversation"><MessageCircle size={34} /><h2>No conversations yet</h2><p>Create a group chat or add a friend by their Minecraft username.</p><button onClick={() => { setSection("friends"); setGroupDrawer(null); setEncryptionOpen(false); }}><UserPlus size={18} /> Add a friend</button></section>}
       {section === "friends" && <DevicePairing trusted />}
-      {groupDrawer && <GroupDrawer group={groupDrawer === "members" ? selectedGroup : null} friends={snapshot.friends} me={session.user} busy={busy} onClose={() => setGroupDrawer(null)} onCreate={createGroup} onAdd={userId => void action(() => invoke("social_add_group_member", { groupId: selectedGroup?.id, userId }))} onRemove={userId => void action(() => invoke("social_remove_group_member", { groupId: selectedGroup?.id, userId }))} onOpenFriend={openFriend} />}
-      {encryptionOpen && selectedFriend && <EncryptionDrawer friend={selectedFriend} details={encryptionDetails?.friendId === selectedFriend.id ? encryptionDetails : null} loading={encryptionLoading} busy={busy} onClose={() => setEncryptionOpen(false)} onVerify={() => void acknowledgeEncryption(selectedFriend.id, true)} onContinue={() => void acknowledgeEncryption(selectedFriend.id, false)} />}
+      {groupDrawer && <GroupDrawer group={groupDrawer === "members" ? selectedGroup : null} friends={snapshot.friends} me={session.user} busy={busy} onClose={closeDetail} onCreate={createGroup} onAdd={userId => void action(() => invoke("social_add_group_member", { groupId: selectedGroup?.id, userId }))} onRemove={userId => void action(() => invoke("social_remove_group_member", { groupId: selectedGroup?.id, userId }))} onOpenFriend={openFriend} />}
+      {encryptionOpen && selectedFriend && <EncryptionDrawer friend={selectedFriend} details={encryptionDetails?.friendId === selectedFriend.id ? encryptionDetails : null} loading={encryptionLoading} busy={busy} onClose={closeDetail} onVerify={() => void acknowledgeEncryption(selectedFriend.id, true)} onContinue={() => void acknowledgeEncryption(selectedFriend.id, false)} />}
     </div>
   </div>;
 }

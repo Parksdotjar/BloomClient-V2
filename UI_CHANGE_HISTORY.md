@@ -1,3 +1,27 @@
+## December 23, 2026 - Client Home 18 optional download preview
+
+Parks requested a polished first-use preview from Ctrl+K with deliberate spacing, icons and a real Steve skin. He approved “Meet Client mode” for the introduction and asked to keep that phrasing rare. The private /mock client command presents Home, Locker and Messages in a screenshot gallery with keyboard navigation, an enlarged view and simulated local progress. The original test player used a placeholder skin. New screenshots use the in-game default Steve on fictional accounts. A reduced-motion hover rule initially moved side buttons out of the click target. Each slide now owns its position independently.
+
+This command is available in development and explicitly opted-in private builds. It has no updater or file transfer behavior. Choosing Switch to Client calls the ordinary interface switch.
+
+## December 23, 2026 - Client Home 17 interface switching
+
+Parks requested a review of the transition between Client and Launcher while game tests are paused. The private preview keeps the current shell usable during loading, handles unavailable assets or settings storage, restores focus and returns to the chosen Home layout. Settings in Client exposes the Launcher layout. Reset settings names the default mode and returns to Launcher Home. The Quick switcher can find Interface mode by either name.
+
+Opening Instances from Client now targets the current Play selection. Launcher retains its own editor until the player selects another pack. The two layouts use the same launch guard and busy state. View and keyboard navigation share general page actions. The Messages sidebar stays in Client. Ordinary unsent messages can follow the conversation between modes in memory and clear on account change. The desktop report draft, live task queue and Home 16 file choices remain outside the mode-specific view.
+
+## December 23, 2026 - Client Home 16 file conflict preview
+
+Parks reported a stopped Matcha import on Home 15 when the matching cosmetics file was already present. He requested an in-place choice for recoverable conflicts. The private preview repairs a verified missing receipt automatically and offers the current and incoming alternatives for different files. A native queue keeps a pending choice available across navigation. File and dependency validation still runs before publication. A saved instance is identified as saved if later setup fails. The existing single-mod inline confirmation stays in place.
+
+The cross-page dialog is a new design for review. Isolated tests covered both modes, multiple choices, long filenames, Escape, outside cancellation and keyboard focus. Live account and multiplayer behavior remain unverified.
+
+## December 22, 2026 - Client Home 15 remaining pages and the Messages sidebar
+
+Parks requested Client layouts for the remaining destinations and specifically asked to retain the left DM sidebar from the Clover preview. The app-wide navigation remains in the Client header. The compact Launcher Social drawer originally hid the conversation list when a thread opened. Client Messages now keeps both visible at supported desktop sizes, with a shared scroll area for direct and group chats. Account recovery, chat security and party actions still use their existing services.
+
+Portal now exposes instance ownership, server entry and a selected-instance default. Alula keeps account history, drafts and pack context. Games, logs, local extension pages and the instance library retry state all stay in the Client frame. The isolated fixtures in tests/client-pages-ui.mjs cover the new routes and the approved conversation layout. This is private preview work on v1.4.7.
+
 ## December 18, 2026 - Preset and update fixes
 
 Parks requested the four fixes from the private release review. The 2.6.x preview shortens stacked update labels and adds a versioned Play action to Downloads. This addresses accidentally playing the old instance after installing a copy. Manual changes show Custom. Reapply Preset returns to the last choice. Restore wins over simultaneous item and XP edits. A restart notice replaces forced in-world texture reloads for 26.x presets after a native crash during reload.

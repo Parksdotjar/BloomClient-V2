@@ -1,4 +1,5 @@
 import { useDropdownPresence } from "./useDropdownPresence";
+import { DropdownPointer } from "./DropdownPointer";
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { CheckIcon as Check, CaretRightIcon as ChevronRight, ArrowCounterClockwiseIcon as RotateCcw } from "../launcher-icons";
@@ -9,15 +10,15 @@ type Anchor = RefObject<HTMLButtonElement | null>;
 type MenuState = { owner: string; section: string | null; openSection: (id: string | null) => void; close: () => void };
 const FilterContext = createContext<MenuState | null>(null);
 
-function usePosition(menu: RefObject<HTMLDivElement | null>, anchor: Anchor, child: boolean, visible: boolean) {
+function usePosition(menu: RefObject<HTMLDivElement | null>, anchor: Anchor, child: boolean, visible: boolean, preferredWidth = child ? 204 : 196) {
   useLayoutEffect(() => {
     const element = menu.current, button = anchor.current;
     if (!visible || !element || !button) return;
     const place = () => {
       const row = button.getBoundingClientRect();
       const edge = 8, gap = 4;
-      const width = Math.min(child ? 204 : 196, window.innerWidth - 2 * edge);
-      const size = fitFloatingMenu(row, width, element.scrollHeight + 2, row.left);
+      const width = Math.min(preferredWidth, window.innerWidth - 2 * edge);
+      const size = fitFloatingMenu(row, width, element.scrollHeight + 2);
       if (child) {
         const surface = button.closest<HTMLElement>('[role="menu"]')!;
         const parent = surface.getBoundingClientRect();
@@ -35,7 +36,7 @@ function usePosition(menu: RefObject<HTMLDivElement | null>, anchor: Anchor, chi
     observer.observe(button); observer.observe(element);
     window.addEventListener("resize", place); window.addEventListener("scroll", place, true);
     return () => { observer.disconnect(); window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); };
-  }, [anchor, menu, child, visible]);
+  }, [anchor, menu, child, visible, preferredWidth]);
 }
 
 function navigateRows(event: KeyboardEvent<HTMLDivElement>) {
@@ -53,14 +54,15 @@ function navigateRows(event: KeyboardEvent<HTMLDivElement>) {
   if (next) { event.preventDefault(); event.stopPropagation(); next.focus(); }
 }
 
-export function FilterMenu({ open, id, title, anchor, onClose, children }: {
-  open: boolean; id: string; title: string; anchor: Anchor; onClose: () => void; children: ReactNode;
+export function FilterMenu({ open, id, title, anchor, onClose, children, width, searchResults }: {
+  open: boolean; id: string; title: string; anchor: Anchor; onClose: () => void; children: ReactNode; width?: number;
+  searchResults?: string;
 }) {
   const menu = useRef<HTMLDivElement>(null);
   const [section, openSection] = useState<string | null>(null);
   const close = () => { onClose(); anchor.current?.focus({ preventScroll: true }); };
   const visible = useDropdownPresence(open, menu);
-  usePosition(menu, anchor, false, open);
+  usePosition(menu, anchor, false, open, width);
   useLayoutEffect(() => {
     if (!open) { openSection(null); return; }
     menu.current?.querySelector<HTMLElement>("input,button:enabled")?.focus({ preventScroll: true });
@@ -79,12 +81,24 @@ export function FilterMenu({ open, id, title, anchor, onClose, children }: {
   return createPortal(<FilterContext.Provider value={{owner:id,section,openSection,close}}>
     <div ref={menu} inert={!open} id={id} data-filter-owner={id} role="menu" aria-label={title} className="launcher-filter-menu"
       onKeyDown={e => {
+        if (searchResults && e.target instanceof Element) {
+          // Let the browser own Tab inside the embedded toolbar or folder dialog.
+          // focusin handles leaving this menu, including by Shift+Tab.
+          if (e.key === "Tab" || e.target.closest("dialog[open]")) return;
+          if (e.target.matches("input[type=search]") && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+            const results = [...e.currentTarget.querySelectorAll<HTMLButtonElement>(searchResults)]
+              .filter(row => !row.disabled && row.getClientRects().length);
+            e.preventDefault(); e.stopPropagation();
+            (e.key === "ArrowDown" ? results[0] : results.at(-1))?.focus();
+            return;
+          }
+        }
         if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
         else if (e.key === "Tab") { close(); }
         else navigateRows(e);
       }}>
       {children}
-    </div></FilterContext.Provider>, document.body);
+    </div><DropdownPointer anchor={anchor} /></FilterContext.Provider>, document.body);
 }
 
 export function FilterSection({ label, value, options, onChange, disabled }: {

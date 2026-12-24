@@ -94,6 +94,9 @@ for(const [theme,width,height] of [["oled",1320,800],["light",980,650],["pine",9
  assert(await view.evaluate(v=>v.scrollWidth<=v.clientWidth));
  await button("Apply repair").click();
  await button("Undo last repair").click();
+ // Allow the automatic check after the preceding repair to finish.
+ await page.waitForTimeout(650);
+ assert.equal(await button("Undo change").count(),1);
  await button("Undo change").click();
  await button("Review fix").waitFor();
  assert.equal(await page.evaluate(()=>window.health.edits),2);

@@ -1,0 +1,474 @@
+/* Verify this lazy sheet is usable before swapping the application shell. */
+:root { --delight-client-styles: ready; }
+
+/* Keep the native title bar services alive on all Client destinations. */
+:root .app-shell.desktop-redesign[data-client-frame] {
+  --ch-gutter: clamp(32px, 5.2vw, 108px);
+  --desktop-title-height: 56px;
+  --ch-frame-button: 42px;
+  --desktop-trailing-edge: 0px;
+  --desktop-rail-width: 0px;
+  --desktop-context-width: 0px;
+  --desktop-inner-radius: 0px;
+  --app-sidebar-width: 0px;
+  --account-island-height: 34px;
+  --account-island-avatar: 32px;
+  --ch-faint: color-mix(in srgb, var(--text) 18%, transparent);
+  padding: 0;
+}
+:root .app-shell.desktop-redesign[data-client-frame] > main.content {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  margin: 0;
+  height: 100dvh;
+  width: 100%;
+  overflow: hidden;
+}
+:root .app-shell.desktop-redesign[data-client-frame]:not([data-wallpaper]) > main.content {
+  background: var(--desktop-canvas);
+}
+:root .app-shell.desktop-redesign[data-client-frame] > .launcher-snowfall {
+  --snowfall-start: 0px;
+  --snowfall-end: 0px;
+}
+/* Replace the rectangular frame frost with the soft edge on Home below. */
+[data-client-frame] > .desktop-titlebar { background: transparent; }
+.app-shell.desktop-redesign[data-client-frame][data-wallpaper]::before { content: none; }
+[data-client-frame]:is([data-wallpaper], :has(.client-frame[data-instance-background])) {
+  --ch-top-ink: #fff;
+  --ch-top-shadow: 0 1px 3px rgb(0 0 0 / 55%);
+}
+[data-client-frame] .desktop-frame-controls {
+  color: var(--ch-top-ink, var(--text));
+  text-shadow: var(--ch-top-shadow, none);
+}
+[data-client-frame] .desktop-title-start { padding-left: 14px; align-items: center; }
+[data-client-frame]:is([data-wallpaper], :has(.client-frame[data-instance-background])) .desktop-title-brand img { filter: brightness(0) invert(1); }
+[data-client-frame] .desktop-notification-center { --desktop-title-height: 40px; align-self: center; }
+[data-client-frame] .desktop-frame-control { width: var(--ch-frame-button); }
+[data-client-frame] .report-circle { width: 30px; }
+[data-client-frame] .desktop-menu-popup { color: var(--text); }
+/* Keep the shared profile and sign-in popovers outside the title bar.
+   Reserve their trigger between Settings and the four frame buttons. */
+[data-client-frame] .ch-tools { margin-right: calc(var(--account-island-height) + 16px); }
+:root .app-shell.desktop-redesign[data-client-frame] > .account-island {
+  left: auto;
+  right: calc(4 * var(--ch-frame-button) + 1px + 8px);
+  bottom: auto;
+  top: calc((var(--desktop-title-height) - var(--account-island-height)) / 2);
+  z-index: 501;
+}
+.desktop-redesign[data-client-frame] .account-island .rail-account-trigger {
+  grid-template-columns: 1fr;
+  width: var(--account-island-height);
+  padding: 0;
+  border-radius: 9px;
+  backdrop-filter: none;
+  background: var(--desktop-island-color);
+  border-color: var(--desktop-line);
+  color: var(--desktop-island-ink);
+  box-shadow: none;
+}
+[data-client-frame] .rail-account-trigger :is(.account-island-copy, .account-island-arrow) { display: none; }
+:root .app-shell.desktop-redesign[data-client-frame] .account-island .profile-popover[role="menu"] {
+  left: auto;
+  right: 0;
+  top: calc(100% + 10px);
+  bottom: auto;
+  max-height: calc(100dvh - var(--desktop-title-height) - 10px);
+  background: var(--desktop-island-color, #101010);
+}
+.client-frame {
+  --ch-control: var(--wallpaper-control, var(--control));
+  --ch-hover: color-mix(in srgb, var(--control) 85%, var(--text));
+  position: relative;
+  height: 100%;
+  isolation: isolate;
+  overflow: clip;
+  --ch-rise: var(--ch-library-rise, 0);
+  --ch-scroll-blur: calc(var(--ch-rise) * 14px);
+  color: var(--text);
+}
+.client-frame[data-destination] { --ch-rise: .78; --ch-scroll-blur: 0px; }
+.client-frame > :is(.client-home, .client-page) {
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding-top: var(--desktop-title-height);
+}
+.client-home {
+  --ch-rise: var(--ch-library-rise, 0);
+  padding-inline: var(--ch-gutter);
+}
+.client-frame > :is(.client-home, .client-page)[inert] { opacity: 0; pointer-events: none; }
+.client-page[inert] { translate: 0 54%; }
+/* Blend a single blurred view behind the page. Changing the radius of
+   two full-window filters during entry stalls the first few frames. */
+.ch-page-frost {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+}
+:root:not([data-performance=ultra]) .ch-page-frost { backdrop-filter: blur(11px); }
+.client-frame[data-destination] > .ch-page-frost { opacity: 1; }
+/* Reset the property list too so a motion preference change cancels
+   transitions already running, even halfway through a return to Play. */
+:root[data-animations=off] .client-frame {
+  & > :is(.client-home, .ch-page-frost, .client-page), & > .ch-background img,
+  & > .ch-background::after, &::before { transition: none; }
+}
+/* Only animate the handoff. While browsing Instances, blur and tint must
+   follow the actual scroll position with no transition chasing the wheel. */
+:root[data-animations=on]:not([data-performance=ultra]) .client-frame:has(> .client-page[data-moving]) {
+  --ch-travel: 400ms;
+  --ch-ease: cubic-bezier(.28,.68,.28,1);
+  --ch-focus: var(--ch-travel) cubic-bezier(.22,.56,.26,1);
+  &:not([data-destination]) {
+    --ch-travel: 340ms;
+    --ch-ease: cubic-bezier(.42,.06,.62,.72);
+    --ch-focus: var(--ch-travel) cubic-bezier(.45,0,.6,1);
+  }
+  & > .client-page {
+    transition: translate var(--ch-travel) var(--ch-ease), opacity 250ms cubic-bezier(.3,.12,.3,1);
+  }
+  & > .client-page[inert] {
+    transition: translate var(--ch-travel) var(--ch-ease), opacity 260ms cubic-bezier(.46,0,.72,.47);
+  }
+  & > .client-home { transition: opacity 210ms ease-in-out 125ms; }
+  & > .client-home[inert] { transition: opacity 145ms ease-out; }
+  & > .ch-background img { transition: filter var(--ch-focus); }
+  & > .ch-page-frost, & > .ch-background::after { transition: opacity var(--ch-focus); }
+  &::before { transition: backdrop-filter var(--ch-focus), background-color var(--ch-focus); }
+  /* The destination moves as one sheet, including its Back button. */
+  & :is(.ch-stage, .ch-identity, .cx-enter, .ch-locker-body, .cl-enter,
+         .ch-settings .settings-section, .cn-page :is(.cn-landscape, .cn-quick, .cn-details, .creation-advanced),
+         .ci-editor :is(.ci-actions, .ci-filters, .ci-counts, .health-label)) {
+    animation-duration: 0s;
+    animation-delay: 0s;
+  }
+  /* Reserve pagination immediately when the first installed items arrive. */
+  & .ci-editor .instance-pagination { transition: none; }
+}
+/* Instance artwork stays behind the shared frame. The fixed mode uses the shell's own wallpaper. */
+.ch-background, .ch-background img, .ch-background::after {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.ch-background { z-index: -1; overflow: hidden; background: var(--desktop-canvas); }
+.ch-background img { object-fit: cover; object-position: center; }
+.ch-background::after {
+  content: "";
+  background: var(--desktop-canvas);
+  opacity: calc(.42 + var(--ch-rise) * .27);
+}
+:root:not([data-performance=ultra]) .ch-background img { filter: blur(var(--ch-scroll-blur)); }
+@keyframes ch-crossfade { from { opacity: 0; } }
+:root[data-animations=on] .ch-previous + .ch-landscape { animation: ch-crossfade .36s ease-out; }
+[data-wallpaper] .client-frame::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  backdrop-filter: blur(var(--ch-scroll-blur));
+}
+:root[data-performance=ultra] [data-wallpaper] .client-frame::before { backdrop-filter: none; }
+/* Fade the tint and the blur together. The overlay sits below all controls
+   and ends above the launch group, even on compact windows. */
+[data-wallpaper] .client-frame::after, .client-frame[data-instance-background]::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: calc(var(--desktop-title-height) + clamp(64px, 10vh, 88px));
+  z-index: -1;
+  pointer-events: none;
+  background: rgb(0 0 0 / 32%);
+  mask-image: linear-gradient(to bottom, #000, rgb(0 0 0 / 88%) 38%, rgb(0 0 0 / 64%) 60%, rgb(0 0 0 / 17%) 84%, transparent);
+  backdrop-filter: blur(7px);
+}
+:root[data-theme=light] .client-frame[data-instance-background]::after,
+[data-wallpaper] .client-frame::after { background: rgb(0 0 0 / 46%); }
+:root[data-performance=ultra] .client-frame::after { backdrop-filter: none; }
+:is([data-wallpaper], [data-instance-background]) :is(.ch-identity, .ch-library-title, .ch-launch > p) {
+  text-shadow: 0 1px 4px var(--desktop-canvas);
+}
+:is(.client-home, .ch-sheet) :is(button, summary), :is(.ch-nav, .ch-tools) :is(button, summary) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0;
+  border: none;
+  border-radius: 10px;
+  box-shadow: none;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  background: transparent;
+}
+:is(.client-home, .ch-sheet) :is(button,summary):focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+:is(.client-home, .ch-sheet) button:not(:disabled):hover, .client-home summary:hover { background-color: var(--desktop-selection); }
+:is(.client-home, .ch-sheet) button:disabled { opacity: .65; cursor: default; }
+.ch-nav button svg, .ch-tools button svg { color: inherit; }
+.ch-start, .ch-nav, .ch-tools, .ch-meta, .ch-actions, .ch-sheet > header, .ch-find {
+  display: flex;
+  align-items: center;
+}
+.ch-nav, .ch-tools {
+  color: var(--ch-top-ink, var(--text));
+  text-shadow: var(--ch-top-shadow, none);
+  gap: 3px;
+}
+.ch-nav { margin-left: 9px; }
+.desktop-titlebar :is(.ch-nav, .ch-tools) > button, .ch-nav summary {
+  height: 34px;
+  min-width: 34px;
+  padding-inline: 8px;
+  border-radius: 8px;
+  gap: 6px;
+  text-shadow: inherit;
+  font-size: 14px;
+}
+.desktop-titlebar :is(.ch-nav, .ch-tools) > button:is(:hover,:focus-visible),
+.ch-nav summary:is(:hover,:focus-visible), .ch-nav details[open] summary {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+.ch-nav summary:focus-visible { outline: 1px solid currentColor; outline-offset: -3px; }
+.ch-downloads span { font-size: 12px; }
+.ch-nav details { position: relative; }
+.ch-nav summary { list-style: none; }
+.ch-more {
+  color: var(--text);
+  position: absolute;
+  inset: calc(100% + 10px) auto auto 0;
+  width: max-content;
+  max-width: 250px;
+  min-width: 188px;
+  max-height: 55dvh;
+  overflow: auto;
+  background: var(--launcher-menu);
+  text-shadow: none;
+  border: 1px solid var(--ch-faint);
+  border-radius: 13px;
+  padding: 5px;
+}
+.ch-nav .ch-more button { width: 100%; height: auto; justify-content: start; padding: 9px 11px; font-weight: 500; text-align: left; overflow-wrap: anywhere; }
+.ch-more button svg { flex: none; }
+.ch-launch, .ch-identity {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+.ch-launch { flex: 1; justify-content: center; min-height: 0; min-width: 0; }
+.ch-identity { max-width: 100%; }
+.ch-meta { gap: 10px; font-size: clamp(14px, 1.1vw, 18px); font-weight: 550; }
+.ch-divider { height: 1em; width: 1px; background: currentColor; opacity: .65; margin: 0 2px; }
+.ch-art { position: relative; width: 30px; aspect-ratio: 1; border-radius: 8px; overflow: hidden; display: grid; place-items: center; background: var(--desktop-selection); flex: none; }
+/* Match Launcher. A tall source must never enlarge the grid track behind the crop. */
+.ch-art img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; object-position: center; }
+.ch-launch h1 {
+  margin: 10px 0 clamp(20px, 3vh, 35px);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  max-width: min(75vw, 18em);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  font-size: clamp(44px, min(5.4vw, 8.8vh), 86px);
+  line-height: 1.07;
+  letter-spacing: -.05em;
+  color: inherit;
+  font-weight: 750;
+}
+.ch-launch > p { margin: 0 0 22px; }
+.ch-actions { gap: 10px; }
+.ch-actions button, .ch-launch .client-play {
+  min-width: 46px;
+  height: clamp(46px, 5.7vh, 56px);
+  padding: 0 18px;
+  border-radius: 13px;
+  font-weight: 600;
+  background: var(--ch-control);
+  backdrop-filter: var(--wallpaper-element-blur, none);
+  border: 1px solid var(--ch-faint);
+}
+.ch-actions button[title] { padding: 0; aspect-ratio: 1; }
+.ch-actions button:not(:disabled):hover { background: var(--ch-hover); }
+.ch-launch .client-play {
+  min-width: clamp(144px, 13vw, 220px);
+  font-size: clamp(16px, 1.3vw, 20px);
+  font-weight: 700;
+  background: var(--text);
+  color: var(--desktop-canvas);
+  border: none;
+}
+.ch-launch .client-play:not(:disabled):hover { background: color-mix(in srgb, var(--text) 90%, var(--desktop-canvas)); }
+.ch-launch .client-play:focus-visible { outline-color: var(--text); }
+.ch-sheet {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(460px, 86vw);
+  max-height: 78dvh;
+  padding: 20px;
+  border: 1px solid var(--ch-faint);
+  border-radius: 20px;
+  background: var(--desktop-canvas);
+  color: var(--text);
+  overscroll-behavior: contain;
+}
+.ch-sheet::backdrop { background: #0008; }
+.ch-sheet > header { justify-content: space-between; margin-bottom: 16px; }
+.ch-sheet > header h2 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -.025em; }
+.ch-sheet > header button { width: 30px; height: 30px; }
+.ch-sheet button:focus-visible { outline-offset: -2px; }
+.ch-sheet :is(h3,p) { font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
+.ch-sheet p { color: var(--muted); }
+.ch-covers { width: min(850px, 90vw); }
+.ch-covers .ch-auto {
+  width: 100%;
+  padding: 11px 14px;
+  justify-content: space-between;
+  background: var(--control);
+}
+.ch-auto span { font-weight: 400; opacity: .8; }
+.ch-cover-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(146px, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+.ch-cover-options button { flex-direction: column; padding: 5px 5px 9px; font-size: 13px; }
+.ch-cover-options img { width: 100%; aspect-ratio: 16/9; border-radius: 7px; }
+.ch-covers button[aria-pressed] { border: 2px solid transparent; }
+.ch-covers button[aria-pressed=true] { border-color: currentColor; }
+.ch-covers button:focus-visible { outline-offset: 2px; }
+.ch-find { gap: 8px; border: 1px solid var(--ch-faint); border-radius: 9px; padding: 0 11px; background: var(--ch-control); }
+.ch-find:focus-within { border-color: currentColor; }
+.ch-find input[type=search] { border: none; height: 38px; color: inherit; padding: 0; background: transparent; outline: none; flex: 1; font: inherit; font-size: 14px; }
+.ch-news { width: min(1080px, 88vw); }
+.ch-news .home-news h2 { display: none; }
+.ch-news .home-news nav button:hover { background: var(--desktop-selection); }
+.ch-news .home-news .news-story-content > span { font-weight: 400; }
+.ch-news .home-news-grid button { display: grid; align-content: start; }
+.ch-news .home-news nav button { padding: 7px 12px; border: 0; border-radius: 9px; }
+.ch-news .home-news nav button[aria-pressed=true] { background: var(--desktop-selection); }
+/* The scene remains mounted behind the pages. Keep the same colors when
+   wallpaper is off and the same title bar contrast over image backgrounds. */
+.client-page {
+  --ch-panel: color-mix(in srgb, var(--desktop-canvas) 90%, transparent);
+  --ch-highlight: color-mix(in srgb, var(--text) 12%, transparent);
+  --ch-radius: 16px;
+  padding-inline: clamp(24px, 4vw, 84px);
+  padding-bottom: clamp(20px, 3.7vh, 42px);
+}
+[data-wallpaper] .client-frame[data-destination]::before {
+  background-color: color-mix(in srgb, var(--desktop-canvas) 32%, transparent);
+}
+[data-wallpaper] .client-frame:is([data-destination=settings], [data-destination=instance],
+  [data-destination=new-instance], [data-destination=downloads], [data-destination=screenshots],
+  [data-destination=logs], [data-destination=extension])::before {
+  background-color: color-mix(in srgb, var(--desktop-canvas) 63%, transparent);
+}
+.desktop-titlebar .ch-nav > button[aria-current] {
+  background: color-mix(in srgb, currentColor 17%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 12%, transparent);
+}
+.client-page .ch-page-bar {
+  position: relative;
+  z-index: 3;
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto minmax(0,1fr);
+  align-items: center;
+  min-height: 40px;
+  gap: 10px;
+  margin: clamp(8px, 1.8vh, 24px) 0 clamp(14px, 2.8vh, 30px);
+}
+.client-page .ch-back, .client-page .ch-sections > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: none;
+}
+.client-page .ch-back {
+  justify-self: start;
+  margin-left: -10px;
+  padding-inline: 10px;
+  color: var(--ch-top-ink, var(--text));
+  text-shadow: var(--ch-top-shadow, none);
+}
+.client-page .ch-sections {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+  padding: 4px;
+  background: var(--ch-panel);
+  color: var(--text);
+  border-radius: 13px;
+  box-shadow: inset 0 0 0 1px var(--desktop-line);
+}
+.client-page .ch-page-bar :is(.ch-back, .ch-sections > button:not([aria-current])):hover,
+.client-page .cx-tabs > button:not([aria-current]):enabled:hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.client-page :is(.ch-page-bar .ch-sections, .cx-tabs) > button[aria-current="page"],
+.client-page :is(.ch-page-bar .ch-sections, .cx-tabs) > button[aria-current="page"]:hover:enabled {
+  color: var(--desktop-canvas);
+  background: var(--text);
+}
+.client-page :is(.ch-page-bar .ch-sections, .cx-tabs) > button[aria-current="page"]:hover:enabled {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-canvas) 22%, transparent);
+}
+.client-page :is(.ch-page-bar, .cx-tabs) button svg { color: inherit; }
+.client-page :is(.ch-page-bar, .cx-tabs) button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-animations=on]:not([data-performance=ultra]) .client-frame :is(.cx-enter, .ch-locker-body, .ch-stage) {
+    animation: ch-select .2s ease-out;
+  }
+}
+/* Leave room for the expanded island and its media controls at compact widths. */
+@media (max-width: 1020px) {
+  .ch-downloads span { display: none; }
+  .ch-nav > button > :first-child { display: none; }
+  .ch-nav { margin-left: 3px; gap: 0; }
+}
+@media (max-width: 760px) {
+  :root .app-shell.desktop-redesign[data-client-frame] { --ch-frame-button: 34px; }
+  [data-client-frame] .desktop-title-start { padding-left: 4px; }
+  .desktop-titlebar .ch-nav > button { padding-inline: 5px; }
+}
+@keyframes ch-select { from { opacity: .2; } }
+@keyframes ch-sheet-in { from { opacity: .5; transform: translateY(10px) scale(.99); } }
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-animations=on]:not([data-performance=ultra]) .client-frame {
+    .ch-identity { animation: ch-select .26s ease-out; }
+    .ch-sheet[open] { animation: ch-sheet-in .18s ease-out; }
+  }
+}

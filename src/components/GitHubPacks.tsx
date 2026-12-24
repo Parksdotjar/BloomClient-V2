@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { openPeek } from "./Peek";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -142,6 +142,7 @@ export function showPacks(mode: Mode) {
 export function GitHubPacks({
   library,
   host,
+  inlineImport = false,
   motionEnabled,
   navigate,
   player,
@@ -154,6 +155,7 @@ export function GitHubPacks({
   library: ReturnType<typeof useGitHubLibrary>;
   motionEnabled: boolean;
   host: HTMLDivElement | null;
+  inlineImport?: boolean;
   navigate: () => void;
   player: string;
   playerName: string;
@@ -353,6 +355,16 @@ export function GitHubPacks({
     window.addEventListener("delight-packs", open);
     return () => window.removeEventListener("delight-packs", open);
   }, [player, notice, navigate, busy, pair, call, lib, drafts, prefs]);
+  // A tab in Client creation hosts this same review instead of navigating away
+  // from the form. Enter once per host, never interrupt an in-flight operation.
+  const importHost = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    if (!inlineImport || !host) { importHost.current = null; return; }
+    if (busy || pair || importHost.current === host) return;
+    importHost.current = host;
+    showDetail(undefined);
+    go("Import");
+  }, [inlineImport, host, busy, pair]);
   const inventory = JSON.stringify(instances.map(row => row.id));
   useEffect(() => {
     if (player && (host || instances.length)) void refresh().catch((e) => {
@@ -360,7 +372,7 @@ export function GitHubPacks({
     });
   }, [host, player, inventory, refresh, fail]);
   useEffect(() => {
-    if (host) host.closest("main")?.scrollTo(0, 0);
+    if (host) host.closest(".cn-scroll,.cs-scroll,main")?.scrollTo(0, 0);
   }, [host, mode, auth, !!pair, review, published, detail, announcement]);
   useEffect(() => {
     if (!pair) return;
@@ -535,6 +547,8 @@ export function GitHubPacks({
               : mode === "Import" ? "import" : "dashboard";
   usePageEntrance(surface, destination, !!host && motionEnabled, "page");
   if (!host) return null;
+  if (inlineImport && importHost.current !== host && (busy || pair)) return createPortal(
+    <p role="status">Finish the current GitHub operation in Settings to import a pack.</p>, host);
   const hookForm =
     lib && panel === "hook" && !review ? (
       <div className="gh-hook">
@@ -765,7 +779,9 @@ export function GitHubPacks({
                 <div className="gh-title"><h3><LinkIcon size={18}/>Import from GitHub</h3></div>
                 <p>Paste a public pack URL to review its mods before creating an instance.</p>
                 {urlForm}
-                <button onClick={() => go("Connections")}>Back to packs</button>
+                <button onClick={() => { go("Connections"); if (inlineImport) navigate(); }}>
+                  {inlineImport ? "Manage GitHub packs" : "Back to packs"}
+                </button>
               </section> : <div className="gh-grid">
                 <div>
                   <div className="gh-title">

@@ -68,6 +68,23 @@ pub(crate) fn verify_staged_mods(folder: &Path) -> ResultOf<()> {
 }
 
 pub(crate) fn verify_enable(folder: &Path, source: &Path) -> ResultOf<()> {
+    verify_selection(folder, folder, source)
+}
+
+/// Undo reads a file kept in this instance's recovery bin, never a live mod.
+/// Keep the ordinary enable operation restricted to its own Mods directory.
+pub(crate) fn verify_restore(folder: &Path, source: &Path) -> ResultOf<()> {
+    let root = folder.parent().ok_or(INACCESSIBLE)?;
+    let bin = source.parent().ok_or(INACCESSIBLE)?;
+    if bin.parent() != Some(root.join(".delight-removed/mods").as_path())
+        || !safe_dir(root, bin)
+    {
+        return Err(INACCESSIBLE.into());
+    }
+    verify_selection(folder, bin, source)
+}
+
+fn verify_selection(folder: &Path, origin: &Path, source: &Path) -> ResultOf<()> {
     if !safe_dir(folder.parent().ok_or(INACCESSIBLE)?, folder) {
         return Err(INACCESSIBLE.into());
     }
@@ -79,11 +96,12 @@ pub(crate) fn verify_enable(folder: &Path, source: &Path) -> ResultOf<()> {
     if name.starts_with('.') || !(name.ends_with(".jar.disabled") || name.ends_with(".jar")) {
         return Err("Choose a mod JAR in this instance.".into());
     }
-    let selected = identities(folder, source)?;
+    let selected = identities(origin, source)?;
     if selected.is_empty() {
         return Ok(());
     }
-    inspect_enabled(folder, &BTreeSet::from([name]), |id| {
+    let skip = if origin == folder { BTreeSet::from([name]) } else { BTreeSet::new() };
+    inspect_enabled(folder, &skip, |id| {
         if selected.contains(&id) {
             return Err(duplicate(&id));
         }

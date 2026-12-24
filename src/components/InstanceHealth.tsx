@@ -56,12 +56,16 @@ export function useHealth(id:string,revision:string,paused:boolean,initial?:Heal
   const refresh=useCallback(async()=>{
     if(change.current)return;
     const n=++ticket.current;
-    setChecking(true); setError(""); setPending("");setStatus("");
+    setChecking(true); setError(""); setStatus("");
     try{
       const result=await scan(id);
-      if(ticket.current===n)setReport(result);
+      if(ticket.current===n){
+        setReport(result);
+        // A background refresh may finish while the player is reviewing a repair.
+        setPending(token=>token===result.undo || result.findings.some(f=>f.token===token && f.repair) ? token : "");
+      }
     } catch {
-      if(ticket.current===n){setReport(undefined);setError("Couldn’t complete the check. Verify that the instance folder is available and try again.")}
+      if(ticket.current===n){setPending("");setReport(undefined);setError("Couldn’t complete the check. Verify that the instance folder is available and try again.")}
     }finally{if(ticket.current===n)setChecking(false)}
   },[id]);
   useEffect(()=>{

@@ -344,6 +344,19 @@ export function createDelightViewer(canvas: HTMLCanvasElement, options: Options 
     },
     resources: () =>
       gpu?.resources() ?? { programs: 0, geometries: 0, textures: 0, geometryBytes: 0, textureBytes: 0 },
+    // The WebGL drawing buffer is discarded between frames. Copy a single
+    // rendered pose for a local transition without creating another viewer.
+    copyFrame() {
+      if (disposed || !gpu || gl?.isContextLost()) return;
+      const still = document.createElement("canvas");
+      const context = still.getContext("2d");
+      if (!context) return;
+      render(motion.currentFrame());
+      still.width = canvas.width;
+      still.height = canvas.height;
+      context.drawImage(canvas, 0, 0);
+      return still;
+    },
     async captureStill(): Promise<Blob> {
       if (disposed || !gpu || gl?.isContextLost()) throw new Error("The character preview is unavailable");
       render(motion.currentFrame());

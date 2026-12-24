@@ -1,0 +1,198 @@
+/* The instance scene is the backdrop for the entire player column. */
+.ch-locker-body:has(.ch-inspection) {
+  container: wardrobe / size;
+}
+.client-page .ch-locker .locker-content > .locker-detail.ch-inspection {
+  --ch-figure-height: clamp(305px, 66dvh, 625px);
+  --ch-ink: var(--ch-top-ink, var(--text));
+  --ch-quiet: color-mix(in srgb, var(--ch-ink) 78%, transparent);
+  --ch-edge: color-mix(in srgb, var(--ch-ink) 26%, transparent);
+  position: sticky;
+  top: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: none;
+  box-shadow: none;
+  height: 100cqh;
+  overflow: clip;
+  align-self: start;
+  gap: 0;
+  color: var(--ch-ink);
+}
+.ch-inspection[data-inspecting="true"] .ch-inspection-figure {
+  /* Let the actual controls determine the remaining player space. */
+  height: min(51dvh, 460px);
+  flex-shrink: 1;
+  min-height: 174px;
+}
+.ch-inspection-figure {
+  position: relative;
+  height: var(--ch-figure-height);
+  flex: none;
+}
+.ch-inspection-model {
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
+  transform-origin: center;
+}
+.ch-locker .ch-inspection-figure > .locker-preview,
+.ch-locker .ch-inspection-figure :is(.cape-preview,.equipped-worn-surface) {
+  position: relative;
+  display: block;
+  min-height: 0;
+  overflow: visible;
+  height: 100%;
+  width: 100%;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.ch-inspection-figure .cosmetic-preview-surface::before { content: none; }
+.ch-locker .ch-inspection-figure canvas {
+  width: 100% !important;
+  height: 100% !important;
+  filter: none;
+  object-fit: contain;
+}
+.ch-locker .ch-inspection-figure canvas.ch-player-still {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  aspect-ratio: auto;
+  width: auto !important;
+  max-width: none;
+  mix-blend-mode: plus-lighter;
+  pointer-events: none;
+}
+.ch-locker .ch-inspection :is(.wardrobe-close,.character-preview-pause) {
+  right: 2px;
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--ch-panel);
+  border: 1px solid var(--desktop-line);
+}
+.ch-locker .ch-inspection .wardrobe-close { top: 2px; z-index: 3; }
+.ch-locker .ch-inspection .character-preview-pause { bottom: 2px; }
+.ch-locker .ch-inspection :is(.wardrobe-close,.character-preview-pause):hover:enabled {
+  background-color: var(--desktop-canvas);
+  border-color: var(--muted);
+}
+.ch-inspection-controls {
+  display: grid;
+  flex: none;
+  align-content: start;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 2px;
+  text-align: start;
+}
+.ch-inspection-outgoing {
+  position: absolute;
+  inset-inline: 0;
+  pointer-events: none;
+  user-select: none;
+}
+.ch-inspection .locker-detail-copy {
+  text-align: center;
+  padding: 0;
+}
+.ch-inspection .locker-detail-copy h2 {
+  color: inherit;
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ch-inspection :is(.wing-colors, .wing-color > span, .hat-helmet, .wing-colors legend) {
+  color: inherit;
+}
+.ch-inspection .wing-colors { gap: 4px; }
+.ch-inspection .wing-colors legend { font-size: 14px; margin-bottom: 4px; }
+.ch-inspection .wing-color > span { font-size: 14px; font-weight: 500; }
+.ch-inspection .hat-helmet { border-color: var(--ch-edge); padding-block: 7px; }
+.ch-inspection :is(.wing-reset,.hat-helmet small,.hat-helmet > svg,.locker-precedence-note) { color: var(--ch-quiet); }
+.ch-inspection .wing-reset { padding: 3px 0; font-size: 13px; }
+.ch-inspection .wing-actions { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+.desktop-locker .ch-inspection .locker-equip {
+  background: var(--ch-panel);
+  color: var(--text);
+  border: 1px solid var(--desktop-line);
+  min-height: 35px;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 9px;
+}
+.ch-inspection .locker-equip:disabled { cursor: default; }
+.ch-inspection .locker-detail-base { display: grid; gap: 12px; text-align: center; }
+.ch-inspection .locker-precedence-note { margin: 0; }
+.ch-inspection button:focus-visible { outline: 2px solid var(--ch-ink); outline-offset: 2px; }
+@container wardrobe (max-height: 680px) {
+  .ch-inspection { --hex-control-height: 27px; }
+  .ch-inspection .ch-inspection-controls { gap: 6px; padding-block: 2px; }
+  .ch-inspection .wing-colors { gap: 3px; }
+  .ch-inspection .wing-colors legend { margin-bottom: 2px; }
+  .ch-inspection .wing-reset { padding-block: 2px; }
+  .ch-inspection .hat-helmet { padding-block: 4px; }
+}
+@container wardrobe (max-height: 505px) {
+  .ch-inspection { --hex-control-height: 26px; }
+  .ch-inspection .wing-colors legend {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  .ch-inspection .hat-helmet small { display: none; }
+}
+@container wardrobe (max-height: 430px) {
+  .client-page .ch-locker .locker-content > .locker-detail.ch-inspection {
+    overflow-y: auto;
+    scrollbar-width: thin;
+    overflow-x: hidden;
+  }
+}
+@container (max-width: 730px) {
+  .client-page .ch-locker .locker-content > .locker-detail.ch-inspection {
+    position: relative;
+    height: auto;
+    grid-row: 1;
+    --ch-figure-height: 340px;
+  }
+  .ch-inspection-controls { max-width: 420px; margin-inline: auto; }
+  .ch-inspection[data-inspecting="true"] .ch-inspection-figure { height: 250px; }
+}
+
+/* Keep the full-size cloak inspection and its separate equipment controls. */
+.client-page .ch-locker .locker-content.cloak-gallery > .locker-detail.cloak-inspector,
+.ch-locker .cloak-gallery .cloak-inspector > .locker-preview {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: var(--ch-top-ink, var(--text));
+}
+.ch-locker .cloak-gallery .cloak-inspector > .locker-preview { height: clamp(280px, 60dvh, 590px); }
+.ch-locker .cloak-gallery :is(.locker-preview, .cape-preview) {
+  display: block;
+  min-width: 0;
+  min-height: 0;
+}
+.ch-locker .cloak-gallery .cloak-inspector .locker-preview::before { content: none; }
+.ch-locker .cloak-gallery .locker-detail canvas {
+  width: 100% !important;
+  height: 100% !important;
+  aspect-ratio: auto;
+  object-fit: contain;
+  filter: none;
+}
+.ch-locker .cloak-gallery .cloak-inspector :is(.store-back,h2) { color: inherit; }
+.ch-locker .cloak-gallery .cloak-inspector .locker-equip {
+  background: var(--ch-panel);
+  color: var(--text);
+}

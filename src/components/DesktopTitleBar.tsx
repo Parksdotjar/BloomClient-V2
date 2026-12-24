@@ -1,4 +1,5 @@
 import { useDropdownPresence } from "./useDropdownPresence";
+import { DropdownPointer } from "./DropdownPointer";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { CopyIcon as Copy, MinusIcon as Minus, SidebarSimpleIcon as PanelLeftOpen, SquareIcon as Square, XIcon as X } from "../launcher-icons";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -18,7 +19,10 @@ export type { DesktopLauncherUpdate } from "./DesktopIslandUpdate";
 function ApplicationDropdown({ open, label, children }: { open: boolean; label: string; children: React.ReactNode }) {
   const panel = useRef<HTMLDivElement>(null);
   const visible = useDropdownPresence(open, panel);
-  return visible ? <div ref={panel} inert={!open} role="menu" aria-label={label} className="desktop-menu-popup">{children}</div> : null;
+  return visible ? <>
+    <div ref={panel} inert={!open} role="menu" aria-label={label} className="desktop-menu-popup">{children}</div>
+    <DropdownPointer />
+  </> : null;
 }
 
 function ApplicationMenus({ menus }: { menus: DesktopMenu[] }) {
@@ -96,7 +100,7 @@ function ApplicationMenus({ menus }: { menus: DesktopMenu[] }) {
 }
 
 export function DesktopTitleBar({
-  reportContext, onHome, onExpand, menus, notificationCenter, notificationRequest, launcherUpdate, clientNotice,
+  reportContext, onHome, onExpand, menus, clientSlots, notificationCenter, notificationRequest, launcherUpdate, clientNotice,
   cosmeticUnlock, onDismissCosmeticUnlock, onOpenUnlockedCloak,
   launchProgress, onCancelLaunch, nowPlaying, nowPlayingVolume, onNowPlayingControl,
   onNowPlayingDetailsChange, onNowPlayingVolumeChange, motion = true,
@@ -105,6 +109,7 @@ export function DesktopTitleBar({
   onHome: () => void;
   onExpand?: () => void;
   menus: DesktopMenu[];
+  clientSlots?: { start: React.Ref<HTMLDivElement>; tools: React.Ref<HTMLDivElement> };
   notificationCenter?: DesktopNotifications;
   notificationRequest?: number;
   launcherUpdate?: DesktopLauncherUpdate;
@@ -153,10 +158,12 @@ export function DesktopTitleBar({
   }, []);
   return <header className="desktop-titlebar" ref={header}>
     <div className="desktop-title-start" ref={start}>
-      <button className="desktop-title-brand" onClick={onHome} aria-label="Delight home" title="Home">
-        <img src={new URL("delight-logo.png", document.baseURI).href} alt="" />
-      </button>
-      <ApplicationMenus menus={menus} />
+      {clientSlots ? <div className="ch-start" ref={clientSlots.start} /> : <>
+        <button className="desktop-title-brand" onClick={onHome} aria-label="Delight home" title="Home">
+          <img src={new URL("delight-logo.png", document.baseURI).href} alt="" />
+        </button>
+        <ApplicationMenus menus={menus} />
+      </>}
     </div>
     <div className="desktop-title-drag" data-tauri-drag-region />
     {notificationCenter && <DesktopNotificationCenter center={notificationCenter} notificationRequest={notificationRequest}
@@ -165,7 +172,8 @@ export function DesktopTitleBar({
       nowPlaying={nowPlaying} nowPlayingVolume={nowPlayingVolume} onNowPlayingControl={onNowPlayingControl}
       onNowPlayingDetailsChange={onNowPlayingDetailsChange} onNowPlayingVolumeChange={onNowPlayingVolumeChange} motion={motion} />}
     <div className="desktop-title-end" ref={end}>
-      {onExpand && <button className="desktop-frame-control" onClick={onExpand} aria-label="Expand sidebar" title="Expand sidebar"><PanelLeftOpen size={16} /></button>}
+      {clientSlots ? <div className="ch-tools" ref={clientSlots.tools} /> :
+        onExpand && <button className="desktop-frame-control" onClick={onExpand} aria-label="Expand sidebar" title="Expand sidebar"><PanelLeftOpen size={16} /></button>}
       <ReportButton key={reportContext.player ?? "signed-out"} context={reportContext}/>
       <div className="desktop-frame-controls" role="group" aria-label="Window controls">
         <button className="desktop-frame-control" aria-label="Minimize Delight Launcher" title="Minimize" onClick={() => void getCurrentWindow().minimize()}><Minus /></button>

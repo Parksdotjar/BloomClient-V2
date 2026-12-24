@@ -134,5 +134,9 @@ jobs:
             pub_date = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
             platforms = @{ "windows-x86_64" = $entry; "windows-x86_64-nsis" = $entry }
           } | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 release-handoff/latest.json
-          gh release create $env:RELEASE_TAG "release-handoff/$installer" "release-handoff/$installer.sig" release-handoff/latest.json --verify-tag --draft --repo $env:GITHUB_REPOSITORY --title "Delight Launcher $env:RELEASE_TAG" --notes $notes
+          $client = @(Get-ChildItem -LiteralPath release-handoff -Filter "Delight.Client.Mode-*.bin" -File)
+          if ($client.Count -ne 1) { throw "Missing or ambiguous Client mode package." }
+          $digest = (Get-FileHash -LiteralPath $client[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($client[0].Name -cne "Delight.Client.Mode-$digest.bin") { throw "Client mode package mismatch." }
+          gh release create $env:RELEASE_TAG "release-handoff/$installer" "release-handoff/$installer.sig" release-handoff/latest.json $client[0].FullName --verify-tag --draft --repo $env:GITHUB_REPOSITORY --title "Delight Launcher $env:RELEASE_TAG" --notes $notes
           if ($LASTEXITCODE -ne 0) { throw "The draft release could not be created." }

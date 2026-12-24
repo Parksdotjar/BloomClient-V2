@@ -2,6 +2,7 @@
 use super::{Pack, R};
 use crate::{
     instance_actions::linked, modpack_sharing::ShareFile, workspace_player::safe_content_name,
+    workspace_install::updates::{disabled_mods, DisabledMods},
 };
 use sha2::{Digest, Sha512};
 use std::{
@@ -31,7 +32,7 @@ fn directory(path: &Path) -> R<()> {
 
 fn filename(path: &str) -> R<&str> {
     path.strip_prefix("mods/")
-        .filter(|name| safe_content_name(name, ".jar"))
+        .filter(|name| safe_content_name(name, ".jar") || safe_content_name(name, ".jar.disabled"))
         .ok_or_else(|| "Invalid managed mod filename.".into())
 }
 
@@ -73,11 +74,36 @@ fn verify(folder: &Path, file: &ShareFile, cancel: &AtomicBool, staged: bool) ->
     Ok(())
 }
 
-pub(super) fn validate(game: &Path, previous: &Pack, next: &Pack, cancel: &AtomicBool) -> R<()> {
+fn pins(pack: &Pack) -> R<Vec<(&str, Option<&str>)>> {
+    pack.manifest.files.iter().map(|file| {
+        let project = file.downloads.first()
+            .and_then(|url| url.strip_prefix("https://cdn.modrinth.com/data/"))
+            .and_then(|path| path.split_once("/versions/"))
+            .map(|(project, _)| project)
+            .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()));
+        Ok((filename(&file.path)?, project))
+    }).collect()
+}
+
+// Derive local file names only after validating the publisher's original
+// manifest. The saved subscription and its fingerprint remain unmodified.
+pub(super) fn local_pack(pack: &Pack, disabled: &BTreeSet<String>) -> Pack {
+    let mut local = pack.clone();
+    for file in &mut local.manifest.files {
+        if file.path.strip_prefix("mods/").is_some_and(|name| disabled.contains(name)) {
+            file.path.push_str(".disabled");
+        }
+    }
+    local
+}
+
+pub(super) fn validate(game: &Path, previous: &Pack, next: &Pack, cancel: &AtomicBool) -> R<DisabledMods> {
     check_cancel(cancel)?;
     directory(game)?;
     let mods = game.join("mods");
     directory(&mods)?;
+    let disabled = disabled_mods(&mods, &pins(previous)?, &pins(next)?)?;
+    let previous = local_pack(previous, &disabled.previous);
     let mut owned = BTreeSet::new();
     let mut managed_keys = BTreeSet::new();
     for file in &previous.manifest.files {
@@ -85,7 +111,7 @@ pub(super) fn validate(game: &Path, previous: &Pack, next: &Pack, cancel: &Atomi
         verify(&mods, file, cancel, false)?;
         let name = filename(&file.path)?;
         owned.insert(name);
-        managed_keys.insert(name.to_lowercase());
+        managed_keys.insert(name.trim_end_matches(".disabled").to_lowercase());
     }
     let mut destinations = BTreeSet::new();
     for file in &next.manifest.files {
@@ -114,7 +140,7 @@ pub(super) fn validate(game: &Path, previous: &Pack, next: &Pack, cancel: &Atomi
             ));
         }
     }
-    Ok(())
+    Ok(disabled)
 }
 
 pub(super) fn validate_staged(
@@ -123,9 +149,11 @@ pub(super) fn validate_staged(
     previous: &Pack,
     next: &Pack,
     cancel: &AtomicBool,
-) -> R<()> {
+) -> R<DisabledMods> {
     // Downloads can take a while. Recheck the live files immediately before the journal commit.
-    validate(game, previous, next, cancel)?;
+    let disabled = validate(game, previous, next, cancel)?;
+    let previous = local_pack(previous, &disabled.previous);
+    let next = local_pack(next, &disabled.next);
     directory(stage)?;
     let before = previous.files();
     let after = next.files();
@@ -149,7 +177,8 @@ pub(super) fn validate_staged(
         (after.get(path) != Some(hash)).then(|| path["mods/".len()..].to_ascii_lowercase())
     });
     crate::instance_health::verify_mod_changes(&game.join("mods"), stage, retired)?;
-    check_cancel(cancel)
+    check_cancel(cancel)?;
+    Ok(disabled)
 }
 
 #[cfg(test)]
@@ -192,6 +221,33 @@ mod tests {
         })).unwrap();
         pack.validate().unwrap();
         pack
+    }
+
+    #[test]
+    fn audit_147_github_accepts_verified_disabled_pin() {
+        let game = Fixture::new();
+        let old = pack("old.jar", b"old");
+        let cancel = AtomicBool::new(false);
+        let stage = game.0.join("stage");
+        let disabled = game.0.join("mods/old.jar.disabled");
+        fs::rename(game.0.join("mods/old.jar"), &disabled).unwrap();
+        validate_staged(&game.0, &stage, &old, &old, &cancel).unwrap();
+        let next = pack("new.jar", b"new");
+        fs::write(stage.join("new.jar.disabled"), b"new").unwrap();
+        let layout = validate_staged(&game.0, &stage, &old, &next, &cancel).unwrap();
+        assert!(layout.previous.contains("old.jar") && layout.next.contains("new.jar"));
+        for name in ["new.jar", "new.jar.disabled"] {
+            let collision = game.0.join("mods").join(name);
+            fs::write(&collision, b"personal").unwrap();
+            assert!(validate_staged(&game.0, &stage, &old, &next, &cancel).is_err());
+            assert_eq!(fs::read(&collision).unwrap(), b"personal");
+            fs::remove_file(collision).unwrap();
+        }
+        fs::write(&disabled, b"bad").unwrap();
+        assert!(validate(&game.0, &old, &next, &cancel).is_err());
+        fs::write(&disabled, b"old").unwrap();
+        fs::write(game.0.join("mods/old.jar"), b"old").unwrap();
+        assert!(validate(&game.0, &old, &old, &cancel).is_err());
     }
 
     #[test]

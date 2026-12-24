@@ -304,7 +304,7 @@ pub(crate) fn install_catalog(
     task: &content_downloads::ContentDownload,
     config: &InstanceConfig,
     cancel: &AtomicBool,
-) -> Result<String, String> {
+) -> Result<Option<String>, String> {
     let _edit = workspace_install::updates::edit_lease(&config.id)?;
     let pins = workspace_install::updates::mod_maintenance_pins(config)?;
     content_downloads::progress(
@@ -316,7 +316,7 @@ pub(crate) fn install_catalog(
         0,
         0,
     );
-    let (physical, selection, title, replacements) = tauri::async_runtime::block_on(async {
+    let result = tauri::async_runtime::block_on(async {
         let mut working = scan(config).await?;
         let mut versions = super::super::lookup_versions(&working.files).await?;
         let physical = working.clone();
@@ -330,7 +330,21 @@ pub(crate) fn install_catalog(
         let title = catalog.title(project).await;
         let mut replacements = BTreeMap::new();
         if let Some(reviewed) = &task.reviewed {
-            if let Some(old) = replacement_target(&working.files, project, reviewed, &pins)? {
+            let mut reviewed = reviewed.clone();
+            if reviewed.replace_file.is_none() {
+                if let Some(existing) = working.files.iter().find(|file|
+                    file.enabled && file.project_id.as_deref() == Some(project)
+                    && file.version_id.as_ref() != Some(&reviewed.version_id))
+                {
+                    reviewed.replace_file = Some(existing.file_name.clone());
+                    replacement_target(&working.files, project, &reviewed, &pins)?;
+                    if !review_change(config, existing, &reviewed.name, reviewed.sha512.as_deref(),
+                        &mut |q| crate::file_choice::ask(app, cancel, q))? {
+                        return Ok(None);
+                    }
+                }
+            }
+            if let Some(old) = replacement_target(&working.files, project, &reviewed, &pins)? {
                 working.files.retain(|f| f.file_name != old);
                 replacements.insert(old, reviewed.name.clone());
             }
@@ -381,8 +395,9 @@ pub(crate) fn install_catalog(
             &pins,
         )
         .await?;
-        Ok::<_, String>((physical, selection, title, replacements))
+        Ok::<_, String>(Some((physical, selection, title, replacements)))
     })?;
+    let Some((physical, selection, title, replacements)) = result else { return Ok(None); };
     let only_reviewed = selection.len() == 1 && selection.get(&task.project_id).is_some_and(|item|
         task.reviewed.as_ref().and_then(|file| file.sha512.as_deref()).is_some_and(|hash| hash.eq_ignore_ascii_case(&item.file.sha512)));
     if !selection.is_empty() && !only_reviewed {
@@ -410,7 +425,55 @@ pub(crate) fn install_catalog(
             );
         },
     )?;
-    Ok(title)
+    Ok(Some(title))
+}
+
+type Ask<'a> = &'a mut dyn FnMut(crate::file_choice::Question) -> Result<crate::file_choice::Choice, String>;
+
+fn review_change(config: &InstanceConfig, existing: &CheckedFile, incoming: &str,
+    fingerprint: Option<&str>, ask: Ask<'_>) -> Result<bool, String> {
+    use crate::file_choice::{Choice, File, Question};
+    let describe = |source: &str, hash: Option<&str>| hash.and_then(|h| h.get(..10))
+        .map_or_else(|| source.to_owned(), |prefix| format!("{source} · {prefix}"));
+    let question = Question {
+        instance: config.name.clone(), item: "mod".into(),
+        current: vec![File { name: existing.file_name.clone(), detail: describe("Installed", existing.fingerprint.as_deref()) }],
+        incoming: File { name: incoming.into(), detail: describe("New file", fingerprint) },
+        note: "Keep your installed version or replace it. Delight will check dependencies before applying changes.".into()
+    };
+    match ask(question)? {
+        Choice::Keep { index: 0 } => Ok(false),
+        Choice::Replace => Ok(true),
+        _ => Err("__cancelled__".into()),
+    }
+}
+
+pub(crate) fn install_batch(app: &tauri::AppHandle, config: &InstanceConfig, paths: Vec<PathBuf>) -> Result<Vec<String>, String> {
+    if paths.len() <= 1 { return install_local(config, paths, None); }
+    let mut local: Vec<LocalMod> = Vec::new();
+    let mut ask = |q| crate::file_choice::ask(app, &AtomicBool::new(false), q);
+    for path in paths {
+        let next = local_mod(config, path, None)?;
+        if let Some(first) = local.iter_mut().find(|file| file.file.mod_id == next.file.mod_id) {
+            if first.file.fingerprint != next.file.fingerprint {
+                use crate::file_choice::{Choice, File, Question};
+                let label = |item: &LocalMod| File {
+                    name: item.file.file_name.clone(),
+                    detail: format!("Selected file · {}", item.file.fingerprint.as_deref().and_then(|s| s.get(..10)).unwrap_or("Local")),
+                };
+                match ask(Question {
+                    instance: config.name.clone(), item: "mod".into(),
+                    current: vec![label(first)], incoming: label(&next),
+                    note: "The files you dropped include two versions. Only one can be added to Mods.".into()
+                })? {
+                    Choice::Keep { index: 0 } => {}
+                    Choice::Replace => *first = next,
+                    _ => return Err("__cancelled__".into()),
+                }
+            }
+        } else { local.push(next); }
+    }
+    install_local_mods(config, local, false, Some(&mut ask))
 }
 
 pub(crate) fn install_local(
@@ -422,29 +485,31 @@ pub(crate) fn install_local(
         .into_iter()
         .map(|path| local_mod(config, path, enable_from.clone()))
         .collect::<Result<Vec<_>, _>>()?;
-    install_local_mods(config, local, false)
+    install_local_mods(config, local, false, None)
 }
 
 pub(crate) fn replace_local(config: &InstanceConfig, path: PathBuf) -> Result<Vec<String>, String> {
-    install_local_mods(config, vec![local_mod(config, path, None)?], true)
+    install_local_mods(config, vec![local_mod(config, path, None)?], true, None)
 }
 
 pub(crate) fn install_local_verified(
+    app: &tauri::AppHandle,
     config: &InstanceConfig,
     path: PathBuf,
     expected_sha512: &str,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let local = local_mod(config, path, None)?;
     if local.file.fingerprint.as_deref() != Some(expected_sha512) {
         return Err("The source mod changed. Review the file and try again.".into());
     }
-    install_local_mods(config, vec![local], false).map(|_| ())
+    install_local_mods(config, vec![local], false, Some(&mut |q| crate::file_choice::ask(app, &AtomicBool::new(false), q))).map(|names| !names.is_empty())
 }
 
 fn install_local_mods(
     config: &InstanceConfig,
     local: Vec<LocalMod>,
     allow_replace: bool,
+    mut ask: Option<Ask<'_>>,
 ) -> Result<Vec<String>, String> {
     let _edit = workspace_install::updates::edit_lease(&config.id)?;
     let pins = workspace_install::updates::mod_maintenance_pins(config)?;
@@ -465,15 +530,20 @@ fn install_local_mods(
                 if existing.len() != 1 || !physical.files.iter().any(|file| file.file_name == existing[0].file_name) {
                     return Err("Choose one enabled version in Mods before installing this file.".into());
                 }
-                if item.enable_from.is_some() || local.len() != 1 {
+                if item.enable_from.is_some() || (local.len() != 1 && ask.is_none()) {
                     return Err("A version is already enabled. Import the replacement by itself or use Update all.".into());
-                }
-                if !allow_replace {
-                    return Err(format!("Replace installed mod: {} is already enabled.", existing[0].file_name));
                 }
                 let old = existing[0].file_name.clone();
                 if protected_mod(&pins, &old, None) || crate::cosmetics::is_managed_file(&old) {
                     return Err("This version is managed. Use its normal update or repair action.".into());
+                }
+                if !allow_replace {
+                    let Some(prompt) = ask.as_deref_mut() else {
+                        return Err(format!("Replace installed mod: {} is already enabled.", old));
+                    };
+                    if !review_change(config, existing[0], filename, item.file.fingerprint.as_deref(), prompt)? {
+                        continue;
+                    }
                 }
                 replacements.insert(old.clone(), filename.clone());
                 working.files.retain(|file| file.file_name != old);
@@ -497,6 +567,9 @@ fn install_local_mods(
                 .files
                 .retain(|file| Some(&file.file_name) != item.enable_from.as_ref());
             working.files.push(item.file.clone());
+        }
+        if direct.is_empty() {
+            return Ok((physical, Selection::new(), BTreeMap::new(), Vec::new(), replacements));
         }
         let versions = match super::super::lookup_versions(&working.files).await {
             Ok(versions) => versions,
@@ -616,15 +689,17 @@ pub(crate) fn complete_pack_import(
             plan.review.issues.into_iter().next(),
         ))
     })?;
-    apply_additions(
-        config,
-        &physical,
-        &selection,
-        &BTreeMap::new(),
-        &BTreeMap::new(),
-        cancel,
-        |_, _| {},
-    )?;
+    // This new instance has no published record to reload yet. Use its private
+    // install directory and the same inventory and file checks as Add Mods.
+    if !selection.is_empty() {
+        let stage = stage_mods(
+            config, &physical, &selection, &BTreeMap::new(), &BTreeMap::new(), cancel, |_, _| {},
+        )?;
+        if cancel.load(Ordering::SeqCst) {
+            return Err("__cancelled__".into());
+        }
+        commit_mod_additions(config, &physical, &selection, &stage)?;
+    }
     remaining.map_or(Ok(()), Err)
 }
 

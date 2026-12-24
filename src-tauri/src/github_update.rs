@@ -98,7 +98,7 @@ fn verify_runtime(
     game: &Path,
     stage: &Path,
     retired: &BTreeMap<String, String>,
-    next: &Pack,
+    next: &crate::InstanceConfig,
 ) -> R<()> {
     let mut jars = Vec::new();
     for folder in [&game.join("mods"), stage] {
@@ -114,11 +114,11 @@ fn verify_runtime(
             jars.push((name, entry.path()));
         }
     }
-    let manifest = &next.manifest;
-    let issues = crate::pack_compatibility::runtime::inspect(
+    let issues = crate::pack_compatibility::runtime::inspect_with_instance(
         &jars,
-        &manifest.minecraft_version,
-        &manifest.loader_version,
+        &next.version,
+        next.loader_version.as_deref().ok_or("Missing Fabric Loader version.")?,
+        Some(next),
     )?;
     if let Some(problem) = issues.into_values().flatten().next() {
         return Err(format!("{problem} Resolve this in Mods before updating."));
@@ -247,22 +247,26 @@ fn update(
     }
     crate::instance_ownership::verify(&crate::bloom_data_dir()?, id, game)
         .map_err(|_| "Could not verify the linked instance folder. The update stopped.")?;
-    files::validate(game, &prior.pack, &source.pack, cancel)?;
+    let disabled = files::validate(game, &prior.pack, &source.pack, cancel)?;
+    let installed = files::local_pack(&prior.pack, &disabled.previous);
+    let updated = files::local_pack(&source.pack, &disabled.next);
     let path = game.join(format!(".delight-github-{}", uuid::Uuid::new_v4()));
     fs::create_dir(&path).map_err(|e| e.to_string())?;
     let stage = Stage(path);
-    let count = download_changes(app, id, &stage.0, &prior.pack, &source.pack, cancel)?;
-    let originals = changed(&prior.pack, &source.pack);
-    let incoming = changed(&source.pack, &prior.pack);
+    let count = download_changes(app, id, &stage.0, &installed, &updated, cancel)?;
+    let originals = changed(&installed, &updated);
+    let incoming = changed(&updated, &installed);
     let mut next = old.clone();
     next.version
         .clone_from(&source.pack.manifest.minecraft_version);
     next.loader_version = Some(source.pack.manifest.loader_version.clone());
     crate::emit_launch(app, id, "installing", 52, "Checking Fabric dependencies");
-    verify_runtime(game, &stage.0, &originals, &source.pack)?;
+    verify_runtime(game, &stage.0, &originals, &next)?;
     crate::github_update_runtime::prepare(app, &old, &next, cancel)?;
     crate::emit_launch(app, id, "installing", 96, "Verifying pack changes");
-    files::validate_staged(game, &stage.0, &prior.pack, &source.pack, cancel)?;
+    if files::validate_staged(game, &stage.0, &prior.pack, &source.pack, cancel)? != disabled {
+        return Err("The enabled mods changed during the update. Please retry.".into());
+    }
     let receipt = Receipt {
         player: player.into(),
         instance: id.into(),

@@ -1,0 +1,397 @@
+/* Client Settings shares the full-window scene and the Locker's navigation line. */
+.ch-settings {
+  --cs-gap: clamp(14px, 1.6vw, 24px);
+  --cs-pad: clamp(16px, 1.8vw, 26px);
+  --cs-ink: var(--text);
+  --cs-line: color-mix(in srgb, var(--text) var(--divider-strength, 12%), transparent);
+  --cs-surface: color-mix(in srgb, var(--desktop-canvas) 94%, transparent);
+  --cs-control: color-mix(in srgb, var(--desktop-canvas) 92%, var(--text));
+  --settings-gutter: var(--cs-pad);
+  --settings-control: var(--cs-control);
+  --settings-panel: var(--cs-surface);
+  --settings-border: var(--cs-line);
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  container: settings / inline-size;
+}
+[data-client-frame="settings"] .ch-tools > button[aria-current="page"] {
+  background: color-mix(in srgb, currentColor 17%, transparent);
+}
+.ch-settings .cs-search {
+  display: flex;
+  align-items: center;
+  justify-self: end;
+  gap: 9px;
+  width: min(100%, 238px);
+  padding-inline: 12px 9px;
+  height: 36px;
+  border-radius: 11px;
+  border: 1px solid var(--cs-line);
+  background: var(--ch-panel);
+  color: var(--muted);
+}
+.cs-search:focus-within { outline: 1px solid var(--cs-ink); }
+.cs-search input {
+  min-width: 0;
+  width: 100%;
+  background: transparent;
+  border: none;
+  outline: none;
+  font: inherit;
+  font-size: 14px;
+  color: var(--text);
+}
+.cs-search input::-webkit-search-cancel-button { display: none; }
+.cs-search input::placeholder { color: var(--muted); }
+.cs-search kbd {
+  font: 500 11px/1 var(--interface-font), sans-serif;
+  padding: 4px 6px;
+  white-space: nowrap;
+  border: 1px solid var(--cs-line);
+  border-radius: 5px;
+}
+.cs-search > svg { flex: none; }
+.cs-search button {
+  color: inherit;
+  background: none;
+  border: 0;
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  border-radius: 6px;
+}
+.cs-search button:hover { background: var(--ch-highlight); color: var(--text); }
+.ch-settings .ch-sections > button[aria-expanded=true]:not([aria-current]) { background: var(--ch-highlight); }
+#cs-directory { border-radius: 14px; padding: 13px; }
+.cs-directory { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.cs-directory h3 {
+  padding: 3px 10px 8px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 500;
+}
+.cs-directory section { min-width: 0; }
+#cs-directory button { gap: 8px; min-height: 35px; border-radius: 8px; }
+#cs-directory button[aria-current] { background: var(--launcher-menu-hover); }
+#cs-directory button:is([aria-current],:hover,:focus-visible) svg { color: inherit; }
+@media (max-width: 710px) {
+  .cs-directory { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* The header stays still. A single scroller owns search and the active section. */
+.cs-scroll {
+  flex: 1;
+  min-height: 0;
+  container: settings-body / size;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  scroll-padding-block: 12px;
+}
+.ch-settings .cs-scroll .settings-page {
+  width: min(100%, 890px);
+  padding: 0 2px 2px;
+  margin: 0 auto;
+}
+.ch-settings .cs-scroll[data-layout=visual] .settings-page { width: min(100%, 1152px); }
+.ch-settings .cs-scroll[data-layout=editor] .settings-page { width: min(100%, 1320px); }
+.ch-settings .settings-page :is(.settings-layout,.settings-content) {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  padding: 0;
+  margin: 0;
+}
+.ch-settings .settings-content .settings-section > .settings-section-heading {
+  color: var(--cs-ink);
+  gap: 12px;
+  margin: 0 0 18px;
+  min-height: 36px;
+}
+.ch-settings .settings-content .settings-section > .settings-section-heading h2 {
+  color: inherit;
+  font-size: 28px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -.025em;
+}
+.ch-settings .settings-content .settings-section > .settings-section-heading p {
+  color: color-mix(in srgb, var(--cs-ink) 80%, transparent);
+  font-size: 14px;
+  margin-top: 5px;
+}
+.ch-settings .cs-scroll[data-layout=visual] .settings-section > .settings-section-heading p { display: none; }
+.ch-settings .settings-content .settings-section > .settings-section-heading > button,
+.ch-settings .cs-caption button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 5px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--cs-line);
+  background: var(--ch-panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 550;
+}
+.ch-settings .settings-content .settings-section > .settings-section-heading > button:hover,
+.ch-settings .cs-caption button:hover { background: var(--cs-control); border-color: var(--muted); }
+.ch-settings .settings-content .settings-section .settings-group,
+.cs-scene {
+  min-width: 0;
+  margin: 0;
+  padding: 17px var(--cs-pad) 13px;
+  background: var(--cs-surface);
+  border: 1px solid var(--cs-line);
+  border-radius: var(--ch-radius);
+  box-shadow: none;
+}
+.ch-settings .settings-content .settings-section .settings-group + .settings-group { margin-top: var(--cs-gap); }
+.ch-settings .settings-group > .settings-group-heading {
+  gap: 10px;
+  margin-bottom: 10px;
+  font-size: 17px;
+  font-weight: 600;
+}
+.ch-settings .settings-group > .settings-group-heading svg { width: 18px; height: 18px; }
+.ch-settings .settings-content .settings-group .setting-row[data-setting-help] {
+  padding-block: 7px;
+  min-height: 46px;
+  border-top: 1px solid var(--cs-line);
+  gap: 5px 14px;
+}
+.ch-settings .settings-content .settings-group .setting-row > .setting-label b { font-size: 14px; font-weight: 500; }
+.ch-settings .settings-content .setting-row > .setting-label { min-width: 0; }
+.ch-settings .settings-content .setting-row > .setting-label b { overflow-wrap: anywhere; }
+.ch-settings .settings-content .setting-row > .setting-label .info-tip-trigger { flex: none; }
+.ch-settings .settings-content .settings-group :is(.select-trigger,.text-input,.directory-setting,.settings-action) {
+  border-radius: 9px;
+  min-height: 32px;
+  padding-block: 4px;
+}
+
+/* Appearance pairs editable surfaces with the selected instance. Background
+   uses the same preview, with access to the real instance cover chooser. */
+.cs-scroll[data-layout=visual] .settings-content .settings-section:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1.47fr) minmax(320px, 1fr);
+  grid-template-rows: auto auto 1fr;
+  align-items: start;
+  gap: var(--cs-gap);
+}
+.cs-scroll[data-layout=visual] .settings-content .settings-section > .settings-section-heading {
+  grid-column: 1/-1;
+  margin: 0;
+}
+.ch-settings .cs-scroll[data-layout=visual] .settings-content .settings-section > .settings-group {
+  grid-column: 1;
+  margin: 0;
+}
+.ch-settings .settings-content .appearance-options .setting-row[data-setting-help] {
+  grid-template-columns: minmax(0,1fr) minmax(246px, 54%);
+}
+.cs-palette, .settings-section > .cs-scene {
+  grid-column: 2;
+  grid-row: 2 / 4;
+}
+.cs-palette { min-width: 0; display: grid; gap: var(--cs-gap); grid-row: 2 / span 3; }
+.cs-rails { border-top: 1px solid var(--cs-line); margin-top: 7px; }
+.cs-rails summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0 4px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.cs-rails summary:is(:hover,:focus-visible), .cs-rails[open] summary { color: var(--text); }
+.cs-rails[open] summary svg { rotate: 180deg; }
+.settings-section > .cs-scene { position: sticky; top: 2px; }
+.cs-scene { padding: 0; overflow: hidden; }
+.cs-landscape {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 2.2;
+  min-height: 138px;
+  padding: 16px;
+  color: var(--text);
+  background-color: var(--desktop-canvas);
+}
+.cs-landscape[data-source=image] {
+  background-image: var(--wallpaper-image);
+  background-size: var(--wallpaper-fit);
+  background-position: center;
+  background-repeat: no-repeat;
+}
+.cs-landscape:not([data-source=solid]) { color: var(--ch-top-ink, white); }
+.cs-landscape > img, .cs-landscape::after {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.cs-landscape::after { content: ""; pointer-events: none; }
+.cs-landscape[data-source=instance]::after { background: rgb(0 0 0 / 38%); }
+.cs-landscape[data-source=image]::after { background: var(--wallpaper-wash); }
+.cs-identity { display: grid; gap: 9px; justify-items: center; max-width: 100%; min-width: 0; text-shadow: var(--ch-top-shadow,none); }
+.cs-meta { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+.cs-icon, .cs-icon img { width: 23px; height: 23px; object-fit: cover; border-radius: 6px; }
+.cs-identity strong {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.1;
+  font-size: clamp(22px, 2.6cqw, 34px);
+  font-weight: 700;
+  letter-spacing: -.03em;
+}
+.cs-caption {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 12px var(--cs-pad);
+  border-top: 1px solid var(--cs-line);
+}
+.cs-caption span { display: grid; gap: 3px; min-width: 0; flex: 1; }
+.cs-caption b { font-weight: 550; font-size: 14px; }
+.cs-caption small { color: var(--muted); font-size: 12px; }
+.cs-caption button { flex: none; }
+.ch-settings .settings-content .cs-palette .settings-group .setting-row[data-setting-help] {
+  grid-template-columns: minmax(0, 1fr) minmax(var(--hex-control-width), 50%);
+  min-height: 37px;
+  padding-block: 5px;
+  border-top: 0;
+}
+.cs-palette .setting-percent-slider { gap: 9px; }
+.cs-palette .settings-group > .settings-group-heading { margin-bottom: 6px; }
+.ch-settings .settings-content .cs-palette .setting-percent-slider output { min-width: 44px; }
+.cs-scroll[data-section=Background] .cs-landscape { aspect-ratio: 1.72; }
+.cs-choices { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px; margin-top: 16px; }
+.cs-choices button {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  align-items: center;
+  gap: 8px 4px;
+  padding: 4px 4px 9px;
+  border-radius: 12px;
+  border: 1px solid var(--cs-line);
+  background: var(--cs-control);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+.cs-choices button > span {
+  grid-column: 1/-1;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 2.45;
+  background: var(--desktop-canvas);
+  color: var(--text);
+  overflow: hidden;
+  border-radius: 8px;
+}
+.cs-choices img { width: 100%; height: 100%; min-height: 0; object-fit: cover; }
+.cs-choices b { font-weight: 550; font-size: 14px; padding-inline-start: 6px; }
+.cs-choices button > svg {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  padding: 3px;
+  background: var(--text);
+}
+.cs-choices button:is(:hover,:focus-visible) { border-color: var(--muted); }
+.cs-choices button[aria-pressed=true] { background: var(--text); color: var(--desktop-canvas); border-color: transparent; }
+.cs-choices button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.cs-sources p { margin: 13px 0 16px; color: var(--muted); font-size: 14px; line-height: 1.35; }
+
+/* Settings with a few choices put their consequences next to the controls. */
+.cs-scroll[data-layout=options] .settings-group .setting-row[data-setting-help]::after {
+  content: attr(data-setting-help);
+  grid-column: 1;
+  grid-row: 2;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.38;
+  overflow-wrap: anywhere;
+}
+.ch-settings .cs-scroll[data-layout=options] .settings-content .settings-group .setting-row[data-setting-help] {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 39%);
+  row-gap: 2px;
+  padding-block: 13px;
+}
+.ch-settings .cs-scroll[data-layout=options] .setting-row[data-setting-help] > .setting-label { grid-area: 1 / 1; }
+.ch-settings .cs-scroll[data-layout=options] .setting-row .info-tip-trigger { display: none; }
+.ch-settings .cs-scroll[data-layout=options] .settings-content .settings-group .setting-row[data-setting-help] > :nth-child(2) {
+  grid-row: 1 / 3;
+}
+.ch-settings .cs-scroll[data-layout=options] .settings-content .setting-row > .setting-label b { font-size: 15px; font-weight: 600; }
+.ch-settings .cs-scroll[data-layout=editor] .settings-section:not([hidden]) {
+  padding: var(--cs-pad);
+  background: var(--cs-surface);
+  border: 1px solid var(--cs-line);
+  border-radius: var(--ch-radius);
+  color: var(--text);
+}
+.ch-settings .cs-scroll[data-layout=editor] .settings-section > .settings-section-heading { color: var(--text); }
+.ch-settings .cs-scroll[data-layout=editor] .settings-section > .settings-section-heading p { color: var(--muted); }
+.ch-settings .cs-scroll:has(.au-board) .settings-page { width: 100%; }
+.ch-settings .cs-scroll[data-layout=editor] .settings-section:has(.au-board) { padding: 0; overflow: hidden; }
+.ch-settings .settings-search-results { padding: 18px var(--cs-pad); background: var(--cs-surface); }
+.ch-settings .settings-search-results h2 { display: flex; align-items: center; gap: 10px; font-size: 22px; }
+.ch-settings .settings-search-results h2 small { color: var(--muted); font-size: 16px; }
+.ch-settings .settings-search-results p { overflow-wrap: anywhere; }
+.ch-settings .settings-search-results button { border: 0; padding: 9px 12px; border-radius: 9px; min-height: 44px; }
+.ch-settings .settings-search-results button > svg { flex: none; color: var(--muted); }
+.ch-settings .settings-search-results button:is(:hover,:focus-visible) { background: var(--cs-control); }
+.ch-settings .settings-search-results button:focus-visible, .cs-caption button:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-animations=on]:not([data-performance=ultra]) .ch-settings :is(.settings-section:not([hidden]),.settings-search-results) {
+    animation: cs-enter 190ms ease-out;
+  }
+}
+@keyframes cs-enter { from { opacity: .55; translate: 0 5px; } }
+@container settings (max-width: 1130px) {
+  .ch-settings .ch-page-bar .ch-sections > button { padding-inline: 9px; font-size: 13px; }
+  .ch-settings .cs-search { max-width: 194px; }
+  .cs-search kbd { display: none; }
+}
+@container settings (max-width: 965px) {
+  .cs-choices { gap: 7px; }
+  .cs-choices b { font-size: 13px; padding-inline-start: 3px; }
+  .ch-settings .ch-sections > button:not([aria-haspopup]) svg { display: none; }
+  .ch-settings .cs-search { max-width: 168px; }
+  .cs-caption { padding-inline: 12px; gap: 7px; }
+  .cs-caption > svg { display: none; }
+  .ch-settings .settings-content .appearance-options .setting-row[data-setting-help] { grid-template-columns: minmax(0, 1fr) 242px; }
+  .ch-settings .settings-content .appearance-options .segmented-control button { font-size: 13px; gap: 4px; padding-inline: 5px; }
+}
+@container settings (max-width: 810px) {
+  .client-page .ch-settings .ch-page-bar { grid-template-columns: 1fr 1fr; }
+  .ch-settings .cs-search { grid-column: 2; }
+  .ch-settings .ch-page-bar .ch-sections { grid-area: 2 / 1 / 3 / -1; justify-self: center; }
+}
+@container settings-body (max-width: 790px) {
+  .cs-scroll[data-layout=visual] .settings-content .settings-section:not([hidden]) { grid-template-columns: minmax(0,1fr); }
+  .cs-palette, .settings-section > .cs-scene { grid-row: auto; grid-column: 1; position: static; }
+  .cs-scroll[data-section=Background] .settings-section > .cs-scene { grid-row: 3; }
+  .cs-landscape, .cs-scroll[data-section=Background] .cs-landscape { min-height: 140px; aspect-ratio: 3.6; }
+  .cs-palette { grid-row: 4; }
+}

@@ -1,4 +1,5 @@
 import { startVisibleInterval } from "../services/foreground-work";
+import { DropdownPointer } from "./DropdownPointer";
 import { publishPartySnapshot } from "../services/use-party-invite-island";
 import { useEffect, useRef, useState } from "react";
 import { CheckIcon as Check, PlusIcon as Plus, UsersIcon as UsersRound, XIcon as X } from "../launcher-icons";
@@ -15,12 +16,13 @@ export type PlayLauncher = {
   launchBusy: boolean;
 };
 type Props = PlayLauncher & {
+  client?: boolean;
   me: SocialUser;
   friends: SocialUser[];
   onFriends: () => void;
 };
 
-export function SocialPlay({me, friends, instances, onFriends, onJoinServer, launchBusy}: Props) {
+export function SocialPlay({client, me, friends, instances, onFriends, onJoinServer, launchBusy}: Props) {
   const player = me.id;
   const [state, setState] = useState<State>();
   const [error, setError] = useState("");
@@ -87,6 +89,7 @@ export function SocialPlay({me, friends, instances, onFriends, onJoinServer, lau
     finally { writing.current = false; setBusy(false); }
   }
 
+  const exitParty = party && <footer className="party-roster-actions"><button className="party-exit" disabled={busy} onClick={()=>void change("leave")}>{host?"End party":"Leave party"}</button></footer>;
   return <section className="social-play"><div className="play-inner">
     {error && <p role="alert" className="play-error">{error}</p>}
     {state?.invites.map(invite => <div className="play-invite" key={invite.id}>
@@ -100,7 +103,7 @@ export function SocialPlay({me, friends, instances, onFriends, onJoinServer, lau
       <header><UsersRound size={22}/><h2>Party roster</h2>{host && party && <div className="party-invite-anchor" ref={inviteAnchor} onKeyDown={e=>{
         if(e.key==="Escape" && inviting){e.stopPropagation();setInviting(false);inviteAnchor.current?.querySelector("button")?.focus();}
       }}>
-        <button className="party-add" aria-label="Invite players" aria-haspopup="dialog" aria-expanded={inviting} disabled={party.members.length>=8} onClick={()=>{setSentFeedback("");setInviting(value=>!value);}}><Plus size={20}/></button>
+        <button className="party-add" aria-label="Invite players" aria-haspopup="dialog" aria-expanded={inviting} disabled={party.members.length>=8} onClick={()=>{setSentFeedback("");setInviting(value=>!value);}}><Plus size={client ? 16 : 20}/>{client && "Invite players"}</button>
         {inviting && <div className="party-invite-menu" role="dialog" aria-label="Invite players">
       {friends.map(friend=>{
         const name = friend.minecraftUsername || friend.displayName || friend.username;
@@ -118,7 +121,9 @@ export function SocialPlay({me, friends, instances, onFriends, onJoinServer, lau
       })}
       {!friends.length && <div className="party-start"><p>No friends yet.</p><button onClick={onFriends}>Add a friend</button></div>}
         </div>}
+        {inviting && <DropdownPointer within=".play-inner" />}
       </div>}{party && <span className="party-count">{party.members.length} / 8</span>}</header>
+      {client && !state && !error && <p className="cx-party-pending" role="status">Checking party…</p>}
       {party ? <ul className="party-members">{[...party.members].sort((a,b)=>Number(b.id===party.host)-Number(a.id===party.host)).map(member => {
         const profile = member.id === player ? me : friends.find(friend => friend.id === member.id);
         const mine = member.id === player;
@@ -132,25 +137,32 @@ export function SocialPlay({me, friends, instances, onFriends, onJoinServer, lau
           <span className="party-player-portrait">{leader && <img className="party-player-crown" src="/party-crown.svg" alt="Party host"/>}
             <Avatar user={profile ?? {...me,id:member.id,username:member.name,displayName:member.name,minecraftUsername:member.name,minecraftUuid:member.id,avatarUrl:null}}/>
           </span>
-          <div className="party-player-info"><strong>{member.name}</strong>
-            {member.server && <small>{member.server}</small>}
+          <div className="party-player-info"><strong title={member.name}>{member.name}</strong>
+            {member.server ? <small title={member.server}>{member.server}</small> : client &&
+              <small>{mine ? "You" : "In party"}{leader && " · Host"}</small>}
           </div>
           {mine ? <button className={member.server ? "party-player-join party-stop-sharing" : "party-player-join"} disabled={busy || (!member.server && !state?.currentServer)}
-            title={member.server ? "Stop sharing this server" : state?.currentServer?.server || "Join a multiplayer server first"}
+            title={member.server ? "Stop sharing this server" : state?.currentServer?.server || "No server detected. Sharing requires a multiplayer connection and Delight Cosmetics on a supported Fabric instance."}
             onClick={()=>member.server ? void change("stop") : state?.currentServer && void change("share",{visit:state.currentServer.visit})}>
-            {member.server ? "Stop sharing" : "Share"}
+            {member.server ? "Stop sharing" : client ? "Share server" : "Share"}
           </button> : member.server && <button className="party-player-join party-join-server" disabled={launchBusy || !compatible.length}
             title={!compatible.length ? "No Quick Play instance available" : undefined}
             aria-expanded={compatible.length > 1 ? expanded : undefined}
             onClick={()=>compatible.length===1 ? join(compatible[0].id) : setRowMenu(expanded?null:member.id)}>Join</button>}
-          {!mine && member.server && expanded && compatible.length > 1 && <div className="party-player-menu">
-            {compatible.map(item=><button key={item.id} disabled={launchBusy} onClick={()=>join(item.id)}>Join with {item.name}<small>{item.version}</small></button>)}
-          </div>}
+          {!mine && member.server && expanded && compatible.length > 1 && <>
+            <div className="party-player-menu">
+              {compatible.map(item=><button key={item.id} disabled={launchBusy} onClick={()=>join(item.id)}>Join with {item.name}<small>{item.version}</small></button>)}
+            </div>
+            <DropdownPointer within=".play-inner" />
+          </>}
         </li>;
-      })}</ul> : state && <div className="party-start"><p>Start a party to invite up to seven friends.</p><button className="play-primary" disabled={busy} onClick={()=>void change("create")}>Create party</button></div>}
+      })}</ul> : state && <div className="party-start">
+        {client && <><Avatar user={me} large/><strong>{me.displayName || me.username || me.minecraftUsername}</strong></>}
+        <p>Start a party to invite up to seven friends.</p><button className="play-primary" disabled={busy} onClick={()=>void change("create")}>Create party</button></div>}
     </section>
+    {client && exitParty}
     </>
   </div>
-    {party && <footer className="party-roster-actions"><button className="party-exit" disabled={busy} onClick={()=>void change("leave")}>{host?"End party":"Leave party"}</button></footer>}
+    {!client && exitParty}
   </section>;
 }

@@ -124,10 +124,44 @@ fn read_loader_providers(loader: &str, allow_download: bool) -> Option<Providers
     .then_some(result)
 }
 
+// Apply the launcher's exact renderer check only to installed instances.
+// Publishing and remote validation must not assume any launcher-provided files.
+pub(crate) fn add_animation_provider<'a>(
+    providers: &mut Providers,
+    config: &crate::InstanceConfig,
+    files: impl Iterator<Item = &'a PathBuf>,
+) -> Result<(), String> {
+    const ID: &str = "player_animation_library";
+    if providers.contains_key(ID) {
+        return Ok(());
+    }
+    for path in files {
+        if let Some(bytes) = crate::cosmetics::animation_bundle(config, path)? {
+            let mut bundled = Providers::new();
+            let mut budget = 128 * 1024 * 1024;
+            catalog::collect_providers(Cursor::new(bytes), &mut bundled, &mut budget, 0);
+            if let Some(versions) = bundled.remove(ID) {
+                providers.insert(ID.into(), versions);
+            }
+            break;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn inspect(
     files: &[(String, PathBuf)],
     minecraft: &str,
     loader: &str,
+) -> Result<BTreeMap<String, Option<String>>, String> {
+    inspect_with_instance(files, minecraft, loader, None)
+}
+
+pub(crate) fn inspect_with_instance(
+    files: &[(String, PathBuf)],
+    minecraft: &str,
+    loader: &str,
+    instance: Option<&crate::InstanceConfig>,
 ) -> Result<BTreeMap<String, Option<String>>, String> {
     let mut providers = BTreeMap::from([
         ("minecraft".into(), BTreeSet::from([minecraft.to_owned()])),
@@ -152,6 +186,9 @@ pub(crate) fn inspect(
             return Err("Could not verify all bundled Fabric dependencies.".into());
         }
         roots.push((name.clone(), manifest));
+    }
+    if let Some(config) = instance {
+        add_animation_provider(&mut providers, config, files.iter().map(|(_, path)| path))?;
     }
     if roots.iter().any(|(_, metadata)| {
         metadata["depends"]["mixinextras"].is_string()

@@ -8,12 +8,14 @@ import { modelPages } from "../services/locker-panels";
 import { HatHelmetToggle, useHatPreferences } from "./HatHelmetToggle";
 import { WingPreview } from "./WingPreview";
 import { LockerSkinPreview } from "./CapePreview";
+import { ClientInspection } from "./client/ClientInspection";
 import { filterLockerItems, LockerSearch } from "./LockerSearch";
 import "./wings-shelf.css";
 import "./wardrobe-gallery.css";
 
 type Props = {
   mode: "shop" | "locker";
+  client?: boolean;
   category?: CosmeticCategory;
   accountId?: string;
   motion: boolean;
@@ -22,7 +24,7 @@ type Props = {
   onNotify: (message: string, kind?: "success" | "error") => void;
 };
 
-export function WingsShelf({ mode, category = "wings", accountId, motion, initialId, onOpenLocker, onNotify }: Props) {
+export function WingsShelf({ mode, client, category = "wings", accountId, motion, initialId, onOpenLocker, onNotify }: Props) {
   const player = accountId ?? "public";
   const pages = modelPages[category === "back" ? "wings" : category];
   const cache = pages[mode];
@@ -55,7 +57,7 @@ export function WingsShelf({ mode, category = "wings", accountId, motion, initia
     return () => { alive.current = false; };
   }, []);
   const initialSelection = catalog?.items.find(item => item.id === initialId)?.revision ??
-    (!shop ? catalog?.items.find(item => item.revision === catalog.equipped?.revision)?.revision : undefined);
+    (!shop && !client ? catalog?.items.find(item => item.revision === catalog.equipped?.revision)?.revision : undefined);
 
   async function change(action: () => Promise<void>) {
     setPending(true);
@@ -65,7 +67,15 @@ export function WingsShelf({ mode, category = "wings", accountId, motion, initia
   }
 
   const item = catalog?.items.find(offer => detailOnly ? offer.id === initialId : offer.revision === (selected === undefined ? initialSelection : selected));
-  const labels = item?.id === "mochi-cat-ears"
+  const labels = item?.id === "waffle-hat"
+    ? { left: "Golden waffle", right: "Toasted crust", trim: "Maple syrup", rightOuter: "Butter" }
+    : item?.id === "nightfang-wings"
+    ? { left: "Left wing", right: "Right wing", trim: "Talons and clasp" }
+    : item?.id === "nimbus"
+    ? { left: "Sky", right: "Belly", trim: "Fins" }
+    : item?.id === "flip-waffle"
+    ? { left: "Golden waffle", right: "Maple syrup", trim: "Butter" }
+    : item?.id === "mochi-cat-ears"
     ? { left: "Fur", right: "Inner ears", trim: "Shading", rightOuter: "Tufts" }
     : item?.id === "mochi-tail"
     ? { left: "Fur", right: "Bow", trim: "Stripes", rightOuter: "Tip base", plunger: "Tip" }
@@ -137,6 +147,32 @@ export function WingsShelf({ mode, category = "wings", accountId, motion, initia
   </div>;
   if (detailOnly && !item) return <div className="locker-inline-state" role="status">This item is no longer available.</div>;
   const visible = filterLockerItems(catalog.items, query);
+  const colors = preview && finish ? { ...finish, [preview.key]: preview.color } : finish;
+  const details = item && finish && <>
+      <div className="locker-detail-copy"><h2>{item.name}</h2></div>
+      {hats && !shop && <HatHelmetToggle preference={helmet} id={item.id} name={item.name}/>}
+      <fieldset className="wing-colors" disabled={pending}>
+        <legend>{shop ? "Preview colors" : "Colors"}</legend>
+        {colorControls.map(([key, name]) => <div className="wing-color" key={item.revision + key}>
+          <span>{name}</span>
+          <CustomAccentPicker label={name + " color"} value={finish[key] ?? "#ffffff"} onApply={color => {
+            const colors = { ...finish, [key]: color };
+            setDraft(colors);
+            if (!shop && wearing) equip({ id: item.id, revision: item.revision, colors });
+          }}
+            onPreview={color => setPreview(current => color ? { key, color } : current?.key === key ? undefined : current)}/>
+        </div>)}
+        <button type="button" className="wing-reset" onClick={() => setDraft(item.defaults)}>Restore default colors</button>
+      </fieldset>
+      {shop ? <button className={item.owned ? "locker-equip wing-open-locker" : "locker-equip"} disabled={pending || !accountId} onClick={() => item.owned ? onOpenLocker(item.id) : claim(item)}>
+        {item.owned ? <><span>In Locker</span><ArrowRight size={16} aria-hidden="true" /></> : !accountId ? "Sign in to add" : pending ? "Adding…" : "Add to Locker"}
+      </button> : <div className="wing-actions">
+          <button className="locker-equip" disabled={pending || (wearing && !dirty)} onClick={() => equip({ id: item.id, revision: item.revision, colors: finish })}>
+            {pending ? "Saving…" : wearing ? dirty ? "Save colors" : "Equipped" : "Equip"}
+          </button>
+          {wearing && <button className="locker-equip" disabled={pending} onClick={() => equip({ id: null })}>Unequip</button>}
+        </div>}
+  </>;
   return <div ref={listRef} className={detailOnly ? "locker-model-product" : "locker-content wings-layout wardrobe-gallery" + (item ? " has-selection inspecting" : "")}>
     {!detailOnly && <section className="locker-collection wings-collection">
       <header className="locker-collection-heading">
@@ -165,34 +201,21 @@ export function WingsShelf({ mode, category = "wings", accountId, motion, initia
         })}
       </div> : <div className="locker-inline-state">{shop ? "No " + label + " are available for this build." : hats ? "Hats you add from Shop appear here." : category === "back" ? "Back cosmetics you add from Shop appear here." : category === "buddies" ? "Buddies you add from Shop appear here." : "Wings you add from Shop appear here."}</div>}
     </section>}
-    {!item && skinPreview}
-    {item && finish && <aside className="locker-detail wing-detail" aria-label={item.name + " preview"}>
+    {client && !shop ? <ClientInspection
+      selection={item?.revision}
+      label={item ? item.name + " preview" : "Current skin preview"}
+      close={() => { setSelected(null); setPreview(undefined); }}
+      player={{
+        skinUuid: accountId, motion, model: item && colors ? { item, colors } : undefined,
+        front: !item || item.slot === "hat" || item.slot === "buddy",
+        focus: !item || item.slot === "buddy" ? "body" : item.slot === "hat" ? "head" : "back",
+      }}>
+      {details}
+    </ClientInspection> : !item ? skinPreview : colors && <aside className="locker-detail wing-detail" aria-label={item.name + " preview"}>
       {!detailOnly && <button type="button" className="wardrobe-close" aria-label="Close preview" title="Close preview" onClick={()=>setSelected(null)}><XIcon size={16}/></button>}
       <WingPreview item={item} motion={motion} accountId={accountId}
-        colors={preview ? { ...finish, [preview.key]: preview.color } : finish}/>
-      <div className="locker-detail-copy"><h2>{item.name}</h2></div>
-      {hats && !shop && <HatHelmetToggle preference={helmet} id={item.id} name={item.name}/>}
-      <fieldset className="wing-colors" disabled={pending}>
-        <legend>{shop ? "Preview colors" : "Colors"}</legend>
-        {colorControls.map(([key, name]) => <div className="wing-color" key={item.revision + key}>
-          <span>{name}</span>
-          <CustomAccentPicker label={name + " color"} value={finish[key] ?? "#ffffff"} onApply={color => {
-            const colors = { ...finish, [key]: color };
-            setDraft(colors);
-            if (!shop && wearing) equip({ id: item.id, revision: item.revision, colors });
-          }}
-            onPreview={color => setPreview(current => color ? { key, color } : current?.key === key ? undefined : current)}/>
-        </div>)}
-        <button type="button" className="wing-reset" onClick={() => setDraft(item.defaults)}>Restore default colors</button>
-      </fieldset>
-      {shop ? <button className={item.owned ? "locker-equip wing-open-locker" : "locker-equip"} disabled={pending || !accountId} onClick={() => item.owned ? onOpenLocker(item.id) : claim(item)}>
-        {item.owned ? <><span>In Locker</span><ArrowRight size={16} aria-hidden="true" /></> : !accountId ? "Sign in to add" : pending ? "Adding…" : "Add to Locker"}
-      </button> : <div className="wing-actions">
-          <button className="locker-equip" disabled={pending || (wearing && !dirty)} onClick={() => equip({ id: item.id, revision: item.revision, colors: finish })}>
-            {pending ? "Saving…" : wearing ? dirty ? "Save colors" : "Equipped" : "Equip"}
-          </button>
-          {wearing && <button className="locker-equip" disabled={pending} onClick={() => equip({ id: null })}>Unequip</button>}
-        </div>}
+        colors={colors}/>
+      {details}
     </aside>}
   </div>;
 }

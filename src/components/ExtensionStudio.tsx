@@ -53,10 +53,11 @@ export default function ExtensionStudio(){
   const [reset,setReset]=useState(false);
   const input=useRef<HTMLInputElement>(null);
   const head=useRef<HTMLHeadingElement>(null);
-  const initial=useRef(true);
   const reviewing=!!current;
+  const previousReview=useRef(reviewing);
   useEffect(()=>{
-    if(initial.current){initial.current=false;return}
+    if(previousReview.current===reviewing)return;
+    previousReview.current=reviewing;
     head.current?.closest(".dev-body")?.scrollTo({top:0});
     head.current?.focus({preventScroll:true});
   },[reviewing]);

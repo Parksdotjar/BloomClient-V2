@@ -131,14 +131,48 @@ final class DelightWingLayer extends FeatureRenderer<PlayerEntityRenderState, Pl
     // Both slots sample the same wearer once per age, even when rendering remote players.
     private static final java.util.Map<Object, MochiMotion> mochi = new java.util.WeakHashMap<>();
 
+    private static final java.util.Map<Object, FlipFollow> followers = new java.util.WeakHashMap<>();
+
+    private static final java.util.Map<Object, NightfangMotion> nightfang = new java.util.WeakHashMap<>();
+
     private static Matrix4f[] pose(DelightWingData.Model model, int entityId, float age, long milliseconds) {
-        if (model.mochi() == null) return model.pose(milliseconds);
+        boolean swimming = "nimbus".equals(model.id());
+        boolean follows = "buddy".equals(model.slot()) && (swimming || "flip-waffle".equals(model.id()));
+        boolean folding = "nightfang-wings".equals(model.id()) && model.slot() == null && model.duration() == 4800;
+        if (!folding && !follows && model.mochi() == null) return model.pose(milliseconds);
         MinecraftClient client = MinecraftClient.getInstance();
         //? if <26.1 {
         if (client.world == null || !(client.world.getEntityById(entityId) instanceof AbstractClientPlayerEntity player)) return model.pose(milliseconds);
         //?} else {
         /*if (client.world == null || !(client.world.getEntity(entityId) instanceof AbstractClientPlayerEntity player)) return model.pose(milliseconds);
         *///?}
+        if (folding) {
+            var wings = nightfang.computeIfAbsent(player, ignored -> new NightfangMotion());
+            wings.update(age, player.getX(), player.getY(), player.getZ(),
+                player.isGliding() || player.getAbilities().flying);
+            return wings.sample(model);
+        }
+        if (follows) {
+            var animated = model.pose(milliseconds);
+            if (player.hasVehicle()) {
+                followers.remove(player);
+                return animated;
+            }
+            var follow = followers.computeIfAbsent(player, ignored -> new FlipFollow());
+            //? if <26.1 {
+            float bodyYaw = player.bodyYaw;
+            //?} else {
+            /*float bodyYaw = player.yBodyRot;
+            *///?}
+            int tick = (int) age;
+            follow.tick(tick, player.getX(), player.getY(), player.getZ(), bodyYaw, player.isOnGround());
+            boolean hat = !player.getEquippedStack(net.minecraft.entity.EquipmentSlot.HEAD).isEmpty()
+                || equipped(entityId, true) != null;
+            var back = equipped(entityId, false);
+            boolean wings = back != null && back.model().slot() == null;
+            applyFollow(animated, follow.frame(age - tick, hat, wings, swimming), swimming);
+            return animated;
+        }
         var motion = mochi.computeIfAbsent(player, ignored -> new MochiMotion());
         //? if <26.1 {
         boolean sneaking = player.isSneaking();
@@ -147,6 +181,19 @@ final class DelightWingLayer extends FeatureRenderer<PlayerEntityRenderState, Pl
         *///?}
         motion.update(age, player.isSprinting(), sneaking, player.isOnGround(), player.hurtTime, player.hasVehicle());
         return motion.pose(model.mochi(), "hat".equals(model.slot()));
+    }
+
+    // Move the authored loop as a single unit about each buddy's follow pivot.
+    static void applyFollow(Matrix4f[] animated, FlipFollow.Offset offset, boolean swimming) {
+        if (offset == FlipFollow.Offset.REST) return;
+        final float x = swimming ? -8.62f : -6.78f;
+        final float y = swimming ? 9.3f : 6.95f + 2.34f;
+        final float z = swimming ? 1.85f : 1.5f;
+        var displacement = new Matrix4f()
+            .translation(x + (float) offset.x(), y + (float) offset.y(), z + (float) offset.z())
+            .rotateX((float) Math.toRadians(offset.pitch())).rotateZ((float) Math.toRadians(offset.roll()))
+            .translate(-x, -y, -z);
+        for (var joint : animated) joint.mulLocal(displacement);
     }
 
     static DelightWings.Equipped equipped(int entityId) {

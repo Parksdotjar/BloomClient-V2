@@ -5,7 +5,7 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Root, Element, ElementContent } from "hast";
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { ArrowRightIcon as ArrowRight, CaretDownIcon as ChevronDown, DotsThreeCircleIcon as CircleEllipsis, ArrowElbowDownLeftIcon as CornerDownLeft, FolderIcon as Folder, InfoIcon as Info, XIcon as X } from "../launcher-icons";
+import { ChatCircleDotsIcon, PaperPlaneTiltIcon, PlusIcon, RobotIcon, StackIcon, ArrowRightIcon as ArrowRight, CaretDownIcon as ChevronDown, DotsThreeCircleIcon as CircleEllipsis, ArrowElbowDownLeftIcon as CornerDownLeft, FolderIcon as Folder, InfoIcon as Info, XIcon as X } from "../launcher-icons";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   destinations, askRemote, editHistory, entryFor, getUsage, help, localAnswer, readHistory, scope, shortText, usageMessage, validResult,
@@ -13,16 +13,19 @@ import {
   type Pack, type PackContext, type PackInstance, type Context, type History, type Message, type Thread, type Usage,
 } from "../services/ask-delight";
 import { AlulaHistory } from "./AlulaHistory";
+import { DropdownPointer } from "./DropdownPointer";
+import { CatalogArtwork } from "./CatalogFeedRow";
 import "./ask-delight.css";
 
 type Props = {
+  clientHost?: HTMLDivElement | null;
   sidebar: HTMLDivElement | null;
   active: boolean;
   context: Context;
   profileId: string | null;
   motion: boolean;
   instanceId?: string;
-  instances: PackInstance[];
+  instances: (PackInstance & {icon?: string | null})[];
   canNavigate: (action: string, instanceId?: string) => boolean;
   openDownloads: () => void;
   createPack: (pack: Pack, draftId: string, onQueued: (count: number) => void) => Promise<void>;
@@ -30,12 +33,12 @@ type Props = {
 };
 
 export function AskDelight(props: Props) {
-  return <section className="alula-workspace" aria-label="Alula" data-motion={props.motion} hidden={!props.active}>
+  return <section className="alula-workspace" aria-label="Alula" data-motion={props.motion} hidden={!props.active || !!props.clientHost}>
     <AccountChat key={props.profileId ?? "guest"} {...props} />
   </section>;
 }
 
-function AccountChat({ sidebar, active, profileId, context, instanceId, instances, canNavigate, navigate, createPack, openDownloads }: Props) {
+function AccountChat({ clientHost, motion, sidebar, active, profileId, context, instanceId, instances, canNavigate, navigate, createPack, openDownloads }: Props) {
   const [account, setAccount] = useState<string>();
   const [verified, setVerified] = useState(false);
   const [destination, setDestination] = useState<{ selector: string }>();
@@ -81,7 +84,9 @@ function AccountChat({ sidebar, active, profileId, context, instanceId, instance
       setNavigationError("That screen couldn’t open. Your chat is still here.");
       return;
     }
-    if (target.closest('[data-ask-target="memory"]') || target.matches('input[aria-label="Minecraft memory"]')) target.scrollIntoView({ block: "start", behavior: "instant" });
+    if (target.id === "ch-instances" || target.closest('[data-ask-target="memory"]') || target.matches('input[aria-label="Minecraft memory"]')) {
+      target.scrollIntoView({ block: "start", behavior: "instant" });
+    }
     if (!target.matches("button, input, a, [tabindex]")) target.tabIndex = -1;
     target.focus({ preventScroll: true });
   }, [destination]);
@@ -103,15 +108,16 @@ function AccountChat({ sidebar, active, profileId, context, instanceId, instance
   }
 
   return <>
-    {account && <Chat sidebar={sidebar} openDownloads={openDownloads} instanceId={instanceId} instances={instances} createPack={createPack} key={account} account={account} active={active && verified} context={context} canNavigate={canNavigate}
+    {account && <Chat clientHost={clientHost} motion={motion} sidebar={sidebar} openDownloads={openDownloads} instanceId={instanceId} instances={instances} createPack={createPack} key={account} account={account} active={active && verified} context={context} canNavigate={canNavigate}
       openDestination={openDestination} navigationError={navigationError} />}
-    {active && !verified && <div className="rail-column">
+    {active && !verified && clientHost && createPortal(<p className="cx-chat-opening" role="status">Opening Alula…</p>, clientHost)}
+    {active && !verified && !clientHost && <div className="rail-column">
         <p className="rail-scroll ask-notice" role="status">Opening Alula…</p>
       </div>}
   </>;
 }
 
-type ChatProps = Pick<Props, "sidebar" | "context" | "canNavigate" | "createPack" | "instanceId" | "instances" | "openDownloads"> & {
+type ChatProps = Pick<Props, "clientHost" | "motion" | "sidebar" | "context" | "canNavigate" | "createPack" | "instanceId" | "instances" | "openDownloads"> & {
   account: string;
   active: boolean;
   openDestination: (action: string, instanceId?: string) => void;
@@ -220,15 +226,18 @@ function PackPreview({pack, progress, create, openDownloads}: {pack:Pack; progre
   </section>;
 }
 
-function Chat({ sidebar, instanceId, instances, createPack, openDownloads, account, active, context, openDestination, canNavigate, navigationError }: ChatProps) {
+function Chat({ clientHost, motion, sidebar, instanceId, instances, createPack, openDownloads, account, active, context, openDestination, canNavigate, navigationError }: ChatProps) {
   const bindings = useContext(ShortcutContext);
   const sendKeys = formatKeys(binding(shortcuts.find(row => row[0] === "sendAlula")!, bindings));
   const composer = useRef<HTMLTextAreaElement>(null);
   const attachmentButton = useRef<HTMLButtonElement>(null);
   const attachmentPicker = useRef<HTMLElement>(null);
+  const previewButton = useRef<HTMLButtonElement>(null);
+  const [packQuery, setPackQuery] = useState("");
   const activeRef = useRef(active);
   activeRef.current = active;
   const [history, setHistory] = useState(emptyHistory);
+  const [showHistory, setShowHistory] = useState(false);
   const state = useRef(history);
   const queue = useRef(Promise.resolve());
   const [loaded, setLoaded] = useState(false);
@@ -284,13 +293,37 @@ function Chat({ sidebar, instanceId, instances, createPack, openDownloads, accou
     }
   }, [partial, active, thread]);
   const latestDraft = thread && [...thread.messages].reverse().find(message => message.pack)?.pack;
+  const packFilter = clientHost && attachmentPanel === "pick" ? packQuery.trim().toLowerCase() : "";
+  const packOptions = packFilter ? instances.filter(pack =>
+    [pack.name, pack.loader, pack.version].some(value => value.toLowerCase().includes(packFilter))) : instances;
+  const showDraft = latestDraft && (!packFilter || [latestDraft.name, latestDraft.minecraft, latestDraft.loader]
+    .some(value => value.toLowerCase().includes(packFilter)));
   const questionTooLong = textBytes(draft.trim()) > questionLimit;
 
   useLayoutEffect(() => {
     if (attachmentPanel !== "pick") return;
     const picker = attachmentPicker.current;
-    (picker?.querySelector("button") ?? picker)?.focus();
+    (picker?.querySelector("input") ?? picker?.querySelector("button") ?? picker)?.focus();
   }, [attachmentPanel]);
+
+  useEffect(() => {
+    if (!active) {
+      setShowHistory(false);
+      setAttachmentPanel(undefined);
+      setDetails(false);
+      return;
+    }
+    if (!attachmentPanel || !clientHost) return;
+    const outside = (event: Event) => {
+      if (!attachmentButton.current?.parentElement?.contains(event.target as Node)) setAttachmentPanel(undefined);
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
+    };
+  }, [clientHost, active, attachmentPanel]);
 
   function clearAttachment() {
     attachmentRequest.current += 1;
@@ -400,6 +433,7 @@ function Chat({ sidebar, instanceId, instances, createPack, openDownloads, accou
   }
 
   function select(id: string | null) {
+    setShowHistory(false);
     setRevealing(undefined);
     update({ ...state.current, selected: id });
     setDraft("");
@@ -500,13 +534,15 @@ function Chat({ sidebar, instanceId, instances, createPack, openDownloads, accou
   const usageLabel = remaining != null ? `${percent}% left today` : usageLabels[usageState];
   const preferred = context.page === "instance" ? ["mods", "resourcepacks", "shaderpacks"] : context.page === "settings"
     ? ["memory", "instances", "mods"] : ["instances", "memory", "mods"];
-  return <div className="rail-column" hidden={!active}>
-    {active && sidebar && loaded && createPortal(<AlulaHistory history={history} sessionThreads={sessionThreads.current}
-      onNew={() => select(null)} onSelect={select} onRemove={remove} onSetSaving={setSaving} />, sidebar)}
+  const recent = <AlulaHistory history={history} sessionThreads={sessionThreads.current}
+    onNew={() => select(null)} onSelect={select} onRemove={remove} onSetSaving={setSaving} />;
+  const transcript = <div className="rail-column" hidden={!active || (!!clientHost && showHistory)}>
+    {active && sidebar && loaded && createPortal(recent, sidebar)}
     {navigationError && <p className="ask-notice" role="alert">{navigationError}</p>}
     {storageError && <p className="ask-notice" role="status">Chat history may not be saved. You can keep chatting in this session.</p>}
     <div className="rail-scroll" ref={scroll}>
       {!loaded ? <p role="status">Reading local history…</p> : !thread ? <section className="ask-welcome">
+        {clientHost && <span className="cx-chat-mark"><RobotIcon size={28} aria-hidden="true"/>Alula</span>}
         <h2>How can I help?</h2>
         <p>Ask about Minecraft or find your way around Delight.</p>
         <div className="ask-suggestions">{preferred.map(id => help.find(entry => entry.id === id)).filter(entry => entry && entryFor(entry.action, context)).map(entry =>
@@ -533,7 +569,7 @@ function Chat({ sidebar, instanceId, instances, createPack, openDownloads, accou
       if (event.key === "Escape" && attachmentPanel) {
         event.stopPropagation();
         setAttachmentPanel(undefined);
-        if (event.target !== composer.current) attachmentButton.current?.focus();
+        if (event.target !== composer.current) (attachmentPanel === "review" && clientHost ? previewButton : attachmentButton).current?.focus();
       }
     }}>
       <div className="ask-pack-bar">
@@ -543,25 +579,35 @@ function Chat({ sidebar, instanceId, instances, createPack, openDownloads, accou
           aria-expanded={attachmentPanel === "pick"} disabled={!loaded || pending || attachmentLoading}
           onClick={() => {
             setAttachmentError("");
+            setPackQuery("");
             setAttachmentPanel(attachmentPanel === "pick" ? undefined : "pick");
           }}><Folder size={17} /><span>{attachment?.name ?? "Select modpack"}</span><ChevronDown size={14} /></button>
         {attachment && <div className="ask-pack-actions">
-          <button type="button" aria-label="Preview pack context" title="Double-click to preview pack context" aria-expanded={attachmentPanel === "review"}
-            onClick={event => { if (event.detail === 0 || event.detail === 2) setAttachmentPanel(attachmentPanel === "review" ? undefined : "review"); }}><Info size={14} /></button>
+          <button ref={previewButton} type="button" aria-label="Preview pack context" title={clientHost ? "Preview pack context" : "Double-click to preview pack context"} aria-expanded={attachmentPanel === "review"}
+            onClick={event => { if (clientHost || event.detail === 0 || event.detail === 2) setAttachmentPanel(attachmentPanel === "review" ? undefined : "review"); }}><Info size={14} /></button>
           <button type="button" aria-label="Remove pack context" title="Remove pack context"
             onClick={() => { clearAttachment(); composer.current?.focus(); }}><X size={14} /></button>
         </div>}
         {attachmentPanel === "pick" && <section ref={attachmentPicker} className="ask-attachment-panel" aria-label="Choose pack context" tabIndex={-1}>
-          {latestDraft && <button type="button" disabled={attachmentLoading} onClick={() => {
+          {clientHost && instances.length > 4 && <input type="search" className="cx-pack-search" placeholder="Search by instance, version or loader"
+            aria-label="Search pack context" value={packQuery} onChange={event => setPackQuery(event.target.value)}
+            onKeyDown={event => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                attachmentPicker.current?.querySelector<HTMLButtonElement>("button:enabled")?.click();
+              }
+            }}/>}
+          {showDraft && latestDraft && <button type="button" disabled={attachmentLoading} onClick={() => {
             setAttachment(describePack(latestDraft.name, latestDraft.minecraft, latestDraft.loader, latestDraft.mods.map(mod => mod.title)));
             setAttachmentPanel(undefined);
             composer.current?.focus();
           }}><span>{latestDraft.name}</span><small>Alula draft · Minecraft {latestDraft.minecraft}</small></button>}
-          {instances.map(instance => <button type="button" key={instance.id} disabled={attachmentLoading}
+          {packOptions.map(instance => <button type="button" key={instance.id} disabled={attachmentLoading} className={clientHost ? "cx-pack-option" : undefined}
             onClick={() => void attachInstance(instance)}>
+            {clientHost && <span className="cx-pack-icon"><CatalogArtwork source={instance.icon} fallback={<Folder size={18}/>}/></span>}
             <span>{instance.name}</span><small>{instance.loader} · Minecraft {instance.version}</small>
           </button>)}
-          {!instances.length && !latestDraft && <span>No instances or pack drafts available.</span>}
+          {!packOptions.length && !showDraft && <span role="status">{packFilter ? "No matching packs." : "No instances or pack drafts available."}</span>}
           {attachmentLoading && <span role="status">Reading installed mods…</span>}
           {attachmentError && <span role="alert">{attachmentError}</span>}
         </section>}
@@ -569,6 +615,7 @@ function Chat({ sidebar, instanceId, instances, createPack, openDownloads, accou
           <strong>Pack context</strong>
           <p>{inventoryPreview(attachment)}</p>
         </section>}
+        {clientHost && attachmentPanel && <DropdownPointer anchor={attachmentPanel === "pick" ? attachmentButton : previewButton}/>}
       </div>
       <div className="ask-composer" data-ready={loaded && !pending && !attachmentLoading && !questionTooLong && Boolean(draft.trim())}>
           <textarea ref={composer} rows={2} value={draft} placeholder="Ask Alula…" aria-label="Your question"
@@ -601,13 +648,45 @@ function Chat({ sidebar, instanceId, instances, createPack, openDownloads, accou
                 {usage?.blocking && <span>{usageMessage[usage.blocking]}</span>}
                 {usageState === "ready" && usage?.mode === "ai" && <p className="ask-usage-privacy">Online replies use your question, any attached pack details, and up to two recent turns.</p>}
               </div>}
+              {clientHost && details && <DropdownPointer/>}
             </div>
           </div>
           {pending
             ? !thread?.messages.some(message => message.status === "pending") && <Thinking />
             : <span className="ask-enter-hint" aria-hidden="true"><kbd><CornerDownLeft size={12} /> {sendKeys}</kbd><span>to send</span></span>}
+          {clientHost && <button type="button" className="cx-send" aria-label="Send question" title="Send question"
+            disabled={!loaded || pending || attachmentLoading || questionTooLong || !draft.trim()}
+            onClick={() => void submit(draft)}><PaperPlaneTiltIcon size={17}/></button>}
         </div>
       </div>
     </footer>
   </div>;
+  if (!clientHost) return transcript;
+  if (!active) return null;
+
+  // Keep the account, draft and pending answer in this component across page
+  // changes. Only the presentation moves into the Client's animated surface.
+  return createPortal(<>
+    <nav className="ch-sections cx-tabs" aria-label="Alula views">
+      <button aria-current={!showHistory ? "page" : undefined} onClick={() => setShowHistory(false)}>
+        <ChatCircleDotsIcon size={16}/>Chat
+      </button>
+      <button disabled={!loaded} aria-current={showHistory ? "page" : undefined}
+        onClick={() => { setAttachmentPanel(undefined); setShowHistory(true); }}>
+        <StackIcon size={16}/>History
+      </button>
+    </nav>
+    {!showHistory && <button className="cl-button cx-new-chat" aria-label="New chat" title="New chat" disabled={!loaded}
+      onClick={() => select(null)}><PlusIcon size={16}/>New chat</button>}
+    <section className="alula-workspace cx-chat" data-motion={motion}>
+      {transcript}
+      {showHistory && <div className="cx-history cx-enter" onKeyDown={event => {
+        if (event.key !== "Escape" || event.defaultPrevented) return;
+        if (event.target instanceof HTMLInputElement && event.target.type === "search" && event.target.value) return;
+        event.preventDefault();
+        setShowHistory(false);
+        requestAnimationFrame(() => composer.current?.focus());
+      }}>{recent}</div>}
+    </section>
+  </>, clientHost);
 }
