@@ -114,6 +114,32 @@ pub(super) fn tree(path: &Path, output: &mut Vec<PathBuf>) -> std::io::Result<()
     }
     visit(path, output, &mut std::collections::HashSet::new(), 0)
 }
+// These profiles are shared by every instance on that version. Rewriting
+// equivalent metadata invalidates their file stamps. Compare JSON values
+// because map serialization order can change between runs.
+pub(super) fn write_shared_profile(
+    root: &Path,
+    version: &mc_launcher_core::core::version::VersionJson,
+) -> Result<PathBuf, String> {
+    let id = version.id.as_deref().ok_or("Missing Minecraft profile ID.")?;
+    let path = mc_launcher_core::install::client::version_json_path(root, id);
+    if let Ok(meta) = std::fs::symlink_metadata(&path) {
+        if meta.is_file() && !crate::instance_actions::linked(&meta) && meta.len() <= 4 * 1024 * 1024 {
+            let expected = serde_json::to_value(version).map_err(|e| e.to_string())?;
+            if std::fs::read(&path).ok()
+                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                .is_some_and(|existing| existing == expected)
+            {
+                return Ok(path);
+            }
+        }
+    }
+    std::fs::create_dir_all(path.parent().ok_or("Invalid Minecraft profile path.")?)
+        .map_err(|e| e.to_string())?;
+    crate::instance_ownership::replace_json(&path, version)?;
+    Ok(path)
+}
+
 pub(super) fn key(config: &super::InstanceConfig, root: &Path) -> String {
     format!(
         "v2:{}:{}:{}:{:?}:{}:{}:{}",
@@ -202,4 +228,51 @@ mod tests {
         assert!(!r.valid_files());
         std::fs::remove_file(path).unwrap();
     }
+}
+
+
+#[cfg(test)]
+#[test]
+fn audit_147_same_version_cache_invalidation() {
+    use mc_launcher_core::{core::version::VersionJson, install::client::write_version_json};
+    let base = std::env::temp_dir();
+    let root = base.join(format!("receipt-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&root).unwrap();
+    let instance = |id: &str| -> crate::InstanceConfig {
+        serde_json::from_value(serde_json::json!({
+            "id":id, "name":id, "version":"26.3", "directory":root.join(id),
+            "loader":"Vanilla", "java":"Automatic", "memory":4096,
+            "jvmArguments":"", "mods":true, "resourcePacks":true, "shaderPacks":true,
+            "config":true, "customResolution":false, "visible":true, "shortcut":false
+        })).unwrap()
+    };
+    let (a, b) = (instance("A"), instance("B"));
+    assert!(reusable(&a) && reusable(&b));
+    assert_ne!(key(&a, &root), key(&b, &root));
+    let mut version = VersionJson { id: Some(a.version.clone()), ..Default::default() };
+    let shared = write_version_json(&root, &version).unwrap();
+    let mut fabric = VersionJson {
+        id: Some("fabric-loader-0.20.1-26.3".into()),
+        inherits_from: version.id.clone(),
+        ..Default::default()
+    };
+    let child = mc_launcher_core::install::loader::write_loader_profile(&root, &fabric).unwrap();
+    let capture = || Receipt::capture(a.version.clone(), vec![shared.clone(), child.clone()]).unwrap();
+    let receipt_a = capture();
+    assert_eq!(write_shared_profile(&root, &version).unwrap(), shared);
+    assert_eq!(write_shared_profile(&root, &fabric).unwrap(), child);
+    assert!(receipt_a.valid());
+    let receipt_b = capture();
+    write_shared_profile(&root, &version).unwrap();
+    write_shared_profile(&root, &fabric).unwrap();
+    assert!(receipt_a.valid() && receipt_b.valid());
+    fabric.main_class = Some("net.fabricmc.loader.impl.launch.knot.KnotClient".into());
+    write_shared_profile(&root, &fabric).unwrap();
+    assert!(!receipt_a.valid() && !receipt_b.valid());
+    let current = capture();
+    version.main_class = Some("net.minecraft.client.main.Main".into());
+    write_shared_profile(&root, &version).unwrap();
+    assert!(!current.valid());
+    assert_eq!(mc_launcher_core::install::client::read_version_json(&root, &a.version).unwrap(), version);
+    std::fs::remove_dir_all(&root).unwrap();
 }

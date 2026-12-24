@@ -44,10 +44,10 @@ await page.addInitScript(() => {
       if (command === "get_minecraft_process_running") { if (test.failPoll) throw "Temporary connection failure"; return test.running; }
       if (command === "launch_minecraft") {
         if (test.holdLaunch) { test.holdLaunch = false; await new Promise(resolve => { test.releaseLaunch = resolve; }); }
-        test.progress = { instanceId: args.instanceId, state: "installing", progress: 10, message: "Preparing Minecraft" };
+        test.progress = { instanceId: args.instanceId, launchId: "launch-smp", state: "installing", progress: 10, message: "Preparing Minecraft" };
         return null;
       }
-      if(command === "cancel_minecraft_launch") { test.progress={...test.progress,state:"cancelled"};test.emit("minecraft-launch-progress",test.progress);return null; }
+      if(command === "cancel_minecraft_launch" || command === "cancel_titlebar_launch") { test.progress={...test.progress,state:"cancelled"};test.emit("minecraft-launch-progress",test.progress);return null; }
       if (command === "list_instances") {
         if (sessionStorage.getItem("short-library")) return [instances[0], {...instances[1], lastGameLogMs: 1000}];
         return instances;
@@ -72,7 +72,7 @@ const contained=async()=>{
     return {width:r.width,height:r.height,dx:r.x-p.x,dy:r.y-p.y,pointerEvents:getComputedStyle(n).pointerEvents};
   }));
   assert.ok(items.length>0,"Fixture includes an instance without artwork");
-  for(const item of items){assert.equal(item.width,48);assert.equal(item.height,48);assert.ok(Math.abs(item.dx)<.25 && Math.abs(item.dy)<.25);assert.equal(item.pointerEvents,"none");}
+  for(const item of items){assert.ok(Math.abs(item.width-48)<0.01 && Math.abs(item.height-48)<0.01);assert.ok(Math.abs(item.dx)<.25 && Math.abs(item.dy)<.25);assert.equal(item.pointerEvents,"none");}
 };
 try {
   await mkdir("logs/download-feedback",{recursive:true});
@@ -87,7 +87,7 @@ try {
   await page.locator(".instance-hero-actions").getByRole("button", { name: "Play", exact: true }).click();
   await page.evaluate(() => {
     const t = window.launchTest;
-    t.progress = { instanceId: "0", state: "installing", progress: 44, message: "Preparing Minecraft" };
+    t.progress = { instanceId: "0", launchId: "launch-smp", state: "installing", progress: 44, message: "Preparing Minecraft" };
     t.emit("minecraft-launch-progress", t.progress);
   });
   await instance.locator('[role="progressbar"][aria-valuenow="44"]').waitFor();
@@ -95,6 +95,8 @@ try {
   await page.getByText("No active downloads", { exact: true }).waitFor();
   await nav("Instances").click();
   await instance.getByRole("button", { name: "Cancel launch of SMP" }).click();
+  assert.deepEqual(await page.evaluate(()=>window.launchTest.calls.filter(c=>c.command.startsWith("cancel_"))),
+    [{command:"cancel_titlebar_launch",args:{launchId:"launch-smp"}}], "Sidebar must target the launch, even when content is downloading");
   await instance.getByRole("progressbar").waitFor({ state: "detached" });
   await downloads();await section("Queued");await page.getByText("The queue is empty.").waitFor();await section("Completed");await page.getByText("No artwork",{exact:true}).waitFor();await contained();
   const clear=page.getByRole("button",{name:"Clear completed",exact:true});
@@ -104,9 +106,20 @@ try {
   await page.getByRole("button",{name:"Cancel task",exact:true}).waitFor();await contained();
   await page.getByRole("button",{name:"Cancel task",exact:true}).click();
   await page.getByText("No active downloads",{exact:true}).waitFor();
-  assert.equal(await page.evaluate(()=>window.launchTest.calls.filter(c=>c.command==="cancel_minecraft_launch").length),2);
+  assert.equal(await page.evaluate(()=>window.launchTest.calls.filter(c=>c.command==="cancel_minecraft_launch").length),1);
   await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Instances",exact:true}).click();await downloads();await section("Completed");
   const row=page.locator(".completed-task").first();
+  // Measure the one-pixel row lift after the page navigation finishes moving
+  // its parent. Include only finite transitions, never idle animation loops.
+  await row.evaluate(async el=>{
+    const finite=[];
+    for(let parent=el.parentElement;parent;parent=parent.parentElement) {
+      for(const animation of parent.getAnimations()) {
+        if(animation.effect?.getTiming().iterations!==Infinity) finite.push(animation.finished);
+      }
+    }
+    await Promise.allSettled(finite);
+  });
   const resting=await row.boundingBox();await row.hover();await page.waitForTimeout(220);
   const hovering=await row.boundingBox();assert.ok(hovering.y<resting.y-.5 && hovering.y>resting.y-2,"Restrained hover lift");
   await page.screenshot({path:"logs/download-feedback/hover.png"});
@@ -147,9 +160,13 @@ try {
   await page.reload();await downloads();await section("Completed");await page.getByText("No completed downloads yet",{exact:true}).waitFor();
   assert.equal(await page.locator(".download-task-icon > .instance-icon-fallback").count(),0);
   for(const prefs of [{animations:false},{ultraPerformance:true},{theme:"light",reduced:true}]){
-    await page.evaluate(prefs=>{localStorage.setItem("bloom-settings",JSON.stringify({theme:"oled",animations:true,...prefs}));localStorage.setItem("bloom-completed-downloads",JSON.stringify([{id:"motion-test",name:"Motion test",version:"26.3",completedAt:Date.now()}]));},prefs);
+    // Seed a migrated profile. First-run appearance defaults would replace
+    // the specific motion preferences this test needs to exercise.
+    await page.evaluate(prefs=>{localStorage.setItem("bloom-settings",JSON.stringify({redesignAppearanceV1:true,theme:"oled",animations:true,...prefs}));localStorage.setItem("bloom-completed-downloads",JSON.stringify([{id:"motion-test",name:"Motion test",version:"26.3",completedAt:Date.now()}]));},prefs);
     await page.emulateMedia({reducedMotion:prefs.reduced?"reduce":"no-preference"});await page.reload();await downloads();await section("Completed");
-    await page.getByText("Motion test",{exact:true}).waitFor();const baseline=await page.locator(".completed-task").boundingBox();
+    await page.getByText("Motion test",{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>document.documentElement.dataset.animations),"off");
+    const baseline=await page.locator(".completed-task").boundingBox();
     await page.locator(".completed-task").hover();await page.waitForTimeout(200);assert.ok(Math.abs((await page.locator(".completed-task").boundingBox()).y-baseline.y)<.25);
     await clear.click();assert.equal(await page.locator(".download-history-entry").count(),0,"Motion preferences remove history immediately");
   }

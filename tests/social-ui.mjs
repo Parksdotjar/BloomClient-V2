@@ -36,7 +36,7 @@ await page.addInitScript(() => {
         if (args.change?.action === "stop") party.members.find(m=>m.id===self.id).server=null;
         if (args.change?.action === "invite") party.invited.push(args.change.friendId);
         if (args.change?.action === "leave") party = undefined;
-        return structuredClone({party, invites:[],currentServer:{server:"shared.example.net",visit:"fixture"}});
+        return structuredClone({party, invites:[],currentServer:window.noHeartbeat ? undefined : {server:"shared.example.net",visit:"fixture"}});
       }
       if (command === "social_session_state") {
         if(window.reinstall)throw "device_approval_required";
@@ -104,7 +104,7 @@ try {
   const social = page.locator(".social-dock-tab");
   const workspace = page.locator("main[data-desktop-page]");
   const underlying = await workspace.getAttribute("data-desktop-page");
-  const workspaceBounds = await workspace.boundingBox();
+  await page.waitForTimeout(950); const workspaceBounds = await workspace.boundingBox();
   await page.evaluate(()=>{window.reinstall=true;window.wrongPlayer=true;});
   await social.hover();
   const panel = page.locator("#social-dock-panel");
@@ -242,7 +242,13 @@ try {
   const host=main.locator(".party-player").first();
   await host.getByAltText("Party host").waitFor();
   assert.equal(await main.locator(".party-player").filter({hasText:"Quiet"}).getByRole("button").count(),0);
-  await host.getByRole("button",{name:"Share",exact:true}).click();
+  const share=host.getByRole("button",{name:"Share",exact:true});
+  await page.evaluate(()=>{window.noHeartbeat=true;window.dispatchEvent(new Event("delight-party-changed"));});
+  await host.locator("button:disabled").waitFor();
+  assert.ok(await share.isDisabled());
+  assert.match(await share.getAttribute("title"),/Delight Cosmetics/);
+  await page.evaluate(()=>{window.noHeartbeat=false;window.dispatchEvent(new Event("delight-party-changed"));});
+  await share.click();
   await host.getByText("shared.example.net",{exact:true}).waitFor();
   const stopSharing = host.getByRole("button",{name:"Stop sharing"});
   await page.mouse.move(0,0);

@@ -1,0 +1,82 @@
+/* Remaining destinations share the library's control sizes and the Play scene. */
+.cl-page.cx-wait .cl-empty { width: min(100%, 560px); margin: auto; overflow: auto; overflow-wrap: anywhere; }
+.cl-page.cx-wait .cl-empty p { white-space: pre-wrap; }
+/* These tabs belong to the account session and share a row with the frame's Back action. */
+.client-page .cl-page:is(.cx-assistant, .cx-social) {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  isolation: isolate;
+}
+:is(.cx-assistant, .cx-social) > .ch-page-bar { grid-area: 1/1; pointer-events: none; }
+:is(.cx-assistant, .cx-social) .ch-back { pointer-events: auto; }
+.cx-chat-host, .cx-social .social-page { display: contents; }
+.cl-page .cx-tabs, .cl-page .cx-new-chat {
+  grid-area: 1/1;
+  place-self: center;
+  z-index: 2;
+  margin-block: clamp(8px, 1.8vh, 24px) clamp(14px, 2.8vh, 30px);
+}
+.cl-page .cx-tabs b { padding: 1px 5px; font-size: 12px; border-radius: 6px; background: color-mix(in srgb, currentColor 12%, transparent); }
+.cl-page .cx-new-chat { justify-self: end; margin-inline-end: max(0px, (100% - 1560px) / 2); }
+@container library (max-width: 745px) {
+  .client-page .cx-tabs > button { padding-inline: 10px; }
+  .cx-social .cx-tabs > button > svg { display: none; }
+}
+@container library (max-width: 612px) {
+  .cx-social .cx-tabs > button > svg { display: block; }
+  .cx-social .cx-tabs > button > span { display: none; }
+}
+@container library (max-width: 475px) {
+  .cl-page .cx-tabs { justify-self: end; }
+  .cl-page .cx-new-chat { grid-area: 1/1; position: absolute; top: 0; right: 0; font-size: 0; gap: 0; padding-inline: 8px; }
+  .cx-assistant .cx-tabs { margin-inline-end: 42px; }
+}
+.cx-games-scroll { display: flex; }
+.cx-feature { margin: auto; width: min(100%, 1030px); padding-bottom: clamp(10px, 6vh, 76px); }
+.cl-page .cx-game {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(300px, 1fr);
+  align-items: stretch;
+  padding: 0;
+  overflow: hidden;
+}
+.cx-game .games-cover { width: 100%; height: 100%; min-height: 220px; background: var(--cl-field); }
+.cx-game .games-cover .of-logo { width: 73%; }
+.cx-game-info { margin: auto 0; padding: clamp(22px, 3cqw, 42px); }
+.cx-game-title { display: flex; align-items: center; gap: 13px; }
+.cx-game-title img { image-rendering: pixelated; }
+.cx-game-title h2 { font-size: 23px; margin: 0; font-weight: 670; letter-spacing: -.025em; }
+.cx-game-title span, .cx-game-rules { color: var(--cl-dim); font-size: 14px; }
+.cx-game-info p { line-height: 1.52; font-size: 15px; margin: 24px 0 16px; }
+.cx-game-rules, .cx-game-rules span { display: flex; align-items: center; gap: 7px; }
+.cx-game-rules { flex-wrap: wrap; gap: 10px 21px; }
+.cl-page .cx-game-info .cl-button { margin-top: 28px; min-height: 39px; padding-inline: 18px; }
+.cx-arcade { flex: 1; min-height: 0; border-radius: var(--ch-radius); overflow: auto; background: var(--cl-panel); }
+.cx-arcade .orefall { min-height: 390px; }
+@container library (max-width: 670px) {
+  .cx-feature { width: min(100%, 490px); padding-bottom: 5px; }
+  .cl-page .cx-game { grid-template-columns: minmax(0, 1fr); }
+  .cx-game .games-cover { min-height: 130px; height: clamp(136px, 30vh, 210px); aspect-ratio: auto; }
+  .cx-game .games-cover .of-logo { width: min(66%, 245px); }
+  .cx-game-info { padding: 18px 21px; }
+  .cx-game-info p { margin: 13px 0; }
+  .cl-page .cx-game-info .cl-button { margin-top: 18px; }
+}
+/* The extension supplies validated controls. Only their local host owns presentation. */
+.cx-extension .xp-page { width: min(100%, 970px); max-width: none; height: auto; padding: 0 0 10px; gap: var(--cl-gap); }
+.cx-extension .xp-page > header { padding: 0; border: 0; color: var(--ch-top-ink, var(--text)); text-shadow: var(--ch-top-shadow, none); }
+.cx-extension .xp-page header > svg { box-sizing: content-box; padding: 11px; border-radius: 13px; background: var(--cl-panel); color: var(--text); }
+.cx-extension .xp-page header h1 { font-size: clamp(21px, 2vw, 26px); }
+.cx-extension .xp-page header span { color: inherit; opacity: .84; }
+.cx-extension .xp-page header .xp-icon[title] { background: var(--cl-panel); border-color: var(--cl-line); }
+.cx-extension .xp-page > :is(.xp-body, [role=alert], [role=status]) {
+  padding: var(--cl-pad); background: var(--cl-panel); border-radius: var(--ch-radius); margin: 0;
+  border: 1px solid var(--cl-line); overflow: visible;
+}
+.cx-extension .xp-body { --xp-fill: var(--cl-field); --xp-line: var(--cl-line); }
+.cx-extension .xp-page .xp-section { padding-block: 22px 8px; margin: 16px 0 4px; border-top: 1px solid var(--cl-line); }
+.cx-extension .xp-page .xp-section:first-child { padding-top: 0; margin-top: 0; border: 0; }
+.cx-extension .xp-page .xp-row { padding: 11px 0; border-color: var(--cl-line); }
+.cx-extension .xp-body :is(button, label, .select-wrap) { max-width: 100%; }
+.cx-extension .xp-page form > label { min-width: min(100%, 186px); }
+.client-page[data-moving] .cx-extension .xp-body { animation-duration: 0s; }

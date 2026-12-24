@@ -39,8 +39,9 @@ server.listen(serving ? 19192 : 0, host);
 await once(server, "listening");
 const base = "http://" + host + ":" + server.address().port;
 const { entries } = JSON.parse(await readFile(new URL("../public/delight-wings/catalog.json", import.meta.url), "utf8"));
-const wing = entries.find(item => item.slot === undefined);
-const hat = entries.find(item => item.id === "bunny-ears");
+const nextShop = process.argv.includes("--next-shop");
+const wing = entries.find(item => nextShop ? item.id === "nightfang-wings" : item.slot === undefined);
+const hat = entries.find(item => item.id === (nextShop ? "waffle-hat" : "bunny-ears"));
 const santa = entries.find(item => item.slot === "hat" && item.id === "santa-hat");
 const hatKey = { id: hat.id, revision: hat.revision };
 const hatColors = { left: "#ab5f72", right: "#b2aced", trim: "#362650", rightOuter: "#18a6a0" };
@@ -226,8 +227,10 @@ async function run() {
     await call("PUT", "hats/equipped", "local-preview-player", { ...hatKey, colors: hatColors });
     await verifyIncludedHat(owner.token);
     await verifyMochi();
-    const buddy = entries.find(item => item.slot === "buddy" && item.id === "pip-penguin");
-    assert.ok(buddy);
+    const buddyId = process.argv.includes("--nimbus") ? "nimbus" :
+      process.argv.includes("--flip-waffle") ? "flip-waffle" : "pip-penguin";
+    const buddy = entries.find(item => item.slot === "buddy" && item.id === buddyId);
+    assert.ok(buddy, buddyId);
     const account = "local-preview-player";
     const selection = { id: buddy.id, revision: buddy.revision, colors: buddy.defaults };
     await call("GET", "buddies/locker", null, undefined, 401);
@@ -243,7 +246,13 @@ async function run() {
     assert.equal((await call("GET", "wings/locker", account)).equipped.id, wing.id);
     await call("PUT", "hats/equipped", account, { ...hatKey, colors: hatColors });
     assert.deepEqual((await call("GET", "buddies/locker", account)).equipped, selection);
+    const colors = { left: "#000000", right: "#808080", trim: "#00d6ed" };
+    await call("PUT", "buddies/equipped", account, { ...selection, colors });
     await call("PUT", "buddies/equipped", account, { id: null });
+    const locker = await call("GET", "buddies/locker", account);
+    assert.equal(locker.equipped, null);
+    assert.deepEqual(locker.items.find(i => i.id === buddyId).configured, colors);
+    assert.equal((await call("GET", "wings/locker", account)).equipped.id, wing.id);
     assert.equal((await call("GET", "hats/locker", account)).equipped.id, hat.id);
   }
   if (serving) {

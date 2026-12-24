@@ -1,5 +1,29 @@
 # Delight Client Design Rules
 
+## December 23, 2026 - First-use invitations
+
+Reserve “Meet Client mode” for the first introduction to the optional Client interface. Use straightforward labels in Settings, the switcher and routine actions. Keep exceptional introductions rare.
+
+For this invitation, use real Client screenshots with the default Steve skin and fictional profile data. Keep the gallery aligned to the header and actions. Give each gallery destination an icon and label. Keep the download controls reachable through progress and completion, and leave the actual mode change to an explicit choice. The screenshot positions must stay stable with reduced motion and performance mode.
+
+## December 23, 2026 - Switching between Launcher and Client
+
+- Use one Interface mode control in Settings → Appearance. Keep the current window usable until Client has loaded its code and styles. Selecting Launcher again or navigating away cancels an outstanding change. If Client fails to open, explain how to retry from Launcher.
+- Open Play or the chosen Launcher Home layout after a change. Move focus into the new main area and close the previous profile and Social menus. Keep one title bar, notification island and download queue. Keep Client Messages' conversation list and Launcher's Social drawer in their respective modes.
+- Share the Play selection by instance ID. Include that instance in the four Dashboard slots. A deliberate selection updates the editor target. Launcher can reopen its last editor and Client opens the instance on Play. Respect Double Click to Play and the same busy state on every launch surface.
+- Share general destinations across View, the rail, keyboard shortcuts and Quick switcher. Preserve explicit destinations such as a specific download tab or a message opened from the game. Keep ordinary conversation drafts in memory for the same profile and conversation only.
+
+## December 23, 2026 - File choices during setup
+
+Keep the December 12 inline confirmation when the user is already reviewing a single replacement in Mods. For tasks that run across pages, use a compact, centered file choice dialog in either interface mode. Show the instance, both filenames, and enough version or fingerprint information to distinguish identically named files. Start keyboard focus on **Keep current**. For multiple installed alternatives, show one radio group and name the action **Keep selected**. Explain where the originals will go. Escape cancels the task. Resolve identical trusted content without interrupting setup.
+
+## December 22, 2026 - Client Messages
+
+- Keep the inner conversation sidebar and the open thread side by side at every supported desktop window size, including 900 × 680. The shared Client top bar stays in place.
+- Keep Search conversations above the rounded left pane's Direct messages and Group chats sections. Use a single scroll area so long DM lists cannot cover the groups. Switching recipients leaves the list and its search mounted.
+- Use the conversation pane for group creation, members and encryption details. Return keyboard focus to the opener on close. Below the supported desktop range, keep Back to conversations available when only one pane fits.
+- This is specific to Client Social. The Launcher's general navigation and Social drawer retain their own layout.
+
 ## December 18, 2026 - Updated modpack copies
 
 Keep one generated pack version suffix on updated copies. Preserve custom names and the Minecraft version. On Downloads offer Play with the game and pack versions for a completed featured install. Bind it to the exact instance and keep the Home selection under the player's control.

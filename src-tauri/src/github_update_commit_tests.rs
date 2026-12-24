@@ -96,17 +96,20 @@ fn exercise_commit(data: &Path, player: &str) -> R<()> {
         ("kept.jar", b"same"),
         ("replace.jar", b"old"),
         ("remove.jar", b"retired"),
+        ("off.jar", b"off-v1"),
     ];
     let updated: &[(&str, &[u8])] = &[
         ("kept.jar", b"same"),
         ("replace.jar", b"new"),
         ("add.jar", b"added"),
+        ("off.jar", b"off-v2"),
     ];
+    let local_name = |name: &str| if name == "off.jar" { format!("{name}.disabled") } else { name.to_owned() };
     for &(name, bytes) in initial {
-        fs::write(mods.join(name), bytes).unwrap();
+        fs::write(mods.join(local_name(name)), bytes).unwrap();
     }
     for &(name, bytes) in &updated[1..] {
-        fs::write(stage.join(name), bytes).unwrap();
+        fs::write(stage.join(local_name(name)), bytes).unwrap();
     }
     let untouched = same_file::Handle::from_path(mods.join("kept.jar")).unwrap();
     let prior = source("1.0.0", "0.18.1", initial, 1);
@@ -129,7 +132,9 @@ fn exercise_commit(data: &Path, player: &str) -> R<()> {
     // A stale fingerprint fails at receipt commit, after both file and runtime activation.
     // The same staged delta must be usable immediately after rollback.
     for stale in [true, false] {
-        files::validate_staged(&game, &stage, &prior.pack, &next.pack, &cancel)?;
+        let disabled = files::validate_staged(&game, &stage, &prior.pack, &next.pack, &cancel)?;
+        let before = files::local_pack(&prior.pack, &disabled.previous);
+        let after = files::local_pack(&next.pack, &disabled.next);
         let receipt = Receipt {
             player: player.into(),
             instance: id.into(),
@@ -144,8 +149,8 @@ fn exercise_commit(data: &Path, player: &str) -> R<()> {
         let outcome = maintenance::commit_github(
             &old,
             &target,
-            changed(&prior.pack, &next.pack),
-            changed(&next.pack, &prior.pack),
+            changed(&before, &after),
+            changed(&after, &before),
             &stage,
             &cancel,
             receipt,
@@ -179,8 +184,9 @@ fn exercise_commit(data: &Path, player: &str) -> R<()> {
             same_file::Handle::from_path(mods.join("kept.jar")).unwrap()
         );
         for &(name, bytes) in if stale { initial } else { updated } {
-            assert_eq!(fs::read(mods.join(name)).unwrap(), bytes);
+            assert_eq!(fs::read(mods.join(local_name(name))).unwrap(), bytes);
         }
+        assert!(!mods.join("off.jar").exists());
         assert!(!mods
             .join(if stale { "add.jar" } else { "remove.jar" })
             .exists());
@@ -192,4 +198,29 @@ fn exercise_commit(data: &Path, player: &str) -> R<()> {
         assert_eq!(fs::read(game.join("options.txt")).unwrap(), b"my options");
     }
     Ok(())
+}
+
+#[test]
+fn audit_147_github_update_recognizes_managed_pal() {
+    use std::io::Write;
+    let name = "bloom-cosmetics-26.4.jar";
+    let Some(renderer) = crate::cosmetics::published_bundle("26.4", name) else { return };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join(uuid::Uuid::new_v4().to_string());
+    let mods = root.join("mods");
+    fs::create_dir_all(&mods).unwrap();
+    let stage=root.join("stage");
+    fs::create_dir(&stage).unwrap();
+    fs::write(mods.join(name), renderer).unwrap();
+    let mut jar = zip::ZipWriter::new(fs::File::create(mods.join("fabric-api.jar")).unwrap());
+    jar.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default()).unwrap();
+    jar.write_all(br#"{"schemaVersion":1,"id":"fabric-api","name":"Fabric API","version":"1.0.0"}"#).unwrap();
+    drop(jar.finish().unwrap());
+    let next: crate::InstanceConfig = serde_json::from_value(json!({
+        "name":"Demo","id":"demo","version":"26.4","loader":"Fabric","loaderVersion":"0.20.1",
+        "memory":4096,"java":"Automatic","directory":root,"jvmArguments":"","mods":true,
+        "resourcePacks":true,"shaderPacks":false,"config":true,"customResolution":false,"visible":true,"shortcut":false
+    })).unwrap();
+    let result = verify_runtime(&root, &stage, &BTreeMap::new(), &next);
+    fs::remove_dir_all(&root).unwrap();
+    assert!(result.is_ok(), "GitHub pack runtime check with bundled PAL: {result:?}");
 }

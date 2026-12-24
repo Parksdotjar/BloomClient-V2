@@ -188,7 +188,7 @@ fn recover_at(
         let target = folder.join(name);
         let from = dir.join(name);
         if cat == "mods" && !name.ends_with(".disabled") {
-            crate::instance_health::verify_enable(&folder, &from)?;
+            crate::instance_health::verify_restore(&folder, &from)?;
         }
         // Atomic no-replace, including on Unix.
         fs::hard_link(&from, target)
@@ -289,5 +289,53 @@ mod tests {
         run("discard", snapshot).unwrap();
         assert_eq!(run("list", "").unwrap(), json!([]));
         fs::remove_dir_all(root).unwrap();
+    }
+}
+
+
+#[cfg(test)]
+mod audit_147_mod_undo {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn undo_restores_enabled_jar_without_a_conflict() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join(uuid::Uuid::new_v4().to_string());
+        let default = root.join("game/instances");
+        let source = default.join("sample");
+        fs::create_dir_all(root.join("instances")).unwrap();
+        fs::create_dir_all(source.join("mods")).unwrap();
+        let c: InstanceConfig = serde_json::from_value(json!({
+            "id":"sample","name":"Sample","version":"26.4","loader":"Fabric","loaderVersion":"0.20.1",
+            "directory":source,"java":"Automatic","memory":4096,"jvmArguments":"","mods":true,
+            "resourcePacks":true,"shaderPacks":true,"config":true,"customResolution":false,
+            "visible":true,"shortcut":false
+        })).unwrap();
+        instance_ownership::publish(&root, &default, &c).unwrap();
+        let file = source.join("mods/example.jar");
+        let mut jar = zip::ZipWriter::new(fs::File::create(&file).unwrap());
+        jar.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default()).unwrap();
+        jar.write_all(br#"{"schemaVersion":1,"id":"example","version":"1.0.0"}"#).unwrap();
+        drop(jar.finish().unwrap());
+        let original = fs::read(&file).unwrap();
+        retire_at(&c, "mods", "example.jar").unwrap();
+        assert!(!file.exists());
+        let run = |op: &str, id: &str| recover_at(c.clone(), op.into(), id.into(), root.clone(), &default);
+        let rows = run("list", "").unwrap();
+        assert_eq!(rows[0]["label"], "example.jar");
+        let undo = rows[0]["id"].as_str().unwrap();
+        let duplicate = source.join("mods/another-name.jar");
+        fs::write(&duplicate, &original).unwrap();
+        assert!(run("restore", undo).unwrap_err().contains("multiple copies of example"));
+        fs::remove_file(duplicate).unwrap();
+        fs::write(&file, b"personal").unwrap();
+        assert!(run("restore", undo).is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"personal");
+        fs::remove_file(&file).unwrap();
+        let result = run("restore", undo);
+        let restored = fs::read(file).ok();
+        fs::remove_dir_all(&root).unwrap();
+        assert!(result.is_ok(), "Undo with no other mods failed: {result:?}");
+        assert_eq!(restored.as_deref(), Some(original.as_slice()));
     }
 }

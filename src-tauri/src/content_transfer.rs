@@ -176,6 +176,20 @@ fn check_destination(request: &Transfer, paths: &Paths, metadata: &Option<Value>
     for entry in fs::read_dir(&paths.folder).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
         let name = entry.file_name().to_string_lossy().to_string();
+        // Ordinary active Fabric copies go through dependency-aware replacement.
+        // Disabled or managed mods keep their existing protection.
+        if request.category == "mods" && name.ends_with(".jar") && request.file_name.ends_with(".jar")
+            && !cosmetics::is_managed_file(&name) {
+            plain_path(&entry.path())?;
+            if let (Some(source), Ok(Some(existing))) = (metadata, manifest(&entry.path(), "mods")) {
+                if crate::pack_compatibility::fabric_primary_id(source).is_some()
+                    && source["id"] == existing["id"] { continue; }
+            }
+        }
+        if request.category != "mods" && (name == request.file_name || name.strip_suffix(".disabled") == Some(request.file_name.as_str())) {
+            plain_path(&entry.path())?;
+            continue;
+        }
         if name.strip_suffix(".disabled").unwrap_or(&name).eq_ignore_ascii_case(base) {
             return Err("That filename already exists in this instance. Nothing was replaced.".into());
         }
@@ -294,8 +308,7 @@ impl Drop for ActivityReservation {
     }
 }
 
-fn copy_reviewed(request: Transfer, fingerprint: String, allow_unverified: bool) -> Result<(), String> {
-    let _copy_lock = COPY_LOCK.lock().map_err(|_| "Another copy is still finishing.")?;
+fn copy_reviewed(app: &tauri::AppHandle, request: Transfer, fingerprint: String, allow_unverified: bool) -> Result<bool, String> {
     let (paths, preview) = inspect(&request)?;
     if preview.fingerprint != fingerprint {
         return Err("The source changed. Drag the file again to review it.".into());
@@ -305,9 +318,14 @@ fn copy_reviewed(request: Transfer, fingerprint: String, allow_unverified: bool)
     }
     if request.category == "mods" && !request.file_name.ends_with(".disabled") {
         return crate::pack_compatibility::dependencies::catalog::install_local_verified(
-            &paths.target, paths.source, &fingerprint,
+            app, &paths.target, paths.source, &fingerprint,
         );
     }
+    if request.category != "mods" {
+        return crate::file_choice::local_pack(app, &paths.target, &request.category, &paths.source,
+            &request.file_name, &fingerprint).map(|result| result == crate::file_choice::Publication::Installed);
+    }
+    let _copy_lock = COPY_LOCK.lock().map_err(|_| "Another copy is still finishing.")?;
     copy_new(&paths.source, &paths.folder, &request.file_name, &fingerprint, |complete_file| {
         let current = self::paths(&request)?;
         if current.source.canonicalize().ok() != paths.source.canonicalize().ok()
@@ -316,18 +334,19 @@ fn copy_reviewed(request: Transfer, fingerprint: String, allow_unverified: bool)
             return Err("The instance location changed. Review this copy again.".into());
         }
         check_destination(&request, &current, &manifest(complete_file, &request.category)?)
-    })
+    }).map(|_| true)
 }
 
 #[tauri::command]
 pub(crate) async fn copy_instance_content(
+    app: tauri::AppHandle,
     state: tauri::State<'_, LauncherState>,
     request: Transfer,
     fingerprint: String,
     allow_unverified: bool,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     if request.category == "mods" && !request.file_name.ends_with(".disabled") {
-        return crate::run_mod_edit(&state, move || copy_reviewed(request, fingerprint, allow_unverified)).await;
+        return crate::run_mod_edit(&state, move || copy_reviewed(&app, request, fingerprint, allow_unverified)).await;
     }
     let reservation = {
         let mut active = state.launch_active.lock().map_err(|_| "The launcher is busy.")?;
@@ -344,7 +363,7 @@ pub(crate) async fn copy_instance_content(
     };
     let result = tauri::async_runtime::spawn_blocking(move || {
         let _reservation = reservation;
-        copy_reviewed(request, fingerprint, allow_unverified)
+        copy_reviewed(&app, request, fingerprint, allow_unverified)
     }).await.map_err(|e| e.to_string())?;
     result
 }

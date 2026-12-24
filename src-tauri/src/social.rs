@@ -253,6 +253,7 @@ pub struct SocialInstanceInviteTarget {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SocialSnapshot {
+    account_generation: usize,
     session: SocialSessionState,
     friends: Vec<SocialUser>,
     requests: SocialFriendRequests,
@@ -522,6 +523,33 @@ where F: FnOnce() -> Result<T,String> + Send + 'static, T: Send + 'static {
         let result = work();
         if selected_player().as_ref() != Some(&player) { return Err("Minecraft account changed.".into()); }
         result
+    })
+}
+
+// The renderer may have queued work before the currently selected player
+// was activated. Bind those mutations to the sender in the displayed snapshot.
+thread_local! {
+    static CHAT_GENERATION: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+fn check_chat_owner(player: &str, generation: usize, pinned: Option<&str>, selected: Option<&str>) -> Result<(), String> {
+    if generation != super::account_generation() || pinned != selected
+        || !pinned.is_some_and(|id| super::microsoft_auth::same_uuid(id, player))
+    {
+        return Err("Your account changed. The queued chat action was cancelled.".into());
+    }
+    Ok(())
+}
+
+fn chat_task<F>(player: String, generation: usize, work: F) -> tauri::async_runtime::JoinHandle<Result<SocialMessage, String>>
+where F: FnOnce() -> Result<SocialMessage, String> + Send + 'static {
+    player_task(move || {
+        check_chat_owner(&player, generation, active_profile().as_deref(), selected_player().as_deref())?;
+        struct Reset;
+        impl Drop for Reset { fn drop(&mut self) { CHAT_GENERATION.set(None); } }
+        let _reset = Reset;
+        CHAT_GENERATION.set(Some(generation));
+        work()
     })
 }
 
@@ -959,6 +987,11 @@ fn authenticated_response_for(
         if stream { request = request.header("Accept", "application/x-ndjson"); }
         if route == "/ask-delight/answer" { request = request.timeout(Duration::from_secs(40)); }
         if let Some(body) = &body { request = request.json(body); }
+        // Recheck after waiting for the message vault or a network retry.
+        if let Some(generation) = CHAT_GENERATION.get() {
+            let player = active_profile();
+            check_chat_owner(player.as_deref().unwrap_or_default(), generation, player.as_deref(), selected_player().as_deref())?;
+        }
         request.send().map_err(|error| format!("Delight Social is unavailable: {error}"))
     }, |tokens| refresh_rejected_tokens(&name, tokens))
 }
@@ -1646,7 +1679,7 @@ pub async fn social_party(player: String, change: Option<serde_json::Value>) -> 
         let mut monitor = None;
         if let Some(body) = change.as_mut() {
             if body["action"] == "share" {
-                let live = connection.as_ref().ok_or("Join a Minecraft server first.")?;
+                let live = connection.as_ref().ok_or("No server detected. Sharing requires a multiplayer connection and Delight Cosmetics on a supported Fabric instance.")?;
                 if body["visit"] != live["visit"] { return Err("Your Minecraft server changed. Reopen the player menu.".into()); }
                 let party = body["partyId"].as_str().ok_or("Your party changed.")?.to_owned();
                 let lease = Uuid::new_v4().to_string();
@@ -2088,6 +2121,7 @@ fn decrypt_new_envelopes(vault: &mut SocialVault) -> Result<Option<String>, Stri
 }
 
 fn snapshot() -> Result<SocialSnapshot, String> {
+    let account_generation = super::account_generation();
     let me: MeResponse = request(reqwest::Method::GET, "/me", None)?;
     let friends: FriendsResponse = request(reqwest::Method::GET, "/friends", None)?;
     let requests: RequestsResponse = request(reqwest::Method::GET, "/friend-requests", None)?;
@@ -2125,6 +2159,7 @@ fn snapshot() -> Result<SocialSnapshot, String> {
         }
     }
     Ok(SocialSnapshot {
+        account_generation,
         session: SocialSessionState {
             signed_in: true,
             user: Some(me.user),
@@ -2630,11 +2665,13 @@ fn send_event(
 
 #[tauri::command]
 pub async fn social_send_message(
+    player: String,
+    account_generation: usize,
     friend_id: String,
     text: String,
     reply_to: Option<String>,
 ) -> Result<SocialMessage, String> {
-    player_task(move || {
+    chat_task(player, account_generation, move || {
         let body = text.trim().to_string();
         if body.is_empty() || body.chars().count() > 2000 {
             return Err("Messages must contain between 1 and 2,000 characters.".into());
@@ -2663,12 +2700,14 @@ pub async fn social_send_message(
 
 #[tauri::command]
 pub async fn social_react(
+    player: String,
+    account_generation: usize,
     friend_id: String,
     message_id: String,
     emoji: String,
     add: bool,
 ) -> Result<SocialMessage, String> {
-    player_task(move || {
+    chat_task(player, account_generation, move || {
         if emoji.is_empty() || emoji.chars().count() > 8 {
             return Err("Choose one Unicode emoji reaction.".into());
         }
@@ -2696,11 +2735,13 @@ pub async fn social_react(
 
 #[tauri::command]
 pub async fn social_edit_message(
+    player: String,
+    account_generation: usize,
     friend_id: String,
     message_id: String,
     text: String,
 ) -> Result<SocialMessage, String> {
-    player_task(move || {
+    chat_task(player, account_generation, move || {
         let body = text.trim().to_string();
         if body.is_empty() || body.chars().count() > 2000 {
             return Err("Messages must contain between 1 and 2,000 characters.".into());
@@ -2777,11 +2818,13 @@ fn update_attachment_retention(
 
 #[tauri::command]
 pub async fn social_pin_message(
+    player: String,
+    account_generation: usize,
     friend_id: String,
     message_id: String,
     pinned: bool,
 ) -> Result<SocialMessage, String> {
-    player_task(move || {
+    chat_task(player, account_generation, move || {
         let _vault_guard = social_vault_io()
             .lock()
             .map_err(|_| "Delight Social's local message store is busy.".to_string())?;
@@ -2991,11 +3034,13 @@ fn send_group_event(group_id: String, event: PlainEvent) -> Result<SocialMessage
 
 #[tauri::command]
 pub async fn social_send_group_message(
+    player: String,
+    account_generation: usize,
     group_id: String,
     text: String,
     reply_to: Option<String>,
 ) -> Result<SocialMessage, String> {
-    player_task(move || {
+    chat_task(player, account_generation, move || {
         let body = text.trim().to_string();
         if body.is_empty() || body.chars().count() > 2000 {
             return Err("Messages must contain between 1 and 2,000 characters.".into());
@@ -3023,12 +3068,14 @@ pub async fn social_send_group_message(
 
 #[tauri::command]
 pub async fn social_react_group(
+    player: String,
+    account_generation: usize,
     group_id: String,
     message_id: String,
     emoji: String,
     add: bool,
 ) -> Result<SocialMessage, String> {
-    player_task(move || {
+    chat_task(player, account_generation, move || {
         if emoji.is_empty() || emoji.chars().count() > 8 {
             return Err("Choose one Unicode emoji reaction.".into());
         }
@@ -3055,11 +3102,13 @@ pub async fn social_react_group(
 
 #[tauri::command]
 pub async fn social_edit_group_message(
+    player: String,
+    account_generation: usize,
     group_id: String,
     message_id: String,
     text: String,
 ) -> Result<SocialMessage, String> {
-    player_task(move || {
+    chat_task(player, account_generation, move || {
         let body = text.trim().to_string();
         if body.is_empty() || body.chars().count() > 2000 {
             return Err("Messages must contain between 1 and 2,000 characters.".into());
@@ -3109,11 +3158,13 @@ pub async fn social_edit_group_message(
 
 #[tauri::command]
 pub async fn social_pin_group_message(
+    player: String,
+    account_generation: usize,
     group_id: String,
     message_id: String,
     pinned: bool,
 ) -> Result<SocialMessage, String> {
-    player_task(move || {
+    chat_task(player, account_generation, move || {
         let groups = load_groups()?;
         let group = groups.groups.into_iter().find(|group| group.id == group_id).ok_or("Group chat not found.")?;
         let _vault_guard = social_vault_io()
@@ -3188,6 +3239,19 @@ pub(crate) async fn social_access_token() -> Result<String, String> {
 #[cfg(test)]
 mod security_tests {
     use super::*;
+
+    #[test]
+    fn queued_chat_requires_the_displayed_player_and_generation() {
+        let generation = crate::account_generation();
+        let sender = "11111111111111111111111111111111";
+        let a = Some("11111111-1111-1111-1111-111111111111");
+        let b = Some("22222222-2222-2222-2222-222222222222");
+        assert!(check_chat_owner(sender, generation, a, a).is_ok());
+        assert!(check_chat_owner(sender, generation, b, b).is_err());
+        assert!(check_chat_owner(sender, generation, a, b).is_err());
+        assert!(check_chat_owner(sender, generation, a, None).is_err());
+        assert!(check_chat_owner(sender, generation + 1, a, a).is_err());
+    }
 
     #[test]
     fn encrypted_event_belongs_to_one_delivery_context() {

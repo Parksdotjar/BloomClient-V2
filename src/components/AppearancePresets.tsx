@@ -1,3 +1,4 @@
+import { DropdownPointer } from "./DropdownPointer";
 import {listThemes, saveTheme, removeTheme, captureLook, activeLook, type Theme} from "../services/launcher-themes";
 import { useDropdownPresence } from "./useDropdownPresence";
 import { SettingsRow } from "./SettingsRow";
@@ -8,7 +9,7 @@ import type { SettingsState } from '../main';
 import { sameAppearance, deletePreset, readPresets, type Appearance, type AppearancePreset } from '../services/appearance-presets';
 import './appearance-presets.css';
 
-export function AppearancePresets({ profile, applyTheme, settings, onApply, positionMenu }: { profile:string;applyTheme:(id:string)=>Promise<string>;settings: SettingsState; onApply: (appearance: Appearance) => void; positionMenu: (bounds: DOMRect, width: number, height: number, left: number) => { top: number; left: number; width: number; maxHeight: number } }) {
+export function AppearancePresets({ profile, applyTheme, settings, onApply, positionMenu }: { profile:string;applyTheme:(id:string)=>Promise<string>;settings: SettingsState; onApply: (appearance: Appearance) => void; positionMenu: (bounds: DOMRect, width: number, height: number) => { top: number; left: number; width: number; maxHeight: number } }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -29,7 +30,7 @@ export function AppearancePresets({ profile, applyTheme, settings, onApply, posi
     if (!open) return;
     const place = () => {
       const bounds = trigger.current?.getBoundingClientRect();
-      if (bounds) setPosition(positionMenu(bounds, Math.max(180, bounds.width), menu.current?.scrollHeight || 200, bounds.left));
+      if (bounds) setPosition(positionMenu(bounds, Math.max(180, bounds.width), menu.current?.scrollHeight || 200));
     };
     const outside = (event: PointerEvent) => { if (!trigger.current?.contains(event.target as Node) && !menu.current?.contains(event.target as Node)) close(); };
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); close(true); } };
@@ -67,7 +68,7 @@ export function AppearancePresets({ profile, applyTheme, settings, onApply, posi
         </button>
       </div>
     </SettingsRow>
-    {showDropdown && createPortal(<div inert={!open} id={menuId} ref={menu} role="dialog" aria-label="Saved appearances" className="select-menu select-menu-portal appearance-preset-menu" style={{ position: 'fixed', top: position.top, left: position.left, width: position.width, maxHeight: position.maxHeight, right: 'auto' }} onKeyDown={event => {
+    {showDropdown && createPortal(<><div inert={!open} id={menuId} ref={menu} role="dialog" aria-label="Saved appearances" className="select-menu select-menu-portal appearance-preset-menu" style={{ position: 'fixed', top: position.top, left: position.left, width: position.width, maxHeight: position.maxHeight, right: 'auto' }} onKeyDown={event => {
       if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
       if ((event.target as HTMLElement).tagName === 'INPUT') return;
       event.preventDefault(); const buttons = Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []);
@@ -82,7 +83,7 @@ export function AppearancePresets({ profile, applyTheme, settings, onApply, posi
         </button>
         <button className="appearance-preset-action" aria-label={`Remove ${preset.name}`} onClick={() => { close(); setRemoving(preset.id); setEditor(null); setError(''); }}><Trash2 size={13} /></button>
       </div>)}
-    </div>, document.body)}
+    </div><DropdownPointer anchor={trigger} /></>, document.body)}
     {editor !== null && <form className="appearance-preset-editor" onSubmit={event => { event.preventDefault(); void save(); }}>
       <input autoFocus aria-label="Theme name" placeholder="Name your theme" maxLength={48} value={name} disabled={busy} onChange={event => setName(event.target.value)} onKeyDown={event => { if (event.key === 'Escape' && !busy) { setEditor(null); trigger.current?.focus(); } }} />
       <button className="appearance-preset-save" disabled={busy || !name.trim()} type="submit">{busy ? <RefreshCw size={16} className="spin" /> : 'Save'}</button>

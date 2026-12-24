@@ -416,7 +416,7 @@
 .social-play .party-roster {overflow:visible}
 .party-invite-anchor {position:relative;margin-left:auto}
 .party-invite-anchor + .party-count {margin-left:0}
-.party-invite-menu {position:absolute;z-index:4;right:0;top:calc(100% + 6px);width:min(238px,62cqw);max-height:min(290px,45vh);overflow:auto;padding:5px;border:1px solid var(--desktop-line);border-radius:9px;background:var(--launcher-menu,var(--desktop-frame));box-shadow:0 5px 16px rgb(0 0 0 / .22)}
+.party-invite-menu {position:absolute;z-index:4;right:0;top:calc(100% + 10px);width:min(238px,62cqw);max-height:min(290px,45vh);overflow:auto;padding:5px;border:1px solid var(--desktop-line);border-radius:9px;background:var(--launcher-menu,var(--desktop-frame));box-shadow:0 5px 16px rgb(0 0 0 / .22)}
 .party-invite-menu .party-invite-person {padding:6px;gap:9px;border:0}
 .social-play .party-invite-person > button {padding:4px;min-width:28px;min-height:28px}
 .social-avatar .account-skin-portrait,.share-friend-avatar .account-skin-portrait {width:100%;height:100%;border-radius:inherit}
@@ -471,6 +471,8 @@ button[role=menuitemradio] .account-skin-portrait {width:25px;height:25px;flex:n
 .social-play .party-join-server:hover:not(:disabled) {background:var(--party-join-hover)}
 .social-play .party-stop-sharing {background:#cf2633;color:#fff;border:0;box-shadow:none}
 .social-play .party-stop-sharing:hover:not(:disabled) {background:#bb1e2b}
-.party-player-menu {position:absolute;z-index:5;right:0;top:calc(100% - 5px);max-height:160px;overflow:auto;display:grid;gap:2px;padding:4px;background:var(--launcher-menu);border:1px solid var(--desktop-line);border-radius:7px}
+.party-player-menu {position:absolute;z-index:5;right:0;top:100%;width:max-content;max-width:min(280px,62cqw);max-height:160px;overflow:auto;display:grid;gap:2px;padding:4px;background:var(--launcher-menu);border:1px solid var(--desktop-line);border-radius:7px}
 .party-player-menu button {text-align:left;border:0;background:transparent;color:var(--text);padding:8px;border-radius:4px}
+.social-play .party-player-menu button {display:grid;grid-template-columns:minmax(0,1fr) auto;overflow-wrap:anywhere}
+.social-play .party-player-menu small {white-space:nowrap;max-width:11ch;overflow:hidden;text-overflow:ellipsis}
 .party-player-menu button:hover:not(:disabled) {background:var(--desktop-selection)}

@@ -1,0 +1,32 @@
+.ch-app-menu {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.desktop-titlebar .ch-app-menu > button {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  color: var(--ch-top-ink, var(--text));
+}
+.desktop-titlebar .ch-app-menu > button:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+.ch-app-menu > .desktop-menu-popup {
+  top: calc(100% + 10px);
+  min-width: 192px;
+}
+.ch-app-menu .desktop-menu-popup > button {
+  gap: 7px;
+  height: auto;
+  text-align: left;
+}
+.ch-app-menu .desktop-menu-popup > button[aria-haspopup] svg,
+.ch-menu-back span {
+  margin-left: auto;
+  color: var(--muted);
+}
+.ch-app-menu .desktop-menu-popup > .ch-menu-back {
+  margin-bottom: 4px;
+  font-weight: 600;
+}

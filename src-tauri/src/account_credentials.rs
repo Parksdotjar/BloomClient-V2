@@ -61,35 +61,57 @@ pub(super) fn split_credential_secret(value: &str) -> Vec<String> {
         .collect()
 }
 
-fn manifest(store: &impl Secrets, key: &str) -> Result<Option<Manifest>, String> {
+// Only structural damage is repairable after a new, verified sign-in.
+// Inaccessible storage and records belonging to other identities fail closed.
+#[derive(Debug)]
+enum ReadError {
+    Damaged,
+    Unavailable(String),
+}
+
+impl From<String> for ReadError {
+    fn from(message: String) -> Self { Self::Unavailable(message) }
+}
+
+impl From<ReadError> for String {
+    fn from(error: ReadError) -> Self {
+        match error {
+            ReadError::Damaged => "The saved account is incomplete. Reconnect your Microsoft account.".into(),
+            ReadError::Unavailable(message) => message,
+        }
+    }
+}
+
+fn manifest(store: &impl Secrets, key: &str) -> Result<Option<Manifest>, ReadError> {
     store
         .get(&format!("{key}-v2"))?
         .map(|value| {
-            let manifest: Manifest = serde_json::from_str(&value).map_err(|_| STORAGE_ERROR)?;
-            if manifest.version != 2 || manifest.slot > 1 {
-                return Err(STORAGE_ERROR.into());
+            let manifest: Manifest = serde_json::from_str(&value).map_err(|_| ReadError::Damaged)?;
+            if manifest.version != 2 {
+                return Err(ReadError::Unavailable(STORAGE_ERROR.into()));
             }
+            if manifest.slot > 1 { return Err(ReadError::Damaged); }
             Ok(manifest)
         })
         .transpose()
 }
 
-fn read_chunks(store: &impl Secrets, prefix: &str) -> Result<String, String> {
+fn read_chunks(store: &impl Secrets, prefix: &str) -> Result<String, ReadError> {
     let count = store
         .get(&format!("{prefix}-count"))?
-        .ok_or(STORAGE_ERROR)?
+        .ok_or(ReadError::Damaged)?
         .parse::<usize>()
-        .map_err(|_| STORAGE_ERROR)?;
+        .map_err(|_| ReadError::Damaged)?;
     if count > LIMIT {
-        return Err(STORAGE_ERROR.into());
+        return Err(ReadError::Damaged);
     }
     let mut result = String::new();
     for index in 0..count {
         let chunk = store
             .get(&format!("{prefix}-{index}"))?
-            .ok_or(STORAGE_ERROR)?;
+            .ok_or(ReadError::Damaged)?;
         if chunk.chars().count() > 1200 {
-            return Err(STORAGE_ERROR.into());
+            return Err(ReadError::Damaged);
         }
         result.push_str(&chunk);
     }
@@ -112,6 +134,10 @@ fn write_chunks(store: &impl Secrets, prefix: &str, value: &str) -> Result<(), S
 }
 
 pub(super) fn load(store: &impl Secrets, uuid: &str) -> Result<Option<MinecraftSession>, String> {
+    read_session(store, uuid).map_err(String::from)
+}
+
+fn read_session(store: &impl Secrets, uuid: &str) -> Result<Option<MinecraftSession>, ReadError> {
     let key = account_credential_name(uuid);
     let mut session = if let Some(manifest) = manifest(store, &key)? {
         // A damaged or removed v2 entry never falls back to stale credentials.
@@ -123,17 +149,17 @@ pub(super) fn load(store: &impl Secrets, uuid: &str) -> Result<Option<MinecraftS
         session
     } else if let Some(value) = store.get(&format!("{key}-profile"))? {
         let mut session: MinecraftSession =
-            serde_json::from_str(&value).map_err(|_| STORAGE_ERROR)?;
+            serde_json::from_str(&value).map_err(|_| ReadError::Damaged)?;
         session.access_token = read_chunks(store, &format!("{key}-access"))?;
         session.refresh_token = read_chunks(store, &format!("{key}-refresh"))?;
         session
     } else if let Some(value) = store.get(&key)? {
-        serde_json::from_str(&value).map_err(|_| STORAGE_ERROR)?
+        serde_json::from_str(&value).map_err(|_| ReadError::Damaged)?
     } else {
         return Ok(None);
     };
     if !super::microsoft_auth::same_uuid(&session.uuid, uuid) {
-        return Err(STORAGE_ERROR.into());
+        return Err(ReadError::Unavailable(STORAGE_ERROR.into()));
     }
     session.auth_provider = Some(super::microsoft_auth::provider(&session)?);
     Ok(Some(session))
@@ -145,14 +171,24 @@ pub(super) fn save(
     replace: bool,
 ) -> Result<MinecraftSession, String> {
     let key = account_credential_name(&session.uuid);
-    let previous = load(store, &session.uuid)?;
+    let verified = replace && super::microsoft_auth::provider(session)? == super::microsoft_auth::AuthProvider::DelightV1;
+    let previous = match read_session(store, &session.uuid) {
+        Err(ReadError::Damaged) if verified => None,
+        result => result?,
+    };
     if !replace
         && previous.as_ref().map(|old| &old.credential_revision)
             != Some(&session.credential_revision)
     {
         return Err("The saved account changed during authentication. Try again.".into());
     }
-    let slot = manifest(store, &key)?.map(|old| 1 - old.slot).unwrap_or(0);
+    let slot = match manifest(store, &key) {
+        Ok(Some(old)) => 1 - old.slot,
+        Ok(None) => 0,
+        // When the manifest cannot name an active slot, prefer unused space.
+        Err(ReadError::Damaged) if verified => u8::from(store.get(&format!("{key}-v2-0-access-count"))?.is_some()),
+        Err(error) => return Err(error.into()),
+    };
     let mut next = session.clone();
     next.auth_provider = Some(super::microsoft_auth::provider(session)?);
     next.credential_revision = Some(uuid::Uuid::new_v4().to_string());
@@ -231,9 +267,11 @@ mod tests {
         entries: RefCell<HashMap<String, String>>,
         fail_at: Cell<Option<usize>>,
         writes: Cell<usize>,
+        fail_read: Cell<bool>,
     }
     impl Secrets for Memory {
         fn get(&self, key: &str) -> Result<Option<String>, String> {
+            if self.fail_read.get() { return Err("fixture storage unavailable".into()); }
             Ok(self.entries.borrow().get(key).cloned())
         }
         fn set(&self, key: &str, value: &str) -> Result<(), String> {
@@ -429,5 +467,62 @@ mod tests {
             .get(&format!("{}-v2", account_credential_name(&id)))
             .unwrap()
             .is_none());
+    }
+
+    #[test]
+    fn reconnect_preserves_credentials_when_the_store_is_unavailable() {
+        let memory = Memory::default();
+        let old = session(super::super::microsoft_auth::DELIGHT_CLIENT_ID);
+        save(&memory, &old, true).unwrap();
+        let original = memory.entries.borrow().clone();
+        memory.fail_read.set(true);
+        assert!(save(&memory, &old, true).is_err());
+        assert_eq!(*memory.entries.borrow(), original);
+    }
+
+    fn audit_reconnect_damaged_entry(break_manifest: bool) {
+        let memory = Memory::default();
+        let mut old = session(super::super::microsoft_auth::DELIGHT_CLIENT_ID);
+        old.refresh_token = "x".repeat(2401);
+        let saved = save(&memory, &old, true).unwrap();
+        let mut other = session(super::super::microsoft_auth::DELIGHT_CLIENT_ID);
+        other.uuid = "11112222333344445555666677778888".into();
+        let untouched = save(&memory, &other, true).unwrap();
+        let key = account_credential_name(&old.uuid);
+        let slot = manifest(&memory, &key).unwrap().unwrap().slot;
+        if break_manifest {
+            memory.set(&format!("{key}-v2"), "{").unwrap();
+        } else {
+            memory.delete(&format!("{key}-v2-{slot}-refresh-1")).unwrap();
+        }
+        assert!(load(&memory, &old.uuid).is_err());
+        assert!(save(&memory, &saved, false).is_err());
+
+        // Model the replacement path after a successful fresh Microsoft proof.
+        let mut fresh = session(super::super::microsoft_auth::DELIGHT_CLIENT_ID);
+        fresh.username = "ReconnectedFixture".into();
+        let original = memory.entries.borrow().clone();
+        memory.fail_at.set(Some(memory.writes.get() + 1));
+        assert!(save(&memory, &fresh, true).is_err());
+        assert!(load(&memory, &fresh.uuid).is_err());
+        assert!(original.iter().all(|(key, value)| memory.entries.borrow().get(key) == Some(value)));
+        memory.fail_at.set(None);
+        let result = save(&memory, &fresh, true);
+        assert!(load(&memory, &other.uuid).unwrap().unwrap() == untouched);
+        let restored = result.expect("fresh sign-in should repair this account");
+        assert!(restored.credential_revision != saved.credential_revision);
+        assert!(restored.username == fresh.username);
+        assert!(restored.refresh_token == fresh.refresh_token);
+        assert!(load(&memory, &fresh.uuid).unwrap().unwrap() == restored);
+    }
+
+    #[test]
+    fn audit_reconnect_after_missing_chunk() {
+        audit_reconnect_damaged_entry(false);
+    }
+
+    #[test]
+    fn audit_reconnect_after_truncated_manifest() {
+        audit_reconnect_damaged_entry(true);
     }
 }

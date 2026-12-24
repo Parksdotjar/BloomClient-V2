@@ -1,0 +1,217 @@
+/* Social owns one session. The four destinations share the Client header. */
+.cx-social {
+  --theme-edge: var(--cl-line);
+  --theme-surface: var(--cl-field);
+  --theme-muted-ink: var(--cl-dim);
+  --theme-ink: var(--text);
+  --theme-inset: var(--cl-field);
+  --muted: var(--cl-dim);
+}
+.cx-social :is(.social-main, .social-loading, .social-auth-state, .friends-recovery) { grid-area: 2/1; min-height: 0; }
+.cx-social :is(.social-loading, .social-auth-state, .friends-recovery) {
+  width: min(100%, 490px);
+  max-height: 100%;
+  height: auto;
+  place-self: center;
+  overflow: auto;
+  padding: clamp(22px, 4cqw, 42px);
+  border-radius: var(--ch-radius);
+  border: 1px solid var(--cl-line);
+  background: var(--cl-panel);
+  color: var(--text);
+}
+.cx-social .social-auth-state h1 { margin-top: 12px; font-size: 23px; }
+.cx-social .social-auth-state p { font: inherit; color: var(--cl-dim); }
+.cx-social .social-loading { display: flex; align-items: center; justify-content: center; gap: 12px; }
+.cx-social .social-main {
+  height: 100%;
+  width: min(100%, 970px);
+  margin-inline: auto;
+  isolation: isolate;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.cx-social :is(.social-directory-view, .social-rail, .social-conversation, .cx-message-start, .social-device-pairing, .social-play .party-card, .play-invite) {
+  background: var(--cl-panel);
+  border: 1px solid var(--cl-line);
+  border-radius: var(--ch-radius);
+}
+.cx-social :is(.social-loading button, .social-name-setup form button, .social-auth-state > button, .social-play .play-primary,
+  .social-add-friend button, .social-drawer-primary, .social-request-list button.accept, .social-compose-tools .social-send:enabled) {
+  background: var(--text);
+  color: var(--desktop-canvas);
+  border: none;
+  border-radius: 9px;
+  padding: 0 14px;
+  min-height: 34px;
+  font-size: 14px;
+  font-weight: 620;
+}
+.cx-social :is(.social-loading button, .social-name-setup form button, .social-auth-state > button, .social-add-friend button,
+  .social-drawer-primary, .social-request-list button.accept, .social-compose-tools .social-send):enabled:hover { opacity: .9; }
+
+/* Give the roster and its menus the full page height, even for a one-person party. */
+.cx-social .social-play { display: flex; flex-direction: column; overflow: hidden; }
+.cx-social .social-play .play-inner {
+  min-height: 0; height: 100%; max-width: none; padding: 0 3px 5px;
+  overflow: auto; align-content: start; grid-template-columns: minmax(0, 1fr);
+  gap: 12px; overscroll-behavior: contain; scroll-padding: 14px;
+}
+.cx-social .social-play .party-roster { padding: var(--cl-pad); }
+.cx-social .social-play .party-roster header { border: 0; gap: 10px; padding-bottom: 16px; }
+.cx-social .social-play .party-roster h2 { font-size: 19px; font-weight: 650; }
+.cx-social .social-play .party-count { font-size: 14px; font-variant-numeric: tabular-nums; background: transparent; padding-inline: 2px; color: var(--cl-dim); }
+.cx-social .party-roster .party-members { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.cx-social .social-play .party-members li { border: 0; border-radius: 12px; padding: 10px 14px; gap: 14px; min-height: 82px; background: var(--cl-field); }
+.cx-social .party-members .social-avatar { width: 43px; height: 43px; border-radius: 11px; }
+.cx-social .party-player-info strong, .cx-social .party-player-info small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cx-social .party-player-info strong { font-weight: 650; font-size: 15px; }
+.cx-social .party-player-info small { margin-top: 2px; font-size: 13px; }
+.cx-social .social-play .party-roster .party-add, .cx-social .social-play .party-player-join {
+  width: auto; height: 32px; padding: 0 12px; gap: 5px; border: 0; border-radius: 8px; box-shadow: none;
+  font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+.cx-social .social-play .party-player-join { flex: none; }
+.cx-social .party-roster .party-player-join:enabled:hover, .cx-social .social-play .party-roster .party-add:is(:hover,[aria-expanded=true]):enabled {
+  background: color-mix(in srgb, var(--text) 16%, transparent);
+}
+.cx-social .party-roster .party-player-join.party-join-server { background: var(--text); color: var(--desktop-canvas); }
+.cx-social .party-roster .party-player-join.party-join-server:enabled:hover { background: var(--text); opacity: .9; }
+.cx-social .social-play .party-roster-actions { padding: 0 0 4px; background: transparent; border: none; }
+.cx-social .social-play .party-roster-actions .party-exit { background: var(--cl-panel); color: var(--text); border: 1px solid var(--cl-line); box-shadow: none; }
+.cx-social .social-play .party-roster-actions .party-exit:enabled:hover { background: var(--cl-field); }
+.cx-social .social-play .party-invite-menu { width: min(294px, 75cqw); }
+.cx-social .party-invite-person > span:has(> strong) { min-width: 0; flex: 1; }
+.cx-social .party-invite-person strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-social .party-roster > .party-start { margin: 0 auto; padding: clamp(17px, 6vh, 65px) 0; justify-items: center; text-align: center; }
+.cx-social .party-roster > .party-start .social-avatar { width: 68px; height: 68px; border-radius: 16px; }
+.cx-social .party-start > strong { font-size: 18px; overflow-wrap: anywhere; }
+.cx-social .party-start .play-primary { justify-self: center; margin-top: 6px; }
+.cx-social .social-play .play-error { padding: 12px; border-radius: 12px; border: 1px solid var(--cl-line); background: var(--cl-panel); overflow-wrap: anywhere; }
+
+/* The add field and existing friends search have distinct scopes. */
+.cx-social .social-main:is([data-view=friends], [data-view=inbox]) { gap: 12px; }
+.cx-social .social-main .social-directory-view { min-height: 0; flex: 1; max-width: none; padding: var(--cl-pad); display: grid; align-content: start; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; }
+.cx-social .social-directory-view > * { grid-column: 1/-1; min-width: 0; }
+.cx-social .social-directory-view .cx-directory-heading { grid-area: 1/1; min-height: 0; align-items: baseline; align-self: center; justify-content: start; gap: 10px; flex-wrap: wrap; }
+.cx-social .cx-directory-heading h2 { margin: 0; font-size: 20px; }
+.cx-social .cx-directory-heading span { text-transform: none; letter-spacing: normal; color: var(--cl-dim); font-size: 13px; font-weight: 500; }
+.cx-social .social-add-friend {
+  grid-area: 1/2; width: clamp(268px, 35cqw, 370px); min-height: 38px;
+  padding: 4px 5px 4px 12px; margin: 0; gap: 6px; border-radius: 10px;
+}
+.cx-social .social-add-friend input, .cx-social .social-thread-filter input { font: inherit; font-size: 14px; height: 30px; outline: 0; }
+.cx-social .social-add-friend button { width: 30px; min-height: 30px; justify-content: center; padding: 0; border-radius: 7px; }
+.cx-social .social-thread-filter { margin: 0; border-radius: 9px; padding-inline: 11px; border-color: var(--cl-line); background: var(--cl-field); }
+.cx-social :is(.social-add-friend, .social-thread-filter):focus-within { outline: 1px solid var(--cl-dim); }
+.cx-social .social-directory-view .cx-friend-search { grid-area: 2/1; width: min(100%, 300px); }
+.cx-social .social-friend-filters { justify-self: start; align-items: center; border-radius: 9px; padding: 3px; background: var(--cl-field); }
+.cx-social .cx-friend-search + .social-friend-filters { grid-area: 2/2; justify-self: end; }
+.cx-social .social-friend-filters button { font: inherit; font-size: 13px; font-weight: 600; border: 0; border-radius: 7px; }
+.cx-social .social-friend-filters button[aria-pressed=true] { color: var(--desktop-canvas); background: var(--text); }
+.cx-social .social-friend-filters button[aria-pressed=false]:hover { background: var(--cl-line); color: var(--text); }
+.cx-social .social-people-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 14px; }
+.cx-social .social-people-list .social-empty-list { grid-column: 1/-1; }
+.cx-social .social-empty-list { display: grid; justify-items: center; align-content: center; text-align: center; gap: 9px; min-height: 155px; padding: 24px 0; color: var(--cl-dim); }
+.cx-social .social-empty-list b { color: var(--text); font-size: 16px; }
+.cx-social .social-friend-manage-row { min-height: 58px; border: 0; border-radius: 10px; padding-right: 4px; }
+.cx-social .social-friend-manage-row:is(:hover,:focus-within) { background: var(--cl-field); }
+.cx-social .social-friend-manage-main { min-height: 56px; color: var(--text); }
+.cx-social .social-friend-manage-main b, .cx-social .social-request-list article b { font-size: 15px; }
+.cx-social .social-friend-manage-main small, .cx-social .social-request-list article span { font-size: 13px; }
+.cx-social .social-friend-manage-more { justify-self: end; }
+.cx-social .social-main .social-device-pairing {
+  position: static; width: 100%; margin: 0; flex: none; max-height: 48%; overflow: auto; padding: 12px var(--cl-pad); color: var(--cl-dim);
+}
+.cx-social .social-device-pairing summary { font-size: 14px; }
+.cx-social .social-directory-view .social-outgoing-title { margin: 0; font-size: 17px; letter-spacing: -.01em; text-transform: none; color: var(--text); }
+.cx-social .social-request-list { margin: 0; }
+.cx-social .social-request-list:empty { display: none; }
+.cx-social .social-request-list > article { background: var(--cl-field); border-radius: 11px; padding: 12px; }
+.cx-social .social-inbox-invites { display: grid; gap: 12px; }
+.cx-social .social-instance-invite { background: var(--cl-field); }
+
+/* Keep the conversation rail in view on wide windows. Narrow windows use the same Back action. */
+.cx-social .social-main[data-view=messages] {
+  display: grid; grid-template-columns: clamp(254px, 28cqw, 334px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
+  gap: var(--cl-gap); width: min(100%, 1300px);
+}
+/* The large group avatar shares a size name with the old dashboard hero. */
+.cx-social .social-group-avatar.hero { display: grid; place-content: center; place-items: center; padding: 0; gap: 0; }
+.cx-social .social-thread-list[hidden] { display: none; }
+.cx-social .social-rail { height: 100%; padding: 13px; grid-template-rows: auto minmax(0, 1fr); }
+.cx-social .social-rail .social-thread-filter { min-height: 36px; }
+.cx-social .social-rail-lists { overflow: auto; gap: 8px; }
+/* One scrolling list. The narrow dock caps DMs so groups can scroll independently. */
+.cx-social .social-rail .social-rail-section.open { flex: none; overflow: visible; }
+.cx-social .social-rail .social-rail-section .social-conversation-list { max-height: none; flex: none; overflow: visible; }
+.cx-social .social-rail :is(.social-friend-row,.social-group-row) b { font-size: 14px; }
+.cx-social .social-rail :is(.social-friend-row,.social-group-row) small { font-size: 12px; }
+.cx-social .social-rail .social-rail-heading { padding-inline: 2px; }
+.cx-social .social-rail .social-rail-collapse span { font-size: 13px; }
+.cx-social .social-rail :is(.social-friend-row, .social-group-row) { min-height: 52px; gap: 9px; border-radius: 9px; }
+.cx-social .social-rail :is(.social-friend-row, .social-group-row).active { background: var(--cl-field); }
+.cx-social .cx-message-start { display: grid; align-content: center; justify-items: center; gap: 14px; text-align: center; padding: var(--cl-pad); }
+.cx-social .cx-message-start h2 { margin: 0; font-size: 20px; font-weight: 650; }
+.cx-social .cx-message-start > div { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.cx-social .social-conversation { min-width: 0; grid-template-rows: 66px minmax(0, 1fr) auto; overflow: hidden; position: relative; }
+.cx-social .social-conversation > header { gap: 7px; padding-inline: 13px 17px; background: transparent; border-color: var(--cl-line); }
+.cx-social .social-conversation > header > div:first-child { gap: 9px; min-width: 0; }
+.cx-social .social-conversation > header b { font-size: 15px; }
+.cx-social .social-conversation > header small { font-size: 12px; }
+.cx-social .social-message-list { padding: var(--cl-pad); }
+.cx-social .social-composer { display: block; padding: 11px 15px 15px; border: 0; background: transparent; }
+.cx-social .social-compose-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; min-height: 42px; background: var(--cl-field); border: 1px solid var(--cl-line); border-radius: 11px; }
+.cx-social .social-compose-field:focus-within { border-color: var(--cl-dim); }
+.cx-social .social-compose-field textarea { box-sizing: border-box; width: 100%; field-sizing: content; height: auto; min-height: 40px; max-height: min(25vh, 160px); padding: 10px 8px 10px 13px; border: 0; outline: 0; color: var(--text); background: transparent; font-size: 14px; line-height: 20px; }
+.cx-social .social-compose-tools > button, .cx-social .social-compose-tools .social-send:enabled { display: grid; place-items: center; padding: 0; width: 32px; height: 32px; min-height: 32px; border: 0; border-radius: 8px; box-shadow: none; }
+.cx-social .social-compose-tools > button { color: var(--cl-dim); background: transparent; }
+.cx-social .social-compose-tools > button:is(:hover,[aria-expanded=true]):enabled:not(.social-send) { background: var(--cl-line); color: var(--text); }
+.cx-social .social-main > aside, .cx-social .social-conversation > aside { border-radius: 14px; border: 1px solid var(--cl-line); background: var(--desktop-canvas); max-width: calc(100% - 16px); }
+/* A detail replaces its pane, leaving the current thread and unsent text mounted. */
+.cx-social .social-main > :is(.social-group-drawer, .social-encryption-drawer) {
+  grid-area: 1/2; position: relative; inset: auto; min-height: 0; width: 100%; max-width: none;
+  padding: var(--cl-pad); box-shadow: none; background: var(--cl-panel); border-radius: var(--ch-radius);
+}
+.cx-social .social-main:has(> :is(.social-group-drawer,.social-encryption-drawer)) > :is(.social-conversation,.cx-message-start,.social-no-conversation) { display: none; }
+.cx-social .social-main > aside header b { font-size: 17px; font-weight: 650; }
+.cx-social .social-group-drawer > header span, .cx-social .social-group-name > span { font-size: 13px; letter-spacing: 0; text-transform: none; }
+.cx-social .social-group-drawer .social-group-name input { padding: 0 12px; height: 37px; border-radius: 9px; font-size: 14px; }
+.cx-social .social-drawer-list { scrollbar-width: thin; }
+.cx-social .social-drawer-list::-webkit-scrollbar { display: block; }
+.cx-social .social-group-drawer .social-drawer-person b { font-size: 14px; }
+.cx-social .social-group-drawer .social-drawer-person small { font-size: 12px; }
+.cx-social .social-group-drawer .social-drawer-primary { align-self: flex-end; padding-inline: 17px; }
+.cx-social .social-group-drawer .social-drawer-person.selected > i { background: var(--text); border-color: var(--text); color: var(--desktop-canvas); }
+.cx-social .social-drawer-person:is(:hover,:focus-visible) { background: var(--cl-field); border-radius: 9px; }
+.cx-social .social-drawer-person:focus-visible { outline-offset: -2px; }
+@container library (max-width: 795px) {
+  .cx-social .party-roster .party-members { grid-template-columns: minmax(0, 1fr); }
+}
+@container library (min-width: 701px) and (max-width: 880px) {
+  .cx-social .social-main[data-view=messages] { grid-template-columns: clamp(224px, 29cqw, 254px) minmax(0, 1fr); }
+  .cx-social .social-rail { padding: 10px; }
+}
+@container library (max-width: 700px) {
+  .cx-social .social-main > :is(.social-group-drawer,.social-encryption-drawer) { grid-column: 1; }
+  .cx-social .social-main:has(> :is(.social-group-drawer,.social-encryption-drawer)) > .social-thread-list { display: none; }
+  .cx-social .social-main[data-view=messages] { grid-template-columns: minmax(0, 1fr); }
+  .cx-social .social-main[data-thread=true] .social-thread-list, .cx-social .cx-message-start[data-contacts=true] { display: none; }
+  .cx-social .social-rail { padding: var(--cl-pad); }
+  .cx-social .social-main:has(.cx-message-start[data-contacts=false]) .social-thread-list { display: none; }
+}
+@container library (max-width: 620px) {
+  .cx-social .social-main .social-directory-view { gap: 10px; }
+  .cx-social .social-directory-view .cx-directory-heading, .cx-social .social-directory-view .social-add-friend { grid-area: auto/1/auto/-1; width: 100%; }
+  .cx-social .social-directory-view .cx-friend-search { grid-row: 3; }
+  .cx-social .cx-friend-search + .social-friend-filters { grid-row: 3; }
+  .cx-social .social-people-list { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-animations=on]:not([data-performance=ultra]) .client-page:not([data-moving]) .cx-social .social-main > :is(.social-directory-view, .social-play, .social-conversation, .social-thread-list, .cx-message-start) {
+    animation: cx-social-in 180ms ease-out;
+  }
+}
+@keyframes cx-social-in { from { opacity: 0; transform: translateY(6px); } }

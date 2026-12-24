@@ -13,7 +13,7 @@ mod mods;
 mod mojang;
 mod repairs;
 mod runtime;
-pub(crate) use guards::{verify_enable, verify_mod_changes, verify_staged_mods};
+pub(crate) use guards::{verify_enable, verify_mod_changes, verify_restore, verify_staged_mods};
 
 type ResultOf<T> = Result<T, String>;
 static SCAN: Mutex<()> = Mutex::new(());

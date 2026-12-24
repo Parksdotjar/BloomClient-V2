@@ -1,3 +1,4 @@
+import { ClientInspection } from "./client/ClientInspection";
 import { useChangedRows } from "./useChangedRows";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { chooseEquipment, equipmentSlot, readEquipment, useEquipment } from "../services/locker-equipment";
@@ -15,7 +16,7 @@ type Skin = { id: string; name: string; texture: string; variant: "classic" | "s
 type Cape = { id: string; name: string; texture: string; active: boolean };
 export type Wardrobe = { capes: Cape[]; currentSkin: Skin | null; skins: Skin[] };
 type PreviewCloak = {textureUrl: string; animation?: CapeAnimation | null};
-type Props = { getCloak: (id: string) => Promise<PreviewCloak | undefined>; heading?: ReactNode; accountId: string; tab: "capes" | "skins"; motion: boolean; onNotify: (message: string, kind?: "success" | "error") => void };
+type Props = { client?: boolean; getCloak: (id: string) => Promise<PreviewCloak | undefined>; heading?: ReactNode; accountId: string; tab: "capes" | "skins"; motion: boolean; onNotify: (message: string, kind?: "success" | "error") => void };
 function skinLibrary(data: Wardrobe | null) {
   const saved = data?.skins || [];
   const current = data?.currentSkin;
@@ -59,7 +60,7 @@ function scheduleSkin(accountId: string, sync: SkinSync) {
   }, Math.max(850, sync.after - Date.now()));
 }
 
-export function MinecraftWardrobe({ accountId, tab, motion, onNotify, heading, getCloak }: Props) {
+export function MinecraftWardrobe({ accountId, client, tab, motion, onNotify, heading, getCloak }: Props) {
   const capeSlot = "cape:" + accountId;
   const wornCape = useEquipment(capeSlot);
   const [cloak, setCloak] = useState<PreviewCloak>();
@@ -156,6 +157,25 @@ export function MinecraftWardrobe({ accountId, tab, motion, onNotify, heading, g
     skinSync.set(accountId, sync);
     scheduleSkin(accountId, sync);
   };
+  const restingPlayer = {
+    skinUuid: accountId, motion, skinTexture: data?.currentSkin?.texture, variant: data?.currentSkin?.variant,
+    texture: tab === "capes" ? capes.find(item => item.id === wornCape)?.texture : cloak?.textureUrl,
+    front: tab === "skins" || !wornCape,
+  };
+  const inspectingPlayer = {
+    skinUuid: accountId, motion, front: tab === "skins", focus: tab === "skins" ? "body" : "back",
+    texture: tab === "capes" ? cape?.texture : cloak?.textureUrl || capes.find(item => item.active)?.texture,
+    animation: tab === "skins" ? cloak?.animation : undefined,
+    skinTexture: tab === "skins" ? skin?.texture : data?.currentSkin?.texture,
+    variant: tab === "skins" ? variant : data?.currentSkin?.variant,
+  } as const;
+  const details = tab === "skins" ? skin && skin.id !== "current" && <div className="locker-skin-model" role="group" aria-label="Skin arm model">
+        {(["classic", "slim"] as const).map(model => <button key={model} aria-pressed={variant === model} onClick={() => wearSkin(skin, model)}>{model === "classic" ? "Classic" : "Slim"}</button>)}
+      </div> : <div className="locker-detail-base">
+        <div className="locker-detail-copy"><h2>{cape?.name || "Minecraft capes"}</h2></div>
+        {wornCape && <button className="locker-equip" onClick={() => wearCape(null)}>Unequip</button>}
+        {cape && <p className="locker-precedence-note">Unequip your Delight cloak to show this cape in Delight.</p>}
+      </div>;
   return <div ref={listRef} className={`locker-content wardrobe-gallery ${inspecting ? "inspecting" : ""} ${tab === "skins" ? "skin-workspace" : ""}`}>
     <div className="locker-collection">
       <div className="locker-collection-heading wardrobe-heading">
@@ -179,19 +199,17 @@ export function MinecraftWardrobe({ accountId, tab, motion, onNotify, heading, g
         {pages > 1 && <div className="locker-pagination"><button aria-label="Previous page" disabled={visiblePage === 1} onClick={() => setPage(visiblePage - 1)}><ChevronLeft /></button><span>{visiblePage} / {pages}</span><button aria-label="Next page" disabled={visiblePage >= pages} onClick={() => setPage(visiblePage + 1)}><ChevronRight /></button></div>}
       </>}
     </div>
-    {!inspecting && <LockerSkinPreview skinUuid={accountId} motion={motion} skinTexture={data?.currentSkin?.texture}
-      variant={data?.currentSkin?.variant} texture={tab === "capes" ? capes.find(item => item.id === wornCape)?.texture : cloak?.textureUrl}
-      front={tab === "skins" || !wornCape}/>}
-    {inspecting && <aside className="locker-detail">
+    {client ? <ClientInspection
+      selection={inspecting ? (tab + "/" + (tab === "skins" ? skin?.id : cape?.id)) : undefined}
+      label={inspecting ? ((tab === "skins" ? skin?.name : cape?.name) || "Minecraft") + " preview" : "Current skin preview"}
+      player={inspecting ? inspectingPlayer : restingPlayer}
+      close={() => setInspecting(false)}>
+      {tab === "skins" && skin && <div className="locker-detail-copy"><h2>{skin.name}</h2></div>}
+      {details}
+    </ClientInspection> : !inspecting ? <LockerSkinPreview {...restingPlayer}/> : <aside className="locker-detail">
       <button type="button" className="wardrobe-close" aria-label="Close preview" title="Close preview" onClick={()=>setInspecting(false)}><XIcon size={16}/></button>
-      <div className="locker-preview cosmetic-preview-surface"><CapePreview focus={tab === "skins" ? "body" : "back"} texture={tab === "capes" ? cape?.texture : cloak?.textureUrl || capes.find(item => item.active)?.texture} animation={tab === "skins" ? cloak?.animation : undefined} skinTexture={tab === "skins" ? skin?.texture : data?.currentSkin?.texture} skinUuid={accountId} variant={tab === "skins" ? variant : data?.currentSkin?.variant} front={tab === "skins"} motion={motion} /></div>
-      {tab === "skins" ? skin && skin.id !== "current" && <div className="locker-skin-model" role="group" aria-label="Skin arm model">
-        {(["classic", "slim"] as const).map(model => <button key={model} aria-pressed={variant === model} onClick={() => wearSkin(skin, model)}>{model === "classic" ? "Classic" : "Slim"}</button>)}
-      </div> : <div className="locker-detail-base">
-        <div className="locker-detail-copy"><h2>{cape?.name || "Minecraft capes"}</h2></div>
-        {wornCape && <button className="locker-equip" onClick={() => wearCape(null)}>Unequip</button>}
-        {cape && <p className="locker-precedence-note">Unequip your Delight cloak to show this cape in Delight.</p>}
-      </div>}
+      <div className="locker-preview cosmetic-preview-surface"><CapePreview {...inspectingPlayer}/></div>
+      {details}
     </aside>}
   </div>;
 }

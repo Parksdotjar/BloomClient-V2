@@ -1,5 +1,7 @@
 import { useRef, useState, useLayoutEffect, useId } from "react";
 import { CaretDownIcon, CheckIcon } from "../launcher-icons";
+import { centeredMenuLeft, dropdownGap } from "../services/menu-position";
+import { DropdownPointer } from "./DropdownPointer";
 
 type Props = {
   compact?: boolean;
@@ -26,15 +28,15 @@ export function AutomationSelect({ label, value, options, change, compact, disab
     const button = anchor.current!,
       menu = list.current!,
       r = button.getBoundingClientRect();
-    const below = innerHeight - r.bottom - 12,
-      above = r.top - 12;
+    const below = innerHeight - r.bottom - dropdownGap - 8,
+      above = r.top - dropdownGap - 8;
     const up = below < Math.min(options.length * 30 + 12, 252) && above > below;
     const width = Math.min(innerWidth - 16, Math.max(220, r.width));
     Object.assign(menu.style, {
       width: width + "px",
-      left: Math.max(8, Math.min(innerWidth - width - 8, r.left)) + "px",
-      top: up ? "auto" : r.bottom + 5 + "px",
-      bottom: up ? innerHeight - r.top + 5 + "px" : "auto",
+      left: centeredMenuLeft(r, width) + "px",
+      top: up ? "auto" : r.bottom + dropdownGap + "px",
+      bottom: up ? innerHeight - r.top + dropdownGap + "px" : "auto",
       maxHeight: Math.min(252, up ? above : below) + "px",
     });
     menu.showPopover();
@@ -58,7 +60,7 @@ export function AutomationSelect({ label, value, options, change, compact, disab
   }, [open]);
   useLayoutEffect(() => {
     if (!open) return;
-    const el = list.current!.children[active] as HTMLElement;
+    const el = list.current!.querySelector<HTMLElement>('[role="option"][data-active="true"]');
     if (el) el.scrollIntoView({ block: "nearest" });
   }, [active, open]);
   function pick(i: number) {
@@ -127,8 +129,8 @@ export function AutomationSelect({ label, value, options, change, compact, disab
         aria-label={label}
         onMouseDown={(e) => e.preventDefault()}
       >
-        {open &&
-          options.map(([key, text], i) => (
+        {open && <>
+          <div className="au-option-list" role="presentation">{options.map(([key, text], i) => (
             <div
               id={id + "-" + i}
               key={key}
@@ -143,7 +145,9 @@ export function AutomationSelect({ label, value, options, change, compact, disab
               <span>{text}</span>
               {selected === i && <CheckIcon size={14} />}
             </div>
-          ))}
+          ))}</div>
+          <DropdownPointer anchor={anchor} />
+        </>}
       </div>
     </span>
   );

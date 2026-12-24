@@ -1,5 +1,5 @@
 use super::*;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 #[path = "follow_game_process.rs"]
 mod follow_game_process;
 pub(crate) use follow_game_process::FollowGame;
@@ -421,12 +421,68 @@ fn content_directories(base: &Path) -> Result<(), String> {
     Ok(())
 }
 
+// A switch changes the location of a verified pin, not the release or its
+// review token. Keep the local names separately for staging and rollback.
+#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct DisabledMods {
+    pub(crate) previous: BTreeSet<String>,
+    pub(crate) next: BTreeSet<String>,
+}
+
+pub(crate) fn disabled_mods(
+    folder: &Path,
+    previous: &[(&str, Option<&str>)],
+    next: &[(&str, Option<&str>)],
+) -> Result<DisabledMods, String> {
+    let mut result = DisabledMods::default();
+    for &(name, project) in previous {
+        // When both exist the second copy is personal. Consult the alternate
+        // name only if the published one is absent.
+        if exists(&folder.join(name))? || !exists(&folder.join(format!("{name}.disabled")))? {
+            continue;
+        }
+        result.previous.insert(name.to_owned());
+        // Only a unique project pin identifies a renamed release. Multiple
+        // files from the same project retain their own choices by exact name.
+        let renamed = project.is_some()
+            && previous.iter().filter(|(_, p)| *p == project).count() == 1
+            && next.iter().filter(|(_, p)| *p == project).count() == 1;
+        if let Some(&(target, _)) = next.iter().find(|&&(n, p)| {
+            project == p && (renamed || n == name)
+        }) {
+            result.next.insert(target.to_owned());
+        }
+    }
+    Ok(result)
+}
+
+fn enabled_pins(release: &PlayerRelease) -> Vec<(&str, Option<&str>)> {
+    release.manifest.files.iter()
+        .filter(|file| file.category == "mods" && file.enabled)
+        .map(|file| (file.file_name.as_str(), file.project_id.as_deref()))
+        .collect()
+}
+
+fn local_release(release: &PlayerRelease, disabled: &BTreeSet<String>) -> PlayerRelease {
+    let mut local = release.clone();
+    for file in &mut local.manifest.files {
+        if file.category == "mods" && file.enabled && disabled.contains(&file.file_name) {
+            file.file_name.push_str(".disabled");
+            file.enabled = false;
+        }
+    }
+    local
+}
+
 fn validate_destinations(
     game: &Path,
     old: &PlayerRelease,
     new: &PlayerRelease,
     cancel: &AtomicBool,
-) -> Result<(), String> {
+) -> Result<DisabledMods, String> {
+    let disabled = disabled_mods(&game.join("mods"), &enabled_pins(old), &enabled_pins(new))?;
+    let old = local_release(old, &disabled.previous);
+    let new = local_release(new, &disabled.next);
     let owned: HashMap<_, _> = old
         .manifest
         .files
@@ -462,13 +518,15 @@ fn validate_destinations(
             }
         }
     }
-    Ok(())
+    Ok(disabled)
 }
 
 #[derive(Serialize, Deserialize)]
 struct UpdateJournal {
     previous: PlayerRelease,
     next: PlayerRelease,
+    #[serde(default)]
+    disabled: DisabledMods,
 }
 
 fn pin_config(root: &Path, id: &str, target: &PlayerRelease) -> Result<InstanceConfig, String> {
@@ -530,7 +588,9 @@ fn recover_update(root: &Path, id: &str, stage: &Path) -> Result<(), String> {
             check_real_directory(&base.join(category))?;
         }
     }
-    for file in touched(&journal.next, &journal.previous) {
+    let previous = local_release(&journal.previous, &journal.disabled.previous);
+    let next = local_release(&journal.next, &journal.disabled.next);
+    for file in touched(&next, &previous) {
         let live = path_for(&game, file);
         if exists(&live)?
             && same_file::is_same_file(&live, path_for(&incoming, file))
@@ -541,7 +601,7 @@ fn recover_update(root: &Path, id: &str, stage: &Path) -> Result<(), String> {
             fs::remove_file(&live).map_err(|e| e.to_string())?;
         }
     }
-    for file in touched(&journal.previous, &journal.next) {
+    for file in touched(&previous, &next) {
         let backup = path_for(&original, file);
         if !exists(&backup)? {
             continue;
@@ -595,12 +655,14 @@ fn activate(
     cancel: &AtomicBool,
 ) -> Result<(), String> {
     let game = require_real_game(root, id)?;
-    validate_destinations(&game, previous, next, cancel)?;
+    let disabled = validate_destinations(&game, previous, next, cancel)?;
+    let installed = local_release(previous, &disabled.previous);
+    let updated = local_release(next, &disabled.next);
     let incoming = stage.join("incoming");
     let original = stage.join("original");
     crate::instance_health::verify_mod_changes(&game.join("mods"), &incoming.join("mods"),
-        touched(previous, next).into_iter().filter(|file| file.category == "mods").map(|file| file.file_name.to_ascii_lowercase()))?;
-    for file in touched(next, previous) {
+        touched(&installed, &updated).into_iter().filter(|file| file.category == "mods").map(|file| file.file_name.to_ascii_lowercase()))?;
+    for file in touched(&updated, &installed) {
         check_file(&path_for(&incoming, file), file, cancel).map_err(|e| {
             if cancel.load(Ordering::SeqCst) {
                 e
@@ -619,18 +681,19 @@ fn activate(
         &UpdateJournal {
             previous: previous.clone(),
             next: next.clone(),
+            disabled,
         },
     )?;
     // Verify no-clobber activation and rollback are supported before moving any live file.
     fs::hard_link(stage.join("journal.json"), stage.join("link-check"))
         .map_err(|e| format!("This drive cannot safely activate the shared pack update: {e}"))?;
-    for file in touched(previous, next) {
+    for file in touched(&installed, &updated) {
         let backup = path_for(&original, file);
         fs::rename(path_for(&game, file), &backup)
             .map_err(|e| format!("Could not move {} for the update: {e}", file.file_name))?;
         check_file(&backup, file, cancel)?;
     }
-    for file in touched(next, previous) {
+    for file in touched(&updated, &installed) {
         check_cancel(cancel)?;
         fs::hard_link(path_for(&incoming, file), path_for(&game, file))
             .map_err(|e| format!("Could not activate {}. Keep the instance on a drive supporting hard links and check for a conflicting file: {e}", file.file_name))?;
@@ -674,7 +737,9 @@ fn update(
     }
     let game = directory(&root, id);
     content_directories(&game)?;
-    validate_destinations(&game, old, &next, cancel)?;
+    let disabled = validate_destinations(&game, old, &next, cancel)?;
+    let installed = local_release(old, &disabled.previous);
+    let updated = local_release(&next, &disabled.next);
     fs::create_dir(&stage).map_err(|e| e.to_string())?;
     let result = (|| {
         let incoming = stage.join("incoming");
@@ -684,8 +749,8 @@ fn update(
             content_directories(folder)?;
         }
         let client = pack_download_client()?;
-        let hashes: HashMap<_, _> = old.manifest.files.iter().map(|f| (&f.sha512, f)).collect();
-        let incoming_files = touched(&next, old);
+        let hashes: HashMap<_, _> = installed.manifest.files.iter().map(|f| (&f.sha512, f)).collect();
+        let incoming_files = touched(&updated, &installed);
         for (index, file) in incoming_files.iter().enumerate() {
             check_cancel(cancel)?;
             publish_progress(
@@ -704,7 +769,7 @@ fn update(
                 stage_file(&client, &incoming, &next, file, cancel)?;
             }
         }
-        crate::pack_compatibility::runtime::verify_release(&next, |file| {
+        crate::pack_compatibility::runtime::verify_release(&updated, |file| {
             if incoming_files.iter().any(|picked| file_key(picked) == file_key(file)) {
                 path_for(&incoming, file)
             } else {
@@ -857,6 +922,42 @@ mod tests {
             file.sha512 = format!("{:x}", Sha512::digest(b"stone"));
             next
         }
+    }
+
+    #[test]
+    fn audit_147_follow_preserves_verified_disabled_pin() {
+        let setup = Installed::new();
+        let game = setup.game();
+        let mut saved = FollowReceipt { instance_id: setup.saved.instance_id.clone(), release: setup.saved.release.clone() };
+        let file = &mut saved.release.manifest.files[0];
+        file.category = "mods".into();
+        file.enabled = true;
+        file.file_name = "old.jar".into();
+        file.download_url = Some("https://cdn.modrinth.com/data/abc/versions/def/old.jar".into());
+        atomic_record(&game.join(RECEIPT), &saved).unwrap();
+        let disabled = game.join("mods/old.jar.disabled");
+        fs::write(&disabled, b"grass").unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut next = saved.release.clone();
+        next.revision += 1;
+        let file = &mut next.manifest.files[0];
+        file.file_name = "new.jar".into();
+        file.sha512 = format!("{:x}", Sha512::digest(b"stone"));
+        file.version_id = Some("ghi".into());
+        file.download_url = Some("https://cdn.modrinth.com/data/abc/versions/ghi/new.jar".into());
+        let stage = setup.stage();
+        fs::write(stage.join("incoming/mods/new.jar.disabled"), b"stone").unwrap();
+        activate(&setup.root, &saved.instance_id, &stage, &saved.release, &next, &cancel).unwrap();
+        assert_eq!(read_follow(&setup.root, &saved.instance_id).unwrap().release.review_token(), next.review_token());
+        assert_eq!(fs::read(game.join("mods/new.jar.disabled")).unwrap(), b"stone");
+        assert!(!disabled.exists() && !game.join("mods/new.jar").exists());
+        // Simulate interruption before publishing the new receipt.
+        atomic_record(&game.join(RECEIPT), &saved).unwrap();
+        recover_update(&setup.root, &saved.instance_id, &stage).unwrap();
+        assert_eq!(fs::read(&disabled).unwrap(), b"grass");
+        assert!(!game.join("mods/new.jar.disabled").exists());
+        fs::write(disabled, b"edits").unwrap();
+        assert!(validate_destinations(&game, &saved.release, &next, &cancel).is_err());
     }
 
     #[test]
@@ -1047,6 +1148,7 @@ mod tests {
             &UpdateJournal {
                 previous: setup.saved.release.clone(),
                 next: next.clone(),
+                disabled: DisabledMods::default(),
             },
         )
         .unwrap();

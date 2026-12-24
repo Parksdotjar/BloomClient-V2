@@ -66,15 +66,16 @@ export function useContentTransferController(
     copyInFlight.current = true;
     setCopying(true);
     try {
-      await invoke("copy_instance_content", {
+      const copied = await invoke<boolean>("copy_instance_content", {
         request: { sourceId: content.sourceId, targetId: target.id, category: content.category, fileName: content.fileName },
         fingerprint: preview.fingerprint,
         allowUnverified: !preview.verified,
       });
-      latest.current.onCopied(target.id, content.category, `Copied ${content.name} to ${target.name}.`);
+      if (copied) latest.current.onCopied(target.id, content.category, `Copied ${content.name} to ${target.name}.`);
       setPending(null);
     } catch (error) {
-      setPending({ content, target, error: userError(error) });
+      if (error === "__cancelled__") setPending(null);
+      else setPending({ content, target, error: userError(error) });
     } finally {
       copyInFlight.current = false;
       setCopying(false);
@@ -141,7 +142,7 @@ export function useContentTransferController(
         const label = ghost.current.querySelector("[data-transfer-label]");
         if (label) label.textContent = target ? `Copy to ${target.dataset.contentDropName}` : "Drop onto an instance";
       }
-      const list = hit?.closest<HTMLElement>(".instance-list");
+      const list = hit?.closest<HTMLElement>(".instance-list, .ci-drop-list");
       if (list) {
         const bounds = list.getBoundingClientRect();
         const distance = y < bounds.top + 28 ? y - bounds.top - 28 : y > bounds.bottom - 28 ? y - bounds.bottom + 28 : 0;

@@ -1,4 +1,5 @@
 use super::*;
+mod conflict;
 use sha2::{Digest, Sha256};
 use std::{fs, io::Read, path::Path, sync::Mutex};
 
@@ -236,23 +237,38 @@ pub fn supported(config: &InstanceConfig) -> bool {
         && config.loader.eq_ignore_ascii_case("fabric")
         && VERSIONS.contains(&config.version.as_str())
 }
-pub fn reconcile(config: &InstanceConfig) -> Result<(), String> {
+fn skip_install(config: &InstanceConfig) -> bool {
     // A real-library developer test can keep the installed cosmetics bundle.
     #[cfg(debug_assertions)]
     if std::env::var_os("BLOOM_DEV_KEEP_COSMETICS").is_some_and(|value| value == "1") {
-        return Ok(());
+        return true;
     }
-    if !live() || !supported(config) || workspace_install::uses_published_files(config) {
-        return Ok(());
-    }
-    reconcile_with_preference(config, preferences()?.enabled)
+    !live() || !supported(config) || workspace_install::uses_published_files(config)
 }
 
+pub fn reconcile(config: &InstanceConfig) -> Result<(), String> {
+    if skip_install(config) { return Ok(()); }
+    // Startup sweeps must never hold the launch reservation waiting for a click.
+    conflict::run(config, preferences()?.enabled, None)
+}
+
+pub(super) fn reconcile_for_task(app: &tauri::AppHandle, config: &InstanceConfig, cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::SeqCst) { return Err("__cancelled__".into()); }
+    if skip_install(config) { return Ok(()); }
+    conflict::run(config, preferences()?.enabled, Some(&mut |question| {
+        crate::file_choice::ask(app, cancel, question)
+    }))
+}
+
+#[cfg(test)]
 fn reconcile_with_preference(config: &InstanceConfig, enabled: bool) -> Result<(), String> {
+    conflict::run(config, enabled, Some(&mut |_| Err("File review required.".into())))
+}
+
+fn reconcile_locked(config: &InstanceConfig, enabled: bool) -> Result<(), String> {
     let file = filename(&config.version);
     let (_, _, bundled_jar, bundled_sha) = BUNDLES.iter().find(|entry| entry.0 == config.version)
         .ok_or("This build has no cosmetics renderer for this Minecraft version. Run npm run build:cosmetics.")?;
-    let _guard = INSTALL_LOCK.lock().map_err(|_| "Cloak installer is busy")?;
     let mods = Path::new(&config.directory).join("mods");
     fs::create_dir_all(&mods).map_err(|e| e.to_string())?;
     let manifest_path = mods.join(MANIFEST);
@@ -367,17 +383,12 @@ fn reconcile_with_preference(config: &InstanceConfig, enabled: bool) -> Result<(
         }
         fs::rename(&disabled, &installed).map_err(|e| e.to_string())?;
     }
-    for entry in fs::read_dir(&mods).map_err(|e| e.to_string())? {
-        let path = entry.map_err(|e| e.to_string())?.path();
-        if path.extension().and_then(|v| v.to_str()) != Some("jar") {
-            continue;
-        }
-        if mod_id(&path).as_deref() == Some("bloom_cosmetics")
-            && (path != installed || ownership.is_none())
-        {
-            return Err("Another Delight cosmetics mod is already in this instance. Move it out of mods, then retry; no user files were removed.".into());
-        }
-    }
+    verify_bundle(config, bundled_jar, bundled_sha)?;
+    let sha = bundled_sha.to_string();
+    finish_install(ownership, installed, manifest_path, file, sha, bundled_jar)
+}
+
+fn verify_bundle(config: &InstanceConfig, bundled_jar: &[u8], bundled_sha: &str) -> Result<(), String> {
     if let Some(version) = config.loader_version.as_deref() {
         let numbers: Vec<u32> = version.split('.').map(|v| v.parse().unwrap_or(0)).collect();
         let minimum = match config.version.as_str() {
@@ -394,9 +405,14 @@ fn reconcile_with_preference(config: &InstanceConfig, enabled: bool) -> Result<(
         return Err("This development build has no cloak renderer. Build cosmetics first or disable the integration.".into());
     }
     let sha = digest(bundled_jar);
-    if sha != *bundled_sha {
+    if sha != bundled_sha {
         return Err("The bundled cloak renderer failed its checksum.".into());
     }
+    Ok(())
+}
+
+fn finish_install(ownership: Option<Ownership>, installed: std::path::PathBuf, manifest_path: std::path::PathBuf,
+    file: String, sha: String, bundled_jar: &[u8]) -> Result<(), String> {
     if ownership.as_ref().is_some_and(|o| o.sha256 == sha)
         && installed.exists()
         && digest(&fs::read(&installed).map_err(|e| e.to_string())?) == sha
@@ -736,12 +752,62 @@ pub async fn cosmetics_request(
     Err("Sign in again to update your cloak.".into())
 }
 
-// Environment handoff is inherited only by the child; no long-lived token is
-// written to disk, logged, or exposed in command-line arguments.
-pub fn prepare_session(config: &InstanceConfig, session: &MinecraftSession) -> Option<String> {
-    if !live() || !supported(config) || !preferences().map(|p| p.enabled).unwrap_or(false) {
+// Account preparation can run before a first install, or while reconciliation
+// restores a globally disabled renderer. Respect a local opt-out in either order.
+fn renderer_requested(config: &InstanceConfig) -> bool {
+    let Ok(_guard) = INSTALL_LOCK.lock() else { return false };
+    let mods = Path::new(&config.directory).join("mods");
+    let record = match fs::read(mods.join(MANIFEST)) {
+        Ok(bytes) => match serde_json::from_slice::<Ownership>(&bytes) {
+            Ok(record) if is_managed_file(&record.file) && !record.disabled => record,
+            _ => return false,
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return !mods.join(format!("{}.disabled", filename(&config.version))).exists();
+        }
+        Err(_) => return false,
+    };
+    record.global_disabled || !mods.join(format!("{}.disabled", record.file)).exists()
+}
+
+// Confirm the actual renderer after reconciliation, including verified pack
+// copies. A missing or disabled renderer cannot consume launch credentials.
+fn renderer_active(config: &InstanceConfig) -> bool {
+    if !live() || !config.visible || !config.loader.eq_ignore_ascii_case("fabric")
+        || !VERSIONS.contains(&config.version.as_str()) || !renderer_requested(config)
+        || !preferences().is_ok_and(|p| p.enabled)
+    {
+        return false;
+    }
+    let name = filename(&config.version);
+    let path = Path::new(&config.directory).join("mods").join(&name);
+    let Ok(meta) = fs::symlink_metadata(&path) else { return false };
+    if !meta.is_file() || crate::instance_actions::linked(&meta) { return false; }
+    if config.version == "26.4" {
+        return animation_bundle(config, &path).is_ok_and(|bundle| bundle.is_some());
+    }
+    BUNDLES.iter().any(|(version, file, bytes, expected)| {
+        *version == config.version && *file == name && !bytes.is_empty() && meta.len() == bytes.len() as u64
+            && fs::read(&path).is_ok_and(|installed| digest(&installed) == *expected)
+    })
+}
+
+fn session_if_requested(
+    config: &InstanceConfig,
+    enabled: bool,
+    request: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    if !live() || !supported(config) || !enabled || !renderer_requested(config) {
         return None;
     }
+    request()
+}
+
+pub fn prepare_session(config: &InstanceConfig, session: &MinecraftSession) -> Option<String> {
+    session_if_requested(config, preferences().is_ok_and(|p| p.enabled), || game_session(session))
+}
+
+fn game_session(session: &MinecraftSession) -> Option<String> {
     type GameSessions = std::collections::HashMap<String, (std::time::Instant, String)>;
     static SESSIONS: std::sync::OnceLock<Mutex<GameSessions>> = std::sync::OnceLock::new();
     let sessions = SESSIONS.get_or_init(|| Mutex::new(GameSessions::new()));
@@ -782,22 +848,26 @@ pub fn attach_session(
     session: &MinecraftSession,
     token: &Option<String>,
 ) {
-    process.env_remove("DELIGHT_HAT_VISIBILITY");
-    if live() && supported(config) && preferences().is_ok_and(|p| p.enabled) {
-        if let Ok(path) = game_hat_file(&session.uuid) {
-            process.env("DELIGHT_HAT_VISIBILITY", path);
-        }
+    // Clear any inherited values even if a prepared token is no longer usable.
+    for key in ["DELIGHT_HAT_VISIBILITY", "BLOOM_COSMETICS_SESSION", "BLOOM_COSMETICS_UUID",
+        "DELIGHT_PARTY_CONNECTION", WINGS_GAME_PREVIEW] {
+        process.env_remove(key);
     }
+    // The Party bridge is a local path, separate from the cosmetics session.
+    // Existing pack-provided bridges must still be able to report a visit.
     if let Some(path) = super::social::party_connection_file(&session.uuid) {
         process.env("DELIGHT_PARTY_CONNECTION", path);
     }
-    if let Some(token) = token {
+    if !supported(config) || !renderer_active(config) { return; }
+    if let Ok(path) = game_hat_file(&session.uuid) {
+        process.env("DELIGHT_HAT_VISIBILITY", path);
+    }
+    // Recheck after any Keep current choice before passing credentials.
+    if let Some(token) = token.as_ref().filter(|_| conflict::verified_renderer(config)) {
         process.env("BLOOM_COSMETICS_SESSION", token).env("BLOOM_COSMETICS_UUID", &session.uuid);
     }
-    if local_wings_preview() && live() && supported(config) {
+    if local_wings_preview() {
         process.env(WINGS_GAME_PREVIEW, "1");
-    } else {
-        process.env_remove(WINGS_GAME_PREVIEW);
     }
 }
 
@@ -920,6 +990,40 @@ mod tests {
     }
 
     #[test]
+    fn audit_147_disabled_renderer_skips_session_and_handoff() {
+        let directory = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let config: InstanceConfig = serde_json::from_value(serde_json::json!({
+            "id":"test", "name":"Test", "loader":"Fabric", "version":"26.3",
+            "directory":directory, "java":"Automatic", "memory":2048, "jvmArguments":"",
+            "mods":true, "resourcePacks":true, "shaderPacks":true, "config":true,
+            "customResolution":false, "visible":true, "shortcut":false
+        })).unwrap();
+        let mods = directory.join("mods");
+        fs::create_dir_all(&mods).unwrap();
+        let session: MinecraftSession = serde_json::from_value(serde_json::json!({
+            "username":"test", "uuid":"test", "access_token":"dummy", "refresh_token":"dummy", "client_id":"test"
+        })).unwrap();
+        let prepared = session_if_requested(&config, true, || Some("mock".into()));
+        assert_eq!(prepared.is_some(), live());
+        let name = filename("26.3");
+        fs::write(mods.join(&name), b"renderer").unwrap();
+        let record = Ownership {
+            file: name.clone(), sha256: digest(b"renderer"), disabled: false,
+            global_disabled: false, previous_sha256: None,
+        };
+        fs::write(mods.join(MANIFEST), serde_json::to_vec(&record).unwrap()).unwrap();
+        assert!(set_file_enabled(&config, &name, false).unwrap());
+        assert!(session_if_requested(&config, true, || panic!("unexpected request")).is_none());
+        let mut child = std::process::Command::new("unused");
+        child.env("BLOOM_COSMETICS_SESSION", "stale");
+        attach_session(&mut child, &config, &session, &prepared);
+        assert!(child.get_envs().all(|(key, value)| key == "DELIGHT_PARTY_CONNECTION" || value.is_none()));
+        fs::remove_file(mods.join(format!("{name}.disabled"))).unwrap();
+        assert!(!renderer_requested(&config), "explicit opt-out survives a missing mod");
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn versioned_installation_lifecycle() {
         let directory =
             std::env::temp_dir().join(format!("bloom-cosmetics-test-{}", uuid::Uuid::new_v4()));
@@ -983,13 +1087,15 @@ mod tests {
             .join(format!("{}.disabled", filename(&config.version)))
             .exists());
         reconcile_with_preference(&config, true).unwrap();
-        // An unknown duplicate is reported and preserved.
+        // Byte-identical extras are recoverable without interrupting the task.
         let file = mods.join(filename(&config.version));
         let duplicate = mods.join("user-bloom.jar");
         fs::copy(&file, &duplicate).unwrap();
-        assert!(reconcile_with_preference(&config, true).is_err());
-        assert!(duplicate.exists());
-        fs::remove_file(&duplicate).unwrap();
+        reconcile_with_preference(&config, true).unwrap();
+        assert!(!duplicate.exists());
+        let backup = fs::read_dir(Path::new(&config.directory).join("Delight Backups"))
+            .unwrap().next().unwrap().unwrap().path().join("user-bloom.jar");
+        assert_eq!(fs::read(backup).unwrap(), fs::read(&file).unwrap());
         fs::write(&file, b"user modification").unwrap();
         assert!(reconcile_with_preference(&config, true).is_err());
         assert_eq!(fs::read(&file).unwrap(), b"user modification");

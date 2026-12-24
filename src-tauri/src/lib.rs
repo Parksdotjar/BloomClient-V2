@@ -1,3 +1,4 @@
+mod client_mode;
 mod account_credentials;
 mod developer_api;
 mod launcher_connection;
@@ -48,6 +49,8 @@ use tauri::{Emitter, Manager};
 mod cache;
 mod storage_usage;
 mod cosmetics;
+mod file_choice;
+mod pack_file_choice;
 mod modpack_sharing;
 mod pack_compatibility;
 mod workspace_publication;
@@ -1004,12 +1007,14 @@ fn cancel_titlebar_launch(
     let progress = current_launch()
         .lock()
         .map_err(|_| "Couldn’t cancel the Minecraft launch.")?;
-    if progress.launch_id.as_deref() == Some(launch_id.as_str())
-        && matches!(progress.state.as_str(), "installing" | "launching")
-    {
+    cancel_matching_launch(&state, &launch_id, progress.launch_id.as_deref(), &progress.state);
+    Ok(())
+}
+
+fn cancel_matching_launch(state: &LauncherState, requested: &str, active: Option<&str>, phase: &str) {
+    if active == Some(requested) && matches!(phase, "installing" | "launching") {
         state.cancel_requested.store(true, Ordering::SeqCst);
     }
-    Ok(())
 }
 
 fn validate_content_install_activity(category: &str, active: bool, running: bool) -> Result<(), String> {
@@ -1080,6 +1085,11 @@ fn load_account_session(uuid: &str) -> Option<MinecraftSession> {
     account_credentials::load(&account_credentials::Keyring, uuid).ok()?
 }
 
+// A switch back to the original player is still a different sign-in context.
+// Advance inside ACCOUNT_STORAGE_LOCK, only for interactive selection changes.
+static ACCOUNT_GENERATION: AtomicUsize = AtomicUsize::new(1);
+fn account_generation() -> usize { ACCOUNT_GENERATION.load(Ordering::Acquire) }
+
 fn account_index_update(store: &mut MinecraftAccountStore, session: &MinecraftSession, make_active: bool) {
     if let Some(account) = store.accounts.iter_mut().find(|account| microsoft_auth::same_uuid(&account.id, &session.uuid)) {
         account.name = session.username.clone();
@@ -1097,7 +1107,13 @@ fn save_account_locked(session: &MinecraftSession, make_active: bool, replace: b
     if !replace && existing.is_none() { return Err("This account was removed while authentication was running.".into()); }
     let mut next = session.clone();
     if let Some(index) = existing { next.uuid = store.accounts[index].id.clone(); }
-    let current = account_credentials::load(&account_credentials::Keyring, &next.uuid)?;
+    // A verified interactive login can repair an incomplete record. Keep the
+    // strict read for refreshes and for the unverified legacy import.
+    let current = if replace && session.auth_provider == Some(microsoft_auth::AuthProvider::DelightV1) {
+        None
+    } else {
+        account_credentials::load(&account_credentials::Keyring, &next.uuid)?
+    };
     let next = if current.as_ref().is_some_and(|old| {
         let mut incoming = next.clone();
         incoming.credential_revision = old.credential_revision.clone();
@@ -1123,7 +1139,10 @@ fn save_authenticated_account(session: &MinecraftSession, memory: &Mutex<Option<
     // different verified UUID follows normal account addition and activation.
     let saved = save_account_locked(session, !existing || store.active_id.is_none(), true)?;
     let active = read_account_store_checked()?.active_id;
-    let selected = if active.as_deref() == Some(saved.uuid.as_str()) { saved }
+    let selected = if active.as_deref() == Some(saved.uuid.as_str()) {
+        ACCOUNT_GENERATION.fetch_add(1, Ordering::Release);
+        saved
+    }
     else { account_credentials::load(&account_credentials::Keyring, active.as_deref().ok_or("No active account is selected.")?)?
         .ok_or("The account reconnected, but the selected account could not be loaded.")? };
     *memory.lock().map_err(|_| "Unable to activate the saved account.")? = Some(selected.clone());
@@ -1156,7 +1175,7 @@ async fn list_minecraft_accounts() -> Result<MinecraftAccountList, String> {
     tauri::async_runtime::spawn_blocking(|| {
         let mut store = ensure_account_store()?;
         for account in &mut store.accounts {
-            account.reconnect_required = load_account_session(&account.id).is_some_and(|session| microsoft_auth::reconnect_required(&session));
+            account.reconnect_required = load_account_session(&account.id).is_none_or(|session| microsoft_auth::reconnect_required(&session));
         }
         Ok(MinecraftAccountList {
             active_id: store.active_id,
@@ -1186,6 +1205,7 @@ async fn sign_out_minecraft(
         account_credentials::remove(&account_credentials::Keyring, &active_id)
             .map_err(|error| format!("The system credential store could not remove the saved account: {error}"))?;
         store.legacy_imported = true;
+        ACCOUNT_GENERATION.fetch_add(1, Ordering::Release);
         store.accounts.retain(|account| account.id != active_id);
         store.active_id = store.accounts.first().map(|account| account.id.clone());
         write_account_store(&store)?;
@@ -1242,6 +1262,51 @@ async fn launch_session(session: &MinecraftSession) -> Result<MinecraftSession, 
     microsoft_auth::launch(&current).await
 }
 
+fn spawn_for_selected_account<T>(
+    generation: usize,
+    session: &MinecraftSession,
+    selected: Option<&str>,
+    current: Option<&MinecraftSession>,
+    spawn: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    if generation != account_generation()
+        || !selected.is_some_and(|id| microsoft_auth::same_uuid(id, &session.uuid))
+        || !current.is_some_and(|value| {
+            value.credential_revision == session.credential_revision
+                && value.access_token == session.access_token
+                && microsoft_auth::same_uuid(&value.uuid, &session.uuid)
+        })
+    {
+        return Err("Your Minecraft account changed while preparing the game. Press Play again to use the selected account.".into());
+    }
+    spawn()
+}
+
+#[test]
+fn launch_rechecks_the_account_at_spawn() {
+    let session: MinecraftSession = serde_json::from_value(serde_json::json!({
+        "username": "Fixture", "uuid": "00112233445566778899aabbccddeeff", "client_id": microsoft_auth::DELIGHT_CLIENT_ID,
+        "access_token": "test-access", "refresh_token": "test-refresh", "credential_revision": "first"
+    })).unwrap();
+    let generation = account_generation();
+    let mut reconnected = session.clone();
+    reconnected.credential_revision = Some("second".into());
+    let a = Some(session.uuid.as_str());
+    let b = Some("22222222222222222222222222222222");
+    let mut starts = 0;
+    for (now, selected, current) in [
+        (generation, b, Some(&session)),
+        (generation, None, None),
+        (generation, a, Some(&reconnected)),
+        (generation + 1, a, Some(&session)),
+    ] {
+        assert!(spawn_for_selected_account(now, &session, selected, current, || { starts += 1; Ok(()) }).is_err());
+    }
+    assert_eq!(starts, 0);
+    spawn_for_selected_account(generation, &session, a, Some(&session), || { starts += 1; Ok(()) }).unwrap();
+    assert_eq!(starts, 1);
+}
+
 #[tauri::command]
 async fn switch_minecraft_account(
     state: tauri::State<'_, LauncherState>,
@@ -1256,8 +1321,10 @@ async fn switch_minecraft_account(
         if !store.accounts.iter().any(|account| account.id == account_id) { return Err("This saved account was removed.".into()); }
         let current = account_credentials::load(&account_credentials::Keyring, &account_id)?.ok_or("This saved account is unavailable.")?;
         if current.credential_revision != session.credential_revision { return Err("This account changed. Try switching again.".into()); }
+        let changed = store.active_id.as_deref() != Some(account_id.as_str());
         store.active_id = Some(account_id);
         write_account_store(&store)?;
+        if changed { ACCOUNT_GENERATION.fetch_add(1, Ordering::Release); }
         *state.session.lock().map_err(|_| "Unable to switch the Minecraft account.")? = Some(session.clone());
     }
     Ok(serde_json::json!({ "id": session.uuid, "name": session.username }))
@@ -1269,12 +1336,13 @@ async fn get_saved_minecraft_profile(
 ) -> Result<Option<serde_json::Value>, String> {
     let session_store = state.session.clone();
     let profile = tauri::async_runtime::spawn_blocking(move || {
+        let generation = account_generation();
         let session = session_store
             .lock()
             .ok()
             .and_then(|session| session.clone())
             .or_else(saved_session)?;
-        Some(serde_json::json!({ "id": session.uuid, "name": session.username }))
+        Some(serde_json::json!({ "id": session.uuid, "name": session.username, "accountGeneration": generation }))
     })
     .await
     .map_err(|error| format!("The saved-account reader stopped unexpectedly: {error}"))?;
@@ -2233,8 +2301,23 @@ fn existing_content_folder(config: &InstanceConfig, category: &str, for_sharing:
     }
 }
 
+const FABRIC_API_RECEIPT: &str = "fabric-api-bloom.jar.sha512.json";
+
+fn is_fabric_api_receipt(file_name: &str) -> bool {
+    let lower = file_name.to_ascii_lowercase();
+    matches!(lower.trim_end_matches(".disabled"), FABRIC_API_RECEIPT | "fabric-api-bloom.jar.sha512.json.part")
+}
+
+fn protect_fabric_api_receipt(category: &str, file_name: &str) -> Result<(), String> {
+    if category == "mods" && is_fabric_api_receipt(file_name) {
+        return Err("This is a launcher verification record. Refresh the Mods list.".into());
+    }
+    Ok(())
+}
+
 fn is_content_metadata(category: &str, file_name: &str) -> bool {
-    file_name.starts_with('.') || file_name.ends_with(".bloom-part")
+    (category == "mods" && is_fabric_api_receipt(file_name))
+        || file_name.starts_with('.') || file_name.ends_with(".bloom-part")
         || (category == "shaderpacks" && file_name.to_ascii_lowercase().ends_with(".zip.txt"))
 }
 
@@ -2296,7 +2379,8 @@ async fn get_cached_instance_content(
         Ok(cache::read_json::<CachedInstanceContent>(INSTANCE_CONTENT_CACHE, &key, None)
             .filter(|snapshot| snapshot.directory == config.directory)
             .map(|snapshot| {
-                let mut items: Vec<_> = snapshot.files.into_values().map(|file| file.item).collect();
+                let mut items: Vec<_> = snapshot.files.into_values().map(|file| file.item)
+                    .filter(|item| !is_content_metadata(&category, &item.file_name)).collect();
                 sort_instance_content(&mut items);
                 items
             }))
@@ -2500,6 +2584,7 @@ fn toggle_local_file(
     file_name: &str,
     enabled: bool,
 ) -> Result<(), String> {
+    protect_fabric_api_receipt(category, file_name)?;
     let _edit = workspace_install::updates::edit_lease(&config.id)?;
     let folder = content_folder(config, category)?;
     let source = folder.join(&file_name);
@@ -2536,6 +2621,7 @@ fn delete_instance_content(
     category: String,
     file_name: String,
 ) -> Result<(), String> {
+    protect_fabric_api_receipt(&category, &file_name)?;
     let _activity = reserve_mod_edit(&state)?;
     let _edit = workspace_install::updates::edit_lease(&instance_id)?;
     if std::path::Path::new(&file_name)
@@ -2641,6 +2727,7 @@ fn content_import_details(category: &str) -> Result<(&'static str, &'static str)
 }
 
 fn import_instance_content_files_blocking(
+    app: &tauri::AppHandle,
     instance_id: String,
     category: String,
     paths: Vec<String>,
@@ -2695,18 +2782,11 @@ fn import_instance_content_files_blocking(
             .ok_or_else(|| format!("A dropped {item_label} has an invalid filename."))?
             .to_string();
         let destination = target_folder.join(&name);
-        if source.canonicalize().ok() != destination.canonicalize().ok() {
-            let temporary = target_folder.join(format!(".{name}.bloom-import"));
-            std::fs::copy(&source, &temporary)
-                .map_err(|error| format!("Could not import {name}: {error}"))?;
-            if destination.exists() {
-                std::fs::remove_file(&destination)
-                    .map_err(|error| format!("Could not replace {name}: {error}"))?;
-            }
-            std::fs::rename(&temporary, &destination)
-                .map_err(|error| format!("Could not finish importing {name}: {error}"))?;
+        if source.canonicalize().ok() == destination.canonicalize().ok() { continue; }
+        let expected = content_transfer::hash(&source)?;
+        if file_choice::local_pack(app, &config, &category, &source, &name, &expected)? == file_choice::Publication::Installed {
+            imported.push(name);
         }
-        imported.push(name);
     }
     Ok(imported)
 }
@@ -2766,6 +2846,7 @@ async fn run_mod_edit<T: Send + 'static>(
 
 #[tauri::command]
 async fn import_instance_mod_files(
+    app: tauri::AppHandle,
     state: tauri::State<'_, LauncherState>,
     instance_id: String,
     paths: Vec<String>,
@@ -2779,11 +2860,12 @@ async fn import_instance_mod_files(
             pack_compatibility::dependencies::catalog::replace_local(&config, path.into())
         }).await;
     }
-    import_instance_content_files(state, instance_id, "mods".into(), paths).await
+    import_instance_content_files(app, state, instance_id, "mods".into(), paths).await
 }
 
 #[tauri::command]
 async fn import_instance_content_files(
+    app: tauri::AppHandle,
     state: tauri::State<'_, LauncherState>,
     instance_id: String,
     category: String,
@@ -2798,13 +2880,13 @@ async fn import_instance_content_files(
             if !config.loader.eq_ignore_ascii_case("fabric") {
                 return Err("Drag-and-drop mod installation currently supports Fabric instances only.".into());
             }
-            pack_compatibility::dependencies::catalog::install_local(
-                &config, paths.into_iter().map(std::path::PathBuf::from).collect(), None,
+            pack_compatibility::dependencies::catalog::install_batch(
+                &app, &config, paths.into_iter().map(std::path::PathBuf::from).collect(),
             )
         }).await;
     }
     tauri::async_runtime::spawn_blocking(move || {
-        import_instance_content_files_blocking(instance_id, category, paths)
+        import_instance_content_files_blocking(&app, instance_id, category, paths)
     })
     .await
     .map_err(|error| format!("The content importer stopped unexpectedly: {error}"))?
@@ -3085,7 +3167,16 @@ fn catalog_override(path: &std::path::Path, directory: bool) -> Result<bool, Str
 fn process_pack_overrides(
     pack: &featured_packs::Archive,
     destination: Option<&std::path::Path>,
+    remaining: u64,
+) -> Result<u64, String> {
+    apply_pack_overrides(pack, destination, remaining, None)
+}
+
+fn apply_pack_overrides(
+    pack: &featured_packs::Archive,
+    destination: Option<&std::path::Path>,
     mut remaining: u64,
+    mut review: Option<&mut pack_file_choice::Review<'_>>,
 ) -> Result<u64, String> {
     use std::io::{copy, Read};
     let mut archive = pack.open()?;
@@ -3121,15 +3212,25 @@ fn process_pack_overrides(
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
             }
-            // A client override can replace another config override, never a download.
-            let mut output = if extracted.insert(target.clone()) {
-                std::fs::File::create_new(&target)
-            } else {
+            // Preserve normal client-overrides precedence. A verified download,
+            // including one kept in a prior review, is never silently truncated.
+            let prior_override = extracted.contains(&target);
+            let collision = !prior_override && review.is_some() && file_choice::regular(&target, false)?;
+            let temporary = collision.then(|| pack_file_choice::scratch(destination));
+            let mut output = if prior_override {
                 std::fs::File::create(&target)
+            } else {
+                std::fs::File::create_new(temporary.as_ref().unwrap_or(&target))
             }.map_err(|error| format!("Could not create modpack override: {error}"))?;
             let written = copy(&mut entry.by_ref().take(expected), &mut output).map_err(|error| error.to_string())?;
             if written != expected || entry.read(&mut [0]).map_err(|e| e.to_string())? != 0 {
                 return Err("A modpack override differs from its declared size.".into());
+            }
+            drop(output);
+            if let (Some(temp), Some(reviewer)) = (temporary, review.as_deref_mut()) {
+                reviewer.same_path(destination, &target, &temp, "Pack override")?;
+            } else {
+                extracted.insert(target);
             }
         }
     }
@@ -3444,15 +3545,14 @@ fn import_pack_with_source(
         config.custom_resolution = old.custom_resolution;
         config.icon = old.icon.clone();
     }
+    let reviewable = config.featured_pack.is_none() && subscription.is_none();
     let mut files = Vec::new();
-    let mut paths = std::collections::HashSet::new();
+    let mut paths = std::collections::HashMap::<String, (std::path::PathBuf, String, Option<u64>)>::new();
     let mut declared = 0u64;
     for file in index["files"].as_array().ok_or("Missing modpack files list.")? {
         if file["env"]["client"] == "unsupported" { continue; }
         let relative = safe_pack_path(file["path"].as_str().ok_or("A pack file is missing its path.")?)?;
-        if relative.as_os_str().is_empty() || !paths.insert(relative.to_string_lossy().to_lowercase()) {
-            return Err("The modpack contains a duplicate or empty download path.".into());
-        }
+        if relative.as_os_str().is_empty() { return Err("The modpack contains an empty path.".into()); }
         let url = file["downloads"].as_array().filter(|urls| urls.len() <= 16)
             .and_then(|urls| urls.iter().filter_map(|url| url.as_str())
                 .find(|url| url.len() <= 2048 && allowed_pack_download(url)))
@@ -3468,9 +3568,21 @@ fn import_pack_with_source(
             }
             _ => return Err("A pack file must include a SHA-512 checksum and a valid size.".into()),
         };
+        let key = relative.to_string_lossy().to_lowercase();
+        let identity = (relative.clone(), digest.to_ascii_lowercase(), size);
+        let duplicate = if let Some(first) = paths.get(&key) {
+            if !reviewable || relative != first.0 {
+                return Err("The modpack contains an ambiguous download path.".into());
+            }
+            if first == &identity { continue; }
+            true
+        } else {
+            paths.insert(key, identity);
+            false
+        };
         declared += size.unwrap_or(0);
         if declared > PACK_OUTPUT_LIMIT { return Err("The modpack exceeds the download limit.".into()); }
-        files.push((url.to_string(), relative, digest.to_string(), size));
+        files.push((url.to_string(), relative, digest.to_string(), size, duplicate));
     }
     let override_bytes = PACK_OUTPUT_LIMIT - process_pack_overrides(&pack, None, PACK_OUTPUT_LIMIT)?;
     let download_budget = PACK_OUTPUT_LIMIT - override_bytes;
@@ -3518,16 +3630,26 @@ fn import_pack_with_source(
                     return Err("Free more disk space before importing the modpack.".into());
                 }
                 let mut remaining = output_limit - override_bytes;
-                for (index, (url, path, hash, size)) in files.iter().enumerate() {
+                let mut choose = |question| file_choice::ask(&app_for_task, &cancel, question);
+                let mut reviewer = pack_file_choice::Review { instance: &config.name, cancel: &cancel, ask: &mut choose };
+                for (index, (url, path, hash, size, duplicate)) in files.iter().enumerate() {
                     if cancel.load(Ordering::SeqCst) { return Err("__cancelled__".into()); }
                     let maximum = remaining.min(PACK_FILE_LIMIT);
-                    let written = download_verified_pack_file(&client, url, &staging.join(path), hash, *size, maximum, Some(&cancel))?;
+                    let target = staging.join(path);
+                    let temporary = duplicate.then(|| pack_file_choice::scratch(&staging));
+                    let written = download_verified_pack_file(&client, url, temporary.as_ref().unwrap_or(&target), hash, *size, maximum, Some(&cancel))?;
+                    if let Some(temp) = temporary { reviewer.same_path(&staging, &target, &temp, "Second download")?; }
                     remaining -= written;
                     emit_launch(&app_for_task, &id_for_task, "installing",
                         2 + (56 * (index + 1) / files.len()) as u8, "Downloading modpack files");
                 }
                 emit_launch(&app_for_task, &id_for_task, "installing", 60, "Applying modpack overrides");
-                process_pack_overrides(&pack, Some(&staging), remaining + override_bytes)?;
+                apply_pack_overrides(&pack, Some(&staging), remaining + override_bytes, reviewable.then_some(&mut reviewer))?;
+                if reviewable {
+                    let renderer = cosmetics::live() && cosmetics::supported(&config)
+                        && !workspace_install::uses_published_files(&config);
+                    reviewer.mods(&staging, renderer)?;
+                }
                 for entry in std::fs::read_dir(&staging).map_err(|error| error.to_string())? {
                     if cancel.load(Ordering::SeqCst) { return Err("__cancelled__".into()); }
                     let entry = entry.map_err(|error| error.to_string())?;
@@ -3537,7 +3659,6 @@ fn import_pack_with_source(
             })();
             let _ = std::fs::remove_dir_all(staging);
             staged?;
-            if pending.is_none() && subscription.is_none() { instance_ownership::publish(&data_root, &games, &config)?; }
             emit_launch(&app_for_task, &id_for_task, "installing", 61, "Verifying modpack files");
             let issue = if let Some(release) = &config.featured_pack {
                 release.verify_install(&game_directory)?;
@@ -3572,10 +3693,12 @@ fn import_pack_with_source(
                 if cancel.load(Ordering::SeqCst) { return Err("__cancelled__".into()); }
                 config.directory = destination.to_string_lossy().into_owned();
                 stage.commit(&config)?;
+            } else {
+                // Keep the new folder private until dependency and game setup have succeeded.
+                if cancel.load(Ordering::SeqCst) { return Err("__cancelled__".into()); }
+                instance_ownership::publish(&data_root, &games, &config)?;
             }
             if let Some(sub)=subscription {
-                if cancel.load(Ordering::SeqCst) { return Err("__cancelled__".into()); }
-                instance_ownership::publish(&data_root,&games,&config)?;
                 if sub.finish(&id_for_task).is_err() { return Ok(Some("Installed, but could not save the GitHub subscription.".into())); }
             }
             Ok(issue)
@@ -3601,14 +3724,20 @@ fn import_pack_with_source(
                 &id_for_task,
                 "cancelled",
                 0,
-                "Import cancelled",
+                if instances_folder.join(format!("{id_for_task}.json")).is_file() {
+                    "Modpack saved. Setup cancelled."
+                } else { "Import cancelled" },
             ),
             Err(error) => emit_launch(
                 &app_for_task,
                 &id_for_task,
                 "error",
                 0,
-                format!("Modpack import failed: {error}"),
+                if instances_folder.join(format!("{id_for_task}.json")).is_file() {
+                    format!("Modpack saved. Finish setup with Play: {error}")
+                } else {
+                    format!("Modpack import failed: {error}")
+                },
             ),
         }
     });
@@ -3738,7 +3867,7 @@ fn managed_fabric_api_paths(
     let mods = std::path::PathBuf::from(&config.directory).join("mods");
     (
         mods.join("fabric-api-bloom.jar"),
-        mods.join("fabric-api-bloom.jar.sha512.json"),
+        mods.join(FABRIC_API_RECEIPT),
     )
 }
 
@@ -3768,6 +3897,19 @@ fn managed_fabric_api_verified(config: &InstanceConfig) -> bool {
     {
         return false;
     }
+    // v1.4.7 exposed this record as a mod toggle. If the player already
+    // toggled it, the original receipt can still verify the same JAR offline.
+    let receipt_path = match std::fs::symlink_metadata(&receipt_path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            receipt_path.with_file_name(format!("{FABRIC_API_RECEIPT}.disabled"))
+        }
+        _ => receipt_path,
+    };
+    if !std::fs::symlink_metadata(&receipt_path).is_ok_and(|meta| {
+        meta.is_file() && !instance_actions::linked(&meta) && meta.len() <= 4096
+    }) {
+        return false;
+    }
     let Some(receipt) = std::fs::read(&receipt_path)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<ManagedFabricApiReceipt>(&bytes).ok())
@@ -3779,33 +3921,10 @@ fn managed_fabric_api_verified(config: &InstanceConfig) -> bool {
         && sha512_file(&jar).is_ok_and(|actual| actual.eq_ignore_ascii_case(&receipt.sha512))
 }
 
-fn discard_unverified_managed_fabric_api(config: &InstanceConfig) -> Result<(), String> {
-    if managed_fabric_api_verified(config) {
-        return Ok(());
-    }
-    let (jar, receipt) = managed_fabric_api_paths(config);
-    for path in [jar, receipt] {
-        match std::fs::remove_file(&path) {
-            Ok(()) => (),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
-            Err(error) => {
-                return Err(format!(
-                    "An unverified managed Fabric API file could not be removed: {error}"
-                ))
-            }
-        }
-    }
-    Ok(())
-}
-
-fn install_fabric_api(config: &InstanceConfig) -> Result<(), String> {
-    let mods = std::path::PathBuf::from(&config.directory).join("mods");
-    std::fs::create_dir_all(&mods).map_err(|error| error.to_string())?;
-    let (destination, receipt_path) = managed_fabric_api_paths(config);
-    if managed_fabric_api_verified(config) {
-        return Ok(());
-    }
-    discard_unverified_managed_fabric_api(config)?;
+fn download_fabric_api(
+    config: &InstanceConfig,
+    destination: &std::path::Path,
+) -> Result<ManagedFabricApiReceipt, String> {
     let client = reqwest::blocking::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(15))
         .timeout(std::time::Duration::from_secs(30))
@@ -3874,69 +3993,78 @@ fn install_fabric_api(config: &InstanceConfig) -> Result<(), String> {
     download_verified_pack_file(
         &download_client,
         &file.url,
-        &destination,
+        destination,
         digest,
         Some(file.size),
         FABRIC_API_JAR_LIMIT,
         None,
     )
     .map_err(|error| format!("Fabric API download failed: {error}"))?;
-    let receipt = ManagedFabricApiReceipt {
+    Ok(ManagedFabricApiReceipt {
         version: 1,
         sha512: digest.to_ascii_lowercase(),
-    };
-    let temporary_receipt = receipt_path.with_extension("json.part");
-    let save_receipt = (|| -> Result<(), String> {
-        std::fs::write(
-            &temporary_receipt,
-            serde_json::to_vec(&receipt).map_err(|error| error.to_string())?,
-        )
-        .map_err(|error| error.to_string())?;
-        std::fs::rename(&temporary_receipt, &receipt_path).map_err(|error| error.to_string())
-    })();
-    if let Err(error) = save_receipt {
-        let _ = std::fs::remove_file(&temporary_receipt);
-        let _ = std::fs::remove_file(&destination);
-        return Err(format!("Fabric API verification could not be recorded: {error}"));
-    }
-    Ok(())
+    })
 }
 
-fn instance_has_fabric_api(config: &InstanceConfig) -> bool {
-    let Ok(entries) = std::fs::read_dir(std::path::PathBuf::from(&config.directory).join("mods"))
-    else {
-        return false;
-    };
+// Respect both an existing provider and a deliberate opt-out. Never count
+// the managed active JAR itself here: its integrity check is separate.
+fn has_other_fabric_api_choice(mods: &std::path::Path) -> bool {
+    use std::io::Read;
+    let Ok(entries) = std::fs::read_dir(mods) else { return false };
     entries.flatten().any(|entry| {
         let path = entry.path();
-        if path.extension().and_then(|value| value.to_str()) != Some("jar") {
-            return false;
-        }
-        let Ok(file) = std::fs::File::open(path) else {
-            return false;
-        };
-        let Ok(mut archive) = zip::ZipArchive::new(file) else {
-            return false;
-        };
-        let Ok(mut metadata) = archive.by_name("fabric.mod.json") else {
-            return false;
-        };
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return false };
+        if name == "fabric-api-bloom.jar" || (cfg!(windows) && name.eq_ignore_ascii_case("fabric-api-bloom.jar")) { return false; }
+        if name.eq_ignore_ascii_case("fabric-api-bloom.jar.disabled") { return true; }
+        if !name.ends_with(".jar") && !name.ends_with(".jar.disabled") { return false; }
+        let Ok(file) = std::fs::File::open(path) else { return false };
+        let Ok(mut archive) = zip::ZipArchive::new(file) else { return false };
+        let Ok(metadata) = archive.by_name("fabric.mod.json") else { return false };
         let mut text = String::new();
-        std::io::Read::read_to_string(&mut metadata, &mut text).is_ok()
+        metadata.take(4 * 1024 * 1024).read_to_string(&mut text).is_ok()
             && serde_json::from_str::<serde_json::Value>(&text)
-                .ok()
-                .and_then(|value| value["id"].as_str().map(|id| id == "fabric-api"))
-                .unwrap_or(false)
+                .is_ok_and(|value| value["id"] == "fabric-api")
     })
 }
 
 fn ensure_fabric_api(config: &InstanceConfig) -> Result<(), String> {
-    discard_unverified_managed_fabric_api(config)?;
-    if instance_has_fabric_api(config) {
-        Ok(())
-    } else {
-        install_fabric_api(config)
+    ensure_fabric_api_with(config, |target| download_fabric_api(config, target))
+}
+
+fn ensure_fabric_api_with(
+    config: &InstanceConfig,
+    download: impl FnOnce(&std::path::Path) -> Result<ManagedFabricApiReceipt, String>,
+) -> Result<(), String> {
+    use std::fs;
+    if managed_fabric_api_verified(config) { return Ok(()); }
+    let (jar, receipt) = managed_fabric_api_paths(config);
+    let mods = jar.parent().ok_or("Missing mods directory.")?;
+    fs::create_dir_all(mods).map_err(|e| e.to_string())?;
+    let preserve_previous = || -> Result<(), String> {
+        match fs::symlink_metadata(&jar) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.to_string()),
+            Ok(meta) if !meta.is_file() || instance_actions::linked(&meta) => {
+                return Err("The managed Fabric API path is occupied. No files were replaced.".into());
+            }
+            _ => {}
+        }
+        let backup = mods.join(format!(".fabric-api-bloom-{}.bak", uuid::Uuid::new_v4()));
+        fs::rename(&jar, backup).map_err(|e| format!("Could not preserve the previous Fabric API: {e}"))
+    };
+    if has_other_fabric_api_choice(mods) {
+        // Do not leave a second, unverified copy in the active mod set.
+        return preserve_previous();
     }
+    // A failed lookup, download or checksum leaves the original JAR intact.
+    // The caller propagates errors, so unverified bytes cannot start the game.
+    let stage = mods.join(format!(".fabric-api-{}", uuid::Uuid::new_v4()));
+    let _cleanup = workspace_install::Pending::create(stage.clone())?;
+    let staged = stage.join("verified.download");
+    let verified = download(&staged)?;
+    instance_ownership::replace_json(&receipt, &verified)?;
+    preserve_previous()?;
+    fs::rename(&staged, &jar).map_err(|e| format!("Could not install the verified Fabric API: {e}"))
 }
 
 fn execute_download_plan(
@@ -4274,7 +4402,7 @@ fn perform_modrinth_content_install(
     app: &tauri::AppHandle,
     task: &content_downloads::ContentDownload,
     cancel: &AtomicBool,
-) -> Result<String, String> {
+) -> Result<Option<String>, String> {
     let config = load_instance(&task.instance_id)?;
     let (_, content_label, destination_folder) = catalog_category(&task.category)?;
     if task.category == "mods" && !config.loader.eq_ignore_ascii_case("fabric") {
@@ -4311,7 +4439,6 @@ fn perform_modrinth_content_install(
     let _cleanup = workspace_install::Pending::create(staging.clone())?;
     let staged = staging.join(&file.filename);
     let target = destination.join(&file.filename);
-    if target.try_exists().map_err(|e| e.to_string())? { return Err("A pack with this filename is already installed.".into()); }
     let downloads = mc_launcher_core::net::download::DownloadPlan {
         tasks: vec![mc_launcher_core::net::download::DownloadTask {
             url: file.url.clone(),
@@ -4335,9 +4462,11 @@ fn perform_modrinth_content_install(
         !content_transfer::hash(&staged)?.eq_ignore_ascii_case(digest) {
         return Err("The pack does not match the reviewed file.".into());
     }
-    // Both paths are on the same volume. Linking publishes only to a previously unused name.
-    std::fs::hard_link(staged, target).map_err(|e| format!("Could not install the pack without replacing an existing file: {e}"))?;
-    Ok(title)
+    if cancel.load(Ordering::SeqCst) { return Err("__cancelled__".into()); }
+    match file_choice::publish_pack(&config, &task.category, &staged, &target, digest, &mut |q| file_choice::ask(app, cancel, q))? {
+        file_choice::Publication::Installed => Ok(Some(title)),
+        file_choice::Publication::Kept => Ok(None),
+    }
 }
 
 #[tauri::command]
@@ -4450,7 +4579,8 @@ fn start_content_worker(app: tauri::AppHandle, state: &LauncherState) {
         content_downloads::publish(&app, &snapshot);
         let result = perform_modrinth_content_install(&app, &task, &cancel);
         let (state_name, message) = match result {
-            Ok(title) => ("installed", format!("Installed {title}")),
+            Ok(Some(title)) => ("installed", format!("Installed {title}")),
+            Ok(None) => ("kept", "Kept current file".to_owned()),
             Err(error) if error == "__cancelled__" || cancel.load(Ordering::SeqCst) => ("cancelled", format!("{} installation cancelled", task.title)),
             Err(error) => ("error", error),
         };
@@ -4458,6 +4588,8 @@ fn start_content_worker(app: tauri::AppHandle, state: &LauncherState) {
         let snapshot = {
             let mut queue = match install_queue.lock() { Ok(queue) => queue, Err(_) => break };
             queue.finish(&task.id, state_name, message);
+            // Keep current completes this queue item without reporting a new install or failure.
+            if state_name == "kept" { let _ = queue.dismiss(&task.id); }
             // Clear only this task's token while holding the queue lock. A cancellation
             // cannot leak into the next item or discard the remaining queue.
             cancel.store(false, Ordering::SeqCst);
@@ -4688,8 +4820,7 @@ fn install_instance_files_internal(
     );
     let vanilla = mc_launcher_core::install::client::fetch_vanilla_version(&config.version)
         .map_err(|error| error.to_string())?;
-    mc_launcher_core::install::client::write_version_json(minecraft_dir, &vanilla)
-        .map_err(|error| error.to_string())?;
+    launch_cache::write_shared_profile(minecraft_dir, &vanilla)?;
     let base_plan =
         mc_launcher_core::install::vanilla::plan_vanilla_downloads(&vanilla, minecraft_dir)
             .map_err(|error| error.to_string())?;
@@ -4751,8 +4882,7 @@ fn install_instance_files_internal(
             .id
             .clone()
             .ok_or("Fabric did not return a launch profile ID.")?;
-        mc_launcher_core::install::loader::write_loader_profile(minecraft_dir, &profile)
-            .map_err(|error| error.to_string())?;
+        launch_cache::write_shared_profile(minecraft_dir, &profile)?;
         let launcher = mc_launcher_core::launcher::Launcher::new(minecraft_dir);
         let merged = launcher
             .load_version(&version_id)
@@ -4791,7 +4921,7 @@ fn install_instance_files_internal(
         extract_natives_cached(&vanilla.libraries, minecraft_dir, &version_id, repair)
         .map_err(|error| error.to_string())?;
     }
-    cosmetics::reconcile(config)?;
+    cosmetics::reconcile_for_task(app, config, cancel)?;
     prepared_paths.push(minecraft_dir.join("versions").join(&config.version).join(format!("{}.json", config.version)));
     prepared_paths.push(minecraft_dir.join("versions").join(&version_id).join(format!("{version_id}.json")));
     let natives = mc_launcher_core::install::natives::natives_directory(minecraft_dir, &version_id);
@@ -4811,7 +4941,7 @@ fn prepare_instance_files(app: &tauri::AppHandle, instance_id: &str, config: &In
     if launch_cache::reusable(config) {
         if let Some(receipt) = cache::read_json::<launch_cache::Receipt>("launch-installations", &launch_cache::key(config, root), None) {
             if receipt.valid() {
-                cosmetics::reconcile(config)?;
+                cosmetics::reconcile_for_task(app, config, cancel)?;
                 emit_launch(app, instance_id, "installing", end, "Using verified Minecraft installation");
                 return Ok(receipt.version_id);
             }
@@ -4922,6 +5052,7 @@ async fn launch_checked(
     permit:Option<developer_api::actions::Permit>,
 ) -> Result<(), String> {
     let launch_started = std::time::Instant::now();
+    let launch_generation = account_generation();
     if !matches!(download_workers, 1 | 3 | 5) {
         return Err("Download workers must be 1, 3, or 5.".into());
     }
@@ -4992,14 +5123,15 @@ async fn launch_checked(
             let to_save = session.clone();
             tauri::async_runtime::spawn_blocking(move || save_account_session(&to_save, false)).await.map_err(|_| "Secure account storage stopped unexpectedly.")??;
         }
-        {
+        let session = {
             let _lock = ACCOUNT_STORAGE_LOCK.lock().map_err(|_| "Secure account storage is unavailable.")?;
             let selected = read_account_store_checked()?.active_id;
             if selected.as_deref() != Some(session.uuid.as_str()) { return Err("The selected account changed during launch. Start the game again with your selected account.".into()); }
             let current = account_credentials::load(&account_credentials::Keyring, &session.uuid)?.ok_or("The account was removed during launch.")?;
             if current.access_token != session.access_token { return Err("The account reconnected during launch. Start the game again.".into()); }
-            *session_store.lock().map_err(|_| "Unable to update the active account.")? = Some(current);
-        }
+            *session_store.lock().map_err(|_| "Unable to update the active account.")? = Some(current.clone());
+            current
+        };
         let auth_ms = auth_started.elapsed().as_millis();
         let cosmetics_started = std::time::Instant::now();
         let cosmetic_session = session.clone();
@@ -5187,9 +5319,7 @@ async fn launch_checked(
             let mut portal_tracker = quick_play.then(|| portal::JoinTracker::new(&config.directory));
             if let Some(tracker) = &portal_tracker { tracker.append_args(&mut args); }
             args.insert(main_index, format!("-Xmx{}M", config.memory));
-            for argument in config.jvm_arguments.split_whitespace().rev() {
-                args.insert(main_index, argument.to_string());
-            }
+            args.splice(main_index..main_index, parse_jvm_arguments(&config.jvm_arguments));
             if let Some(path) = cosmetics::animation_path(&config)? {
                 let property = "-Dfabric.addMods=";
                 if let Some(existing) = args.iter_mut().rev().find(|arg| arg.starts_with(property)) {
@@ -5218,9 +5348,16 @@ async fn launch_checked(
             });
             cosmetics::attach_session(&mut process, &config, &session, &cosmetic_token);
             emit_game_log(&app, &instance_id, "launcher", format!("Launch timing: Java selection and command {} ms", java_started.elapsed().as_millis()));
-            let mut child = process
-                .spawn()
-                .map_err(|error| format!("Minecraft could not start: {error}"))?;
+            // File and Java preparation can outlive authentication. Serialize
+            // the final identity check and process creation with account writes.
+            let mut child = {
+                let _lock = ACCOUNT_STORAGE_LOCK.lock().map_err(|_| "Secure account storage is unavailable.")?;
+                let selected = read_account_store_checked()?.active_id;
+                let current = account_credentials::load(&account_credentials::Keyring, &session.uuid)?;
+                spawn_for_selected_account(launch_generation, &session, selected.as_deref(), current.as_ref(), || {
+                    process.spawn().map_err(|error| format!("Minecraft could not start: {error}"))
+                })?
+            };
             if let Some(identity) = &child_identity {
                 if let Err(error) = identity.record_child(child.id()) {
                     // The pre-spawn marker remains valid if the launcher stops here.
@@ -5439,6 +5576,7 @@ pub fn run() {
         .setup(|app| {
             // Keep the launcher on its bundled entry page. Explicit external actions use the opener.
             let main = tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                .on_web_resource_request(client_mode::resource)
                 .on_navigation(|url| {
                     let bundled = matches!((url.scheme(), url.host_str()),
                         ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost")))
@@ -5494,6 +5632,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(social::partner::restrict_commands(tauri::generate_handler![
+            client_mode::client_mode_ready, client_mode::client_mode_install, client_mode::client_mode_control,
             automations::automation,
             automations::bridge::automation_signal,
             developer_api::developer_api,
@@ -5531,6 +5670,8 @@ pub fn run() {
             cosmetics::get_cosmetics_preferences,
             cosmetics::set_cosmetics_preferences,
             cosmetics::reconcile_cosmetics,
+            file_choice::pending_file_choices,
+            file_choice::resolve_file_choice,
             search_modrinth_content,
             catalog_filters::get_catalog_filter_choices,
             get_modrinth_project_details,
@@ -6003,6 +6144,20 @@ mod live_content_tests {
     }
 
     #[test]
+    fn sidebar_cancel_targets_only_the_matching_launch_in_progress() {
+        let state = LauncherState::default();
+        state.game_running.store(true, Ordering::SeqCst);
+        state.content_install_active.store(true, Ordering::SeqCst);
+        super::cancel_matching_launch(&state, "old", Some("new"), "launching");
+        super::cancel_matching_launch(&state, "old", Some("old"), "running");
+        super::cancel_matching_launch(&state, "old", None, "installing");
+        assert!(!state.cancel_requested.load(Ordering::SeqCst));
+        super::cancel_matching_launch(&state, "new", Some("new"), "launching");
+        assert!(state.cancel_requested.load(Ordering::SeqCst));
+        assert!(!state.content_cancel_requested.load(Ordering::SeqCst));
+    }
+
+    #[test]
     fn cancelling_a_pack_download_does_not_cancel_minecraft() {
         let state = LauncherState::default();
         state.game_running.store(true, Ordering::SeqCst);
@@ -6012,4 +6167,128 @@ mod live_content_tests {
         assert!(!state.cancel_requested.load(Ordering::SeqCst));
         assert!(state.game_running.load(Ordering::SeqCst));
     }
+}
+
+// Group quoted values without passing JVM options through a shell. Keep
+// backslashes in Windows paths, except when escaping a double quote.
+fn parse_jvm_arguments(input: &str) -> Vec<String> {
+    let mut result = Vec::new();
+    let mut arg = String::new();
+    let mut quote = None;
+    let mut started = false;
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if quote.is_none() && ch.is_whitespace() {
+            if started {
+                result.push(std::mem::take(&mut arg));
+                started = false;
+            }
+            continue;
+        }
+        if ch == '\\' && quote != Some('\'') {
+            let mut count = 1;
+            while chars.peek() == Some(&'\\') {
+                chars.next();
+                count += 1;
+            }
+            if chars.peek() == Some(&'"') {
+                arg.extend(std::iter::repeat_n('\\', count / 2));
+                if count % 2 == 1 {
+                    chars.next();
+                    arg.push('"');
+                }
+            } else {
+                arg.extend(std::iter::repeat_n('\\', count));
+            }
+        } else if quote == Some(ch) {
+            quote = None;
+        } else if quote.is_none()
+            && (ch == '"' || (ch == '\'' && (!started || arg.ends_with('='))))
+        {
+            quote = Some(ch);
+        } else {
+            arg.push(ch);
+        }
+        started = true;
+    }
+    if quote.is_some() {
+        // Preserve the legacy interpretation for saved arguments containing a
+        // literal unmatched quote. Only change how balanced quotes are grouped.
+        return input.split_whitespace().map(str::to_owned).collect();
+    }
+    if started {
+        result.push(arg);
+    }
+    result
+}
+
+#[cfg(test)]
+#[test]
+fn audit_147_quoted_jvm_arguments() {
+    assert_eq!(
+        parse_jvm_arguments(r#"-Dcache="C:\My Files\cache" -Dempty="" -Dtext=\"one\""#),
+        [r"-Dcache=C:\My Files\cache", "-Dempty=", "-Dtext=\"one\""]
+    );
+    assert_eq!(
+        parse_jvm_arguments(r#""-Dpath=C:\Users\O'Brien\\" -Dmsg='a b' -Xms2G"#),
+        [r"-Dpath=C:\Users\O'Brien\", "-Dmsg=a b", "-Xms2G"]
+    );
+    assert_eq!(parse_jvm_arguments("-Dcache=\"literal -Xms2G"), ["-Dcache=\"literal", "-Xms2G"]);
+    assert!(parse_jvm_arguments("  \n").is_empty());
+}
+
+#[cfg(test)]
+#[test]
+fn audit_147_protects_only_fabric_api_receipts() {
+    use std::{fs, io::Write};
+    let game = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let mods = game.join("mods");
+    fs::create_dir_all(&mods).unwrap();
+    let c: InstanceConfig = serde_json::from_value(serde_json::json!({
+        "id":"sample","name":"Sample","version":"26.4","loader":"Fabric","loaderVersion":"0.20.1",
+        "directory":game,"java":"Automatic","memory":4096,"jvmArguments":"","mods":true,
+        "resourcePacks":true,"shaderPacks":true,"config":true,"customResolution":false,
+        "visible":true,"shortcut":false
+    })).unwrap();
+    for name in [FABRIC_API_RECEIPT, "FABRIC-API-BLOOM.JAR.SHA512.JSON.disabled"] {
+        assert!(is_content_metadata("mods", name));
+        assert!(toggle_local_file(&c, "mods", name, false).is_err());
+    }
+    for name in ["normal.jar", "normal.jar.disabled", "fabric-api-bloom.jar", "my.sha512.json"] {
+        assert!(!is_content_metadata("mods", name));
+        assert!(protect_fabric_api_receipt("mods", name).is_ok());
+    }
+    let (file, receipt) = managed_fabric_api_paths(&c);
+    let mut jar = zip::ZipWriter::new(fs::File::create(&file).unwrap());
+    jar.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default()).unwrap();
+    jar.write_all(br#"{"schemaVersion":1,"id":"fabric-api","name":"Fabric API","version":"1.0.0"}"#).unwrap();
+    drop(jar.finish().unwrap());
+    let original = fs::read(&file).unwrap();
+    let toggled = mods.join(format!("{FABRIC_API_RECEIPT}.disabled"));
+    instance_ownership::replace_json(&toggled, &ManagedFabricApiReceipt {
+        version: 1, sha512: sha512_file(&file).unwrap(),
+    }).unwrap();
+    ensure_fabric_api_with(&c, |_| panic!("prior receipt should work offline")).unwrap();
+    fs::remove_file(&toggled).unwrap();
+    let offline = ensure_fabric_api_with(&c, |_| Err("offline".into()));
+    assert_eq!(offline.unwrap_err(), "offline");
+    assert_eq!(fs::read(&file).unwrap(), original);
+    ensure_fabric_api_with(&c, |path| {
+        fs::write(path, b"replacement").unwrap();
+        Ok(ManagedFabricApiReceipt { version: 1, sha512: sha512_file(path).unwrap() })
+    }).unwrap();
+    assert!(managed_fabric_api_verified(&c));
+    assert!(fs::read_dir(&mods).unwrap().flatten().any(|entry|
+        entry.path().extension().is_some_and(|ext| ext == "bak")
+            && fs::read(entry.path()).unwrap() == original));
+    fs::rename(&file, mods.join("fabric-api-bloom.jar.disabled")).unwrap();
+    ensure_fabric_api_with(&c, |_| panic!("disabled API was replaced")).unwrap();
+    assert!(receipt.exists() && !file.exists());
+    fs::remove_file(mods.join("fabric-api-bloom.jar.disabled")).unwrap();
+    fs::write(&file, b"unverified").unwrap();
+    fs::write(mods.join("third-party.jar"), &original).unwrap();
+    ensure_fabric_api_with(&c, |_| panic!("existing API was duplicated")).unwrap();
+    assert!(!file.exists());
+    assert_eq!(fs::read(mods.join("third-party.jar")).unwrap(), original);
+    fs::remove_dir_all(game).unwrap();
 }

@@ -11,6 +11,7 @@ import { CloakThumbnail } from "./CloakThumbnail";
 import { rememberGalleryPosition } from "./gallery-position";
 import { SkinThumbnail } from "./SkinThumbnail";
 import "./locker.css";
+import { ClientLockerBar } from "./client/ClientLockerBar";
 import { CapeRedemption, type CosmeticUnlock } from "./CapeRedemption";
 import "./connected-toolbar.css";
 import { cloakEquipment, cloakLocker, cloakShop, wardrobe as wardrobePanel, modelPages } from "../services/locker-panels";
@@ -197,7 +198,7 @@ function EquippedLook({ accountId, motion, onSection }: { accountId: string; mot
   ] as const;
   return <div className="locker-content equipped-workspace">
     <div className="look-slots" aria-label="Equipment slots">{slots.map(([section, label, name, Icon, art]) =>
-      <button type="button" className="look-slot" key={section} onClick={() => onSection(section)}>
+      <button type="button" className="look-slot" key={section} data-slot={section} data-empty={!name || undefined} title={name ? label + " · " + name : label} onClick={() => onSection(section)}>
         <span className={`look-slot-art${art ? " filled cosmetic-preview-surface" : ""}`} aria-hidden="true">{art || <Icon size={22}/>}</span>
         <span className="look-slot-copy"><small>{label}</small><strong>{name ?? "None equipped"}</strong></span>
         <ChevronRight className="look-slot-arrow" size={14} aria-hidden="true"/>
@@ -217,6 +218,7 @@ function EquippedLook({ accountId, motion, onSection }: { accountId: string; mot
 }
 
 export function Locker(props: {
+  onBackToPlay?: () => void;
   section: LockerSection; onSection: (section: LockerSection) => void; profile: Profile | null; motion: boolean;
   partnerTarget?: PartnerDestination; onPartnerTarget: (value?: PartnerDestination) => void; onSignIn: () => void;
   onNotify: (message: string, kind?: "success" | "error") => void;
@@ -283,13 +285,13 @@ export function Locker(props: {
     props.onPartnerTarget(undefined);
     if (origin) onSection(origin);
   };
-  return <section className="locker-workspace desktop-locker">
-    <header className="look-heading">{section === "Partners" && props.partnerTarget
-      ? <button type="button" className="store-back" onClick={backFromPartner}><ChevronLeft size={16}/>{props.partnerTarget.from === "Shop" ? "Back to catalog" : props.partnerTarget.from === "Cloaks" ? "Back to cloaks" : "Back to partners"}</button>
-      : <h1>{section === "Partners" ? "Partner marketplace" : section}</h1>}
-      {section === "Partners" && profile && <span className="marketplace-recipient">Redeem for <b>{profile.name}</b></span>}
-      <CapeRedemption key={profile?.id || "guest"} accountId={profile?.id} onNotify={props.onNotify} onClaim={openLocker}
-      onCosmeticUnlock={onCosmeticUnlock ? item => void celebrateClaim(item) : undefined}/></header>
+  const redemption = <CapeRedemption key={profile?.id || "guest"} accountId={profile?.id} onNotify={props.onNotify} onClaim={openLocker}
+      onCosmeticUnlock={onCosmeticUnlock ? item => void celebrateClaim(item) : undefined}/>;
+  const partnerBack = section === "Partners" && props.partnerTarget && (
+    <button type="button" className="store-back" onClick={backFromPartner}><ChevronLeft size={16}/>{props.partnerTarget.from === "Shop" ? "Back to catalog" : props.partnerTarget.from === "Cloaks" ? "Back to cloaks" : "Back to partners"}</button>
+  );
+  const recipient = section === "Partners" && profile && <span className="marketplace-recipient">Redeem for <b>{profile.name}</b></span>;
+  const content = <>
     {section === "Partners" ? <PublishedPartners destination={props.partnerTarget} accountId={profile?.id} motion={props.motion}
       onDestination={props.onPartnerTarget} onBack={backFromPartner}
       onAdded={recordClaim} onNotify={props.onNotify} onSignIn={props.onSignIn}/> :
@@ -300,9 +302,29 @@ export function Locker(props: {
         onPartner={id => openPartner(id, "Cloaks")} inspectClaim={!!claim.inspect} onInspected={() => setClaim(old => ({ ...old, inspect: false }))}
         onBrowse={() => onSection("Shop")} catalogRevision={claim.sequence} claimedId={claim.account === profile?.id ? claim.id : undefined}/> :
       (section === "Wings" || section === "Back" || section === "Hats" || section === "Buddies") && modelAccountId
-        ? <WingsShelf mode="locker" key={section + modelAccountId} {...modelShelf(section)} initialId={modelSelection?.section === section && modelSelection.account === modelAccountId ? modelSelection.id : undefined}/> :
-      !profile ? <div className="locker-inline-state"><h2>Sign in to Minecraft</h2><p>Your equipped look and wardrobe appear here when signed in.</p></div> :
+        ? <WingsShelf mode="locker" client={!!props.onBackToPlay} key={section + modelAccountId} {...modelShelf(section)} initialId={modelSelection?.section === section && modelSelection.account === modelAccountId ? modelSelection.id : undefined}/> :
+      !profile ? <div className="locker-inline-state"><h2>Sign in to Minecraft</h2><p>Your equipped look and wardrobe appear here when signed in.</p>
+        {props.onBackToPlay && <button className="locker-state-action" onClick={props.onSignIn}>Sign in</button>}</div> :
       section === "Equipped look" ? <EquippedLook key={profile.id} accountId={profile.id} motion={props.motion} onSection={onSection}/> :
-      <MinecraftWardrobe getCloak={getEquippedCloak} key={profile.id + section} accountId={profile.id} tab={section === "Skins" ? "skins" : "capes"} heading={<span>Collection</span>} motion={props.motion} onNotify={props.onNotify}/>}
+      <MinecraftWardrobe client={!!props.onBackToPlay} getCloak={getEquippedCloak} key={profile.id + section} accountId={profile.id} tab={section === "Skins" ? "skins" : "capes"} heading={<span>Collection</span>} motion={props.motion} onNotify={props.onNotify}/>}
+  </>;
+
+  if (props.onBackToPlay) return <section className="locker-workspace desktop-locker ch-locker" aria-label="Locker">
+    <ClientLockerBar section={section} home={props.onBackToPlay} select={next => {
+      props.onPartnerTarget(undefined);
+      onSection(next);
+    }}>{redemption}</ClientLockerBar>
+    <div key={section} className="ch-locker-body" data-section={section}>
+      {section === "Partners" && <header className="look-heading">{partnerBack || <h1>Partner marketplace</h1>}{recipient}</header>}
+      {content}
+    </div>
+  </section>;
+
+  return <section className="locker-workspace desktop-locker">
+    <header className="look-heading">
+      {partnerBack || <h1>{section === "Partners" ? "Partner marketplace" : section}</h1>}
+      {recipient}{redemption}
+    </header>
+    {content}
   </section>;
 }

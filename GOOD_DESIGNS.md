@@ -1,5 +1,13 @@
 # Delight Client Approved Design Patterns
 
+## December 23, 2026 - Client mode introduction
+
+Parks approved “Meet Client mode” for the first-use download invitation. He liked the professional tone and specifically asked to use it sparingly. Reserve that line for this introduction. Everyday navigation, progress and settings keep their direct names. This approval covers the wording.
+
+## December 22, 2026 - Client Social conversation sidebar
+
+Parks explicitly approved the inner left sidebar shown beside the open Clover conversation in the private Client Home 15 review. Keep the search field, collapsible Direct messages and Group chats, compact portraits, previews and active row together in a distinct rounded pane. The open thread has its own header, message area and composer. Preserve the relationship when changing threads and at the minimum desktop size. Approval applies to this sidebar only.
+
 ## December 12, 2026 - Mod replacement confirmation
 
 Parks approved the inline replacement row for Mods. Show a swap icon, the current and incoming filenames, and adjacent Keep current and Replace buttons above the list. Use the same prompt for drag and drop and Add Mods.

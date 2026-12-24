@@ -28,6 +28,10 @@ runs:
         $installers = @(Get-ChildItem src-tauri/target/release/bundle/nsis -Filter "*_x64-setup.exe" -File)
         if ($installers.Count -ne 1) { throw "Expected exactly one x64 NSIS installer." }
         New-Item -ItemType Directory -Path release-handoff | Out-Null
+        $spec = Get-Content -Raw dist/client-mode.json | ConvertFrom-Json
+        $asset = "client-mode-dist/Delight.Client.Mode-$($spec.digest).bin"
+        if ((Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash -ne $spec.digest) { throw "Client mode package mismatch." }
+        Copy-Item -LiteralPath $asset -Destination release-handoff
         Copy-Item -LiteralPath $installers[0].FullName -Destination release-handoff/installer.exe
         (Get-FileHash -Algorithm SHA256 release-handoff/installer.exe).Hash |
           Set-Content -Encoding ascii release-handoff/installer.sha256

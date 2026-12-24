@@ -1,0 +1,674 @@
+/* The Client frame keeps its top bar and active scene across editor destinations. */
+.desktop-redesign .client-page .instance-workspace.ci-editor {
+  --ci-edge: color-mix(in srgb, var(--text) var(--divider-strength,12%), transparent);
+  --ci-surface: color-mix(in srgb, var(--desktop-canvas) 94%, transparent);
+  --ci-raised: color-mix(in srgb, var(--desktop-canvas) 92%, var(--text));
+  --ci-inset: color-mix(in srgb, var(--desktop-canvas) 95%, var(--text));
+  --ci-pad: clamp(15px, 1.5vw, 24px);
+  --ci-gap: clamp(12px, 1.9vh, 21px);
+  --settings-control: var(--ci-raised);
+  --settings-control-border: var(--ci-edge);
+  --settings-border: var(--ci-edge);
+  --settings-panel: var(--ci-surface);
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  max-width: none;
+  padding: 0;
+  margin: 0;
+  container: editor / inline-size;
+}
+.client-page .ci-editor > .ch-page-bar {
+  width: min(100%,1380px);
+  margin: 0 auto clamp(11px,1.9vh,18px);
+}
+.ci-editor > :is(.ci-header,.ci-library,.ci-preferences,.ci-worlds,.health-view,.content-empty,.minecraft-mod-update,.catalog-loading) {
+  width: min(100%, 1380px);
+  margin-inline: auto;
+}
+.ci-editor .ci-switch { justify-self: end; }
+.ci-editor .ci-tabs button[role=tab] { min-width: 0; }
+.ci-editor .ci-header {
+  display: flex;
+  flex: none;
+  justify-content: space-between;
+  align-items: center;
+  gap: 22px;
+  margin-block: clamp(16px,3.4vh,42px) clamp(18px,3vh,32px);
+}
+.ci-identity { min-width: 0; display: flex; align-items: center; gap: 16px; }
+.ci-identity > div { min-width: 0; }
+.ci-identity h1 {
+  margin: 0;
+  font-weight: 680;
+  font-size: clamp(26px,2.65cqw,40px);
+  line-height: 1.15;
+  letter-spacing: -.03em;
+}
+.ci-identity p {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: color-mix(in srgb,var(--text) 79%, transparent);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.1;
+  margin: 6px 0 0;
+}
+.ci-identity p span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ci-identity p span + span { padding-left: 10px; border-left: 1px solid color-mix(in srgb, var(--text) 30%, transparent); }
+.ci-identity .instance-icon-picker {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: clamp(52px,5cqw,68px);
+  aspect-ratio: 1;
+  height: auto;
+  overflow: hidden;
+  padding: 0;
+  border-radius: 15px;
+  background: var(--ci-surface);
+  color: var(--text);
+  border: 1px solid var(--ci-edge);
+}
+.ci-identity .instance-icon-picker img { width: 100%; height: 100%; object-fit: cover; object-position: center; }
+.ci-identity .instance-icon-picker > span { display: grid; place-items: center; position: absolute; inset: 0; opacity: 0; background: color-mix(in srgb,var(--desktop-canvas) 80%,transparent); color: var(--text); }
+.ci-identity .instance-icon-picker:is(:hover,:focus-visible) > span { opacity: 1; }
+.ci-actions, .ci-play, .ci-toolbar, .ci-tool-actions, .ci-counts, .ci-views, .ci-library-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ci-actions { flex: none; }
+.ci-editor .ci-btn, .ci-editor .ci-actions :is(button.instance-more,button.health-badge),
+.ci-editor .ci-worlds button, .ci-editor .content-empty-actions button, .ci-editor .ci-play button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 6px 12px;
+  min-height: 35px;
+  width: auto;
+  border-radius: 10px;
+  background: var(--ch-panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 560;
+  border: 1px solid var(--ci-edge);
+  box-shadow: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ci-editor .ci-actions :is(button.instance-more,button.health-badge) { height: 39px; min-height: 39px; }
+.ci-editor .ci-actions button.instance-more { width: 39px; padding: 0; }
+.ci-editor .ci-actions .instance-more-wrap { position: relative; display: flex; }
+.ci-editor .ci-actions button.health-badge:not([data-level]):not([aria-expanded=true]) {
+  background: var(--ch-panel); color: var(--text); border-color: var(--ci-edge);
+}
+.ci-editor .ci-actions button.health-badge[aria-expanded=true] { background: var(--text); color: var(--desktop-canvas); }
+.ci-editor :is(.ci-btn, .instance-more, .health-badge,.ci-worlds button,.content-empty-actions button):hover:enabled {
+  border-color: color-mix(in srgb,var(--text) 28%,transparent);
+  background: var(--ci-raised);
+}
+.ci-editor button:disabled { cursor: default; opacity: .55; }
+.ci-editor button:focus-visible, .ci-editor .ci-search:focus-within {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+.ci-play { gap: 0; margin-left: 4px; }
+.ci-editor .ci-play button, .ci-editor .ci-toolbar button.ci-add, .ci-editor .ci-preferences .instance-preferences-save {
+  background: var(--text);
+  color: var(--desktop-canvas);
+  border-color: transparent;
+  font-weight: 650;
+}
+.ci-editor .ci-play button {
+  min-height: 41px;
+  border: none;
+  box-shadow: inset 0 -3px 0 color-mix(in srgb,var(--desktop-canvas) 20%, transparent);
+}
+.ci-editor .ci-play button.instance-play { min-width: 114px; border-radius: 11px 0 0 11px; padding: 0 18px 2px; font-size: 16px; }
+.ci-editor .ci-play .ci-play-options { border-radius: 0 11px 11px 0; padding: 0 10px 2px; border-left: 1px solid color-mix(in srgb,var(--desktop-canvas) 20%,transparent); }
+.ci-editor .ci-play button:hover:enabled, .ci-editor .ci-toolbar button.ci-add:hover:enabled,
+.ci-editor .ci-preferences .instance-preferences-save:hover:enabled {
+  background: color-mix(in srgb,var(--text) 93%,var(--desktop-canvas));
+}
+.ci-editor .ci-play button:focus-visible { outline-color: var(--desktop-canvas); outline-offset: -4px; }
+.ci-editor .ci-play button svg { color: inherit; }
+
+/* A single shelf with two views. Keep the grid responsive, including at 125% zoom. */
+.ci-identity .instance-icon-picker img { position: absolute; inset: 0; }
+.ci-editor :is(.ci-library,.ci-worlds) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+  background: var(--ci-surface);
+  border: 1px solid var(--ci-edge);
+  border-radius: 20px;
+  padding: var(--ci-pad);
+}
+.ci-toolbar {
+  flex: none;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: var(--ci-pad);
+}
+.ci-tool-actions { justify-content: end; min-width: 0; flex: 1; }
+.ci-toolbar button { flex: none; }
+.ci-toolbar .ci-folder { padding-inline: 9px; }
+.ci-editor .ci-btn.ci-filter[aria-expanded=true] { background: var(--ci-raised); border-color: var(--text); }
+.ci-search {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid var(--ci-edge, var(--launcher-menu-line));
+  background: var(--ci-inset, var(--launcher-menu-hover));
+  color: var(--muted);
+  padding-inline: 11px 7px;
+  cursor: text;
+}
+.ci-search:focus-within { color: var(--text); outline: 2px solid var(--text); outline-offset: -2px; }
+.ci-toolbar .ci-search { flex: 0 1 275px; }
+.ci-search input[type=search] {
+  margin: 0;
+  height: 100%;
+  outline: 0;
+  border: none;
+  min-width: 0;
+  padding: 0;
+  flex: 1;
+  font: inherit;
+  font-size: 14px;
+  background: transparent;
+  color: var(--text);
+  box-shadow: none;
+}
+.ci-search input::placeholder { color: var(--muted); opacity: 1; }
+.ci-search input::-webkit-search-cancel-button { display: none; }
+.ci-toolbar .ci-search button {
+  border: 0; border-radius: 5px; width: 22px; height: 22px;
+  color: var(--muted); background: transparent; display: grid; place-items: center; padding: 0;
+}
+.ci-counts, .ci-views { gap: 2px; flex: none; }
+.ci-views {
+  border-radius: 10px;
+  padding: 2px;
+  background: var(--ci-inset);
+  border: 1px solid var(--ci-edge);
+}
+.ci-counts button, .ci-views button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 9px;
+  height: 34px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--muted);
+  background: transparent;
+}
+.ci-counts span, .ci-catalog-title small {
+  font-size: 12px;
+  opacity: .82;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.ci-views button { width: 32px; padding: 0; height: 30px; border-radius: 7px; }
+.ci-toolbar :is(.ci-counts,.ci-views,.ci-search) button:hover { background: var(--ci-raised); color: var(--text); }
+.ci-toolbar :is(.ci-counts,.ci-views) [aria-pressed=true] { background: var(--text); color: var(--desktop-canvas); }
+.ci-toolbar :is(.ci-counts,.ci-views) button[aria-pressed=true]:hover { background: color-mix(in srgb,var(--text) 94%,var(--desktop-canvas)); color: var(--desktop-canvas); }
+.ci-catalog-title { display: flex; align-items: baseline; gap: 7px; font-weight: 620; }
+.ci-catalog-title small { color: var(--muted); }
+.ci-filters {
+  display: flex; align-items: end; gap: 10px; flex-wrap: wrap;
+  padding-bottom: var(--ci-pad); max-height: 35%; overflow-y: auto;
+}
+.ci-filters .catalog-filter-field { flex: 1 1 115px; }
+.ci-filters .select-trigger, .ci-filters .catalog-filter-reset { min-height: 33px; }
+.ci-notices { flex: none; min-width: 0; overflow: auto; max-height: 35%; }
+.ci-notices:not(:empty) { margin-bottom: 12px; }
+.ci-scroll-shell { flex: 1; min-height: 0; display: flex; min-width: 0; }
+.ci-collection, .ci-world-list {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  gap: 11px;
+  align-content: start;
+  grid-template-columns: repeat(auto-fill,minmax(min(100%,314px),1fr));
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  margin: -3px -11px -3px -3px;
+  padding: 3px 11px 3px 3px;
+}
+.ci-collection[data-layer-visible=false] { display: none; }
+.ci-library[data-layout=list] .ci-collection { grid-template-columns: minmax(0,1fr); gap: 2px; }
+.desktop-redesign .ci-library .ci-collection .instance-list-row, .ci-world-list li {
+  display: flex;
+  position: relative;
+  align-items: center;
+  min-width: 0;
+  min-height: 82px;
+  height: auto;
+  gap: 8px;
+  padding: 12px 9px 12px 14px;
+  margin: 0;
+  border-radius: 13px;
+  background: var(--ci-inset);
+  border: 1px solid var(--ci-edge);
+  color: var(--text);
+  box-shadow: none;
+}
+.desktop-redesign .ci-library[data-layout=list] .ci-collection .instance-list-row {
+  min-height: 54px;
+  padding-block: 6px;
+  padding-left: 9px;
+  border-radius: 9px;
+  border-color: transparent;
+  background: transparent;
+}
+.desktop-redesign .ci-library .ci-collection .instance-list-row:is(:hover,:has(:focus-visible)) {
+  background: var(--ci-raised);
+  border-color: color-mix(in srgb, var(--text) 22%, transparent);
+}
+.ci-collection .content-detail-hitarea { padding: 0; gap: 12px; cursor: pointer; align-self: stretch; border-radius: 7px; }
+.ci-editor .ci-collection button:focus-visible { outline-offset: 0; }
+.ci-collection .content-row-actions { display: flex; gap: 6px; align-items: center; flex: none; }
+.ci-collection .content-row-actions .content-dots { margin: 0; }
+.ci-editor .ci-collection .content-icon, .ci-world-list .content-icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 10px;
+  box-shadow: none;
+  background: var(--ci-raised);
+  color: var(--muted);
+}
+.ci-editor .ci-collection .content-icon img, .ci-world-list .content-icon img, .ci-thumb img {
+  object-fit: cover;
+  object-position: center;
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
+  min-height: 0;
+  min-width: 0;
+}
+.ci-library[data-layout=list] .content-icon { width: 35px; height: 35px; border-radius: 8px; }
+.ci-editor .ci-collection .content-name b, .ci-world-list .content-name b { font-size: 16px; line-height: 1.26; font-weight: 640; }
+.ci-editor .ci-collection .content-name small.content-metadata {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 4px;
+  font-size: 13px;
+  line-height: 1.3;
+  min-width: 0;
+  max-width: none;
+}
+.ci-collection .content-metadata span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ci-collection .content-metadata span:last-child { flex: none; }
+.ci-collection .content-metadata i { border-radius: 0; height: 10px; width: 1px; background: var(--ci-edge); flex: none; }
+.ci-library[data-layout=tiles] .content-metadata:has(> :nth-child(5)) :is(:nth-child(2),:nth-child(3)) { display: none; }
+.ci-collection .content-name :is(.pack-file-source,.pack-file-issue) { display: block; margin-top: 5px; font-size: 12px; overflow-wrap: anywhere; white-space: normal; }
+.ci-collection .installed-content-item:has(.toggle.off) .content-icon { opacity: .58; filter: grayscale(.65); }
+.ci-collection .installed-content-item:has(.toggle.off) .content-name b { color: var(--muted); }
+.ci-collection:has(> .content-empty) { align-content: safe center; grid-template-columns: minmax(0,1fr); }
+.ci-editor .ci-collection > .content-empty, .ci-editor .ci-worlds > .content-empty { justify-self: center; margin: auto; }
+.ci-editor .content-empty-actions button:hover { text-decoration: none; }
+.ci-editor .ch-page-bar .ch-back { color: var(--text); text-shadow: none; }
+.ci-editor .content-empty, .ci-collection .catalog-skeleton { grid-column: 1/-1; }
+.ci-editor .content-empty { display: grid; place-items: center; padding: 14px 0; text-align: center; gap: 12px; }
+.ci-editor .content-empty p { font-size: 16px; font-weight: 580; margin: 0; overflow-wrap: anywhere; }
+.ci-editor .content-empty p + p { font-size: 14px; font-weight: 400; color: var(--muted); margin-top: 6px; }
+.ci-editor .content-empty-actions { display: flex; gap: 8px; }
+.ci-editor .instance-pagination-stage { min-block-size: 48px; padding-block-start: 12px; }
+.ci-editor .instance-pagination-outgoing { inset-block-start: 12px; }
+.ci-editor .instance-pagination .content-pagination { padding: 0; }
+.ci-library .catalog-skeleton { display: grid; gap: 10px; grid-template-columns: inherit; }
+
+
+/* Worlds, the instance's own settings and the safety views have independent scroll space. */
+.ci-collection .content-row-actions { padding-left: 0; border: 0; }
+/* Match the 22% edge over the switch face in one opaque color. Compositing
+   the translucent rounded edges stalls the first slide into a populated list. */
+.ci-collection .toggle { border-color: color-mix(in srgb, var(--text) 22%, var(--settings-control)); }
+.ci-collection .toggle[aria-pressed=true] {
+  --ceramic-action-depth: none;
+  background: var(--text);
+  border-color: transparent;
+}
+.ci-collection .toggle[aria-pressed=true] > span { background: var(--desktop-canvas); }
+.ci-collection .toggle[aria-pressed=true]:enabled:hover { background: color-mix(in srgb,var(--text) 91%,var(--desktop-canvas)); }
+.ci-world-list { grid-template-columns: repeat(auto-fill,minmax(min(100%,334px),1fr)); list-style: none; }
+.ci-world-list li {
+  display: grid; grid-template-columns: 50px minmax(0,1fr) auto; gap: 16px 10px;
+  padding: 16px;
+}
+.ci-world-list .content-name { grid-column: span 2; }
+.ci-world-list .content-name small { color: var(--muted); font-size: 13px; }
+.ci-editor .ci-world-list li button { min-height: 32px; padding: 4px 12px; font-size: 13px; }
+.ci-editor .ci-world-list li button:first-of-type { grid-column: 1/3; justify-self: start; }
+.ci-editor .ci-world-list li button:last-child { color: var(--desktop-canvas); background: var(--text); }
+.ci-editor .ci-world-list li button:last-child:hover:enabled { background: color-mix(in srgb,var(--text) 91%,var(--desktop-canvas)); }
+.ci-editor > :is(.content-empty,.catalog-loading,.health-view,.minecraft-mod-update),
+.client-page > .pack-workspace-overview {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  padding: var(--ci-pad,20px);
+  overflow: auto;
+  border: 1px solid var(--ci-edge,var(--desktop-line));
+  border-radius: var(--ch-radius);
+  background: var(--ci-surface,var(--ch-panel));
+}
+.ci-editor > .content-empty { align-content: center; }
+.desktop-redesign .ci-editor .ci-preferences {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.desktop-redesign .ci-editor .ci-preferences > .settings-section-heading {
+  padding: 0;
+  margin: 0 0 var(--ci-pad);
+  flex: none;
+  gap: 8px;
+  justify-content: start;
+}
+.ci-preferences > .settings-section-heading > div { margin-inline-end: auto; }
+.ci-editor .ci-preferences > .settings-section-heading h2 { font-size: 21px; letter-spacing: -.015em; }
+.ci-preferences > .settings-section-heading p { display: none; }
+.desktop-redesign .ci-editor .ci-preferences .settings-section-heading button.instance-preferences-save {
+  background: var(--text);
+  color: var(--desktop-canvas);
+  padding: 0 14px;
+  min-height: 35px;
+  font-weight: 600;
+}
+.desktop-redesign .ci-editor .ci-preferences .settings-section-heading .instance-preferences-save:hover:enabled {
+  background: color-mix(in srgb,var(--text) 92%,var(--desktop-canvas));
+}
+.desktop-redesign .ci-editor .ci-preferences .instance-preferences-fields {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: var(--ci-gap);
+  align-items: start;
+  align-content: start;
+  overflow: auto;
+  padding: 0;
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  min-height: 0;
+}
+.desktop-redesign .ci-editor .ci-preferences .settings-group {
+  min-width: 0;
+  margin: 0;
+  padding: var(--ci-pad);
+  background: var(--ci-surface);
+  border: 1px solid var(--ci-edge);
+  border-radius: var(--ch-radius);
+  box-shadow: none;
+  container: preference / inline-size;
+}
+.ci-editor .ci-preferences .settings-group:first-child { grid-row: span 2; }
+.ci-editor .ci-preferences .settings-group-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+  font-size: 17px;
+  font-weight: 600;
+}
+.ci-preferences .settings-group-heading svg { width: 18px; height: 18px; }
+.ci-preferences .ci-cover {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: clamp(112px,19vh,198px);
+  align-items: end;
+  justify-content: space-between;
+  padding: 11px;
+  margin: 0 0 12px;
+  overflow: hidden;
+  color: var(--text);
+  border-radius: 12px;
+  border: 1px solid var(--ci-edge);
+  background: var(--ci-inset);
+  font: inherit;
+}
+.ci-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center; }
+.ci-cover span, .ci-cover small {
+  position: relative;
+  display: flex; align-items: center; gap: 7px;
+  background: var(--ch-panel);
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 570;
+  padding: 7px 10px;
+}
+.ci-cover small { font-size: 12px; font-weight: 480; padding: 5px 8px; }
+.ci-cover:hover span { background: var(--text); color: var(--desktop-canvas); }
+.desktop-redesign .ci-preferences .instance-preference-row > :is(label,.instance-preference-label) { font-size: 14px; font-weight: 500; }
+.desktop-redesign .ci-editor .ci-preferences .instance-preference-row {
+  grid-template-columns: fit-content(36%) minmax(24px,1fr) minmax(0,52%);
+  padding-block: 6px;
+}
+.ci-editor .ci-preferences .settings-group :is(.settings-action,.select-trigger,.instance-preference-row > input,.instance-java-editor textarea) {
+  background: var(--ci-raised);
+  border: 1px solid var(--ci-edge);
+  border-radius: 9px;
+  color: var(--text);
+  font-size: 14px;
+  min-height: 34px;
+}
+@container preference (max-width: 425px) {
+  .desktop-redesign .ci-editor .ci-preferences .instance-preference-row { grid-template-columns: auto minmax(24px,1fr); }
+  .desktop-redesign .ci-editor .ci-preferences .instance-preference-row > :nth-child(2) { grid-area: 2 / 1 / auto / -1; max-width: none; justify-self: start; }
+  .ci-cover small { display: none; }
+}
+@container preference (min-width: 426px) {
+  .desktop-redesign .ci-editor .ci-preferences .instance-preference-row > :nth-child(2) { grid-area: 1 / 3; justify-self: end; }
+}
+
+
+/* All menus use the common centered anchor and pointer. */
+.launcher-filter-menu:is(#ci-play-menu,#ci-instances), .select-menu.select-menu-portal.ci-command-menu {
+  padding: 10px;
+  border-radius: 15px;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.ci-places, .select-menu.instance-folder-menu.ci-command-menu {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 8px;
+}
+.select-menu.instance-folder-menu.ci-command-menu { grid-template-columns: .95fr 1.1fr 1fr; }
+.ci-places section, .ci-command-menu section { min-width: 0; }
+.ci-places section + section, .ci-command-menu section + section { border-left: 1px solid var(--launcher-menu-line); padding-left: 8px; }
+.ci-command-menu h3, .ci-places h3, .ci-destinations h3 {
+  font-size: 13px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 9px 7px;
+  color: var(--muted);
+}
+.select-menu.ci-command-menu .instance-menu-action {
+  display: flex;
+  justify-content: flex-start;
+  gap: 9px;
+  padding: 6px 9px;
+  min-height: 36px;
+  white-space: normal;
+  line-height: 1.25;
+}
+.select-menu.ci-command-menu .instance-menu-action svg { flex: none; width: 16px; height: 16px; }
+.select-menu.ci-command-menu .instance-menu-action.described { min-height: 36px; }
+.select-menu.instance-folder-menu.ci-command-menu .instance-menu-action b { font-size: 14px; font-weight: 500; }
+#ci-play-menu > .ci-search, .ci-library-tools {
+  position: sticky; top: -10px; z-index: 2;
+  background: var(--launcher-menu);
+  margin-bottom: 10px;
+}
+#ci-play-menu p, #ci-play-menu [role=alert] { color: var(--muted); font-size: 13px; margin: 7px 9px; }
+#ci-play-menu .ci-places button, #ci-instances .ci-switch-row button { min-height: 40px; padding: 6px; border-radius: 8px; min-width: 0; }
+.ci-thumb {
+  display: grid; place-items: center; flex: none;
+  width: 34px; height: 34px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: color-mix(in srgb,var(--text) 9%,transparent);
+}
+.ci-lines { display: grid; flex: 1; min-width: 0; gap: 2px; line-height: 1.25; text-align: left; }
+.ci-lines b, .ci-lines small { font-size: 14px; font-weight: 590; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.ci-lines small { font-size: 12px; font-weight: 450; color: var(--muted); }
+.ci-places .ci-lines small { white-space: normal; }
+.ci-library-tools { padding-block: 2px 9px; border-bottom: 1px solid var(--launcher-menu-line); gap: 5px; }
+.ci-library-tools .ci-search { flex: 1; }
+#ci-instances .ci-library-tools button {
+  display: flex; gap: 6px; justify-content: center; align-items: center; width: auto;
+  min-height: 34px; border: 1px solid var(--launcher-menu-line); border-radius: 8px;
+  color: var(--text); font: inherit; font-size: 13px;
+  background: var(--launcher-menu);
+}
+#ci-instances .ci-library-tools button:hover { background: var(--launcher-menu-hover); }
+.ci-loaders { display: flex; gap: 3px; flex-wrap: wrap; margin-bottom: 7px; }
+#ci-instances .ci-loaders button { width: auto; min-height: 28px; font-size: 13px; padding-block: 3px; border-radius: 7px; }
+#ci-instances .ci-loaders button[aria-pressed=true] { background: var(--text); color: var(--desktop-canvas); }
+#ci-instances .instance-folders-grid { display: block; min-width: 0; }
+.ci-switch-row { display: flex; min-width: 0; gap: 3px; align-items: center; }
+#ci-instances .ci-switch-row > button:first-child { flex: 1; }
+#ci-instances .ci-switch-row > button[aria-current] { background: var(--launcher-menu-hover); }
+#ci-instances .ci-switch-row > button:last-child { width: 36px; justify-content: center; }
+#ci-instances :is(.folder-section-heading,.folder-name-row) button { width: auto; }
+#ci-instances .folder-name-row input { min-width: 0; }
+#ci-instances .instance-folder-dialog { color: var(--text); background: var(--launcher-menu); }
+.ci-editor .ci-destinations {
+  position: absolute; z-index: 9;
+  top: 8px; right: 0;
+  width: min(310px,46%); max-height: min(470px,96%);
+  display: flex; flex-direction: column; padding: 12px;
+  background: var(--launcher-menu);
+  border: 1px solid var(--launcher-menu-line); border-radius: 15px;
+}
+.ci-drop-list { display: grid; overflow-y: auto; overscroll-behavior: contain; min-height: 0; gap: 2px; }
+.ci-drop-list > div {
+  display: flex; align-items: center; gap: 10px; min-width: 0;
+  padding: 7px; border: 1px solid transparent; border-radius: 10px;
+}
+.ci-drop-list [data-content-drop-active] { background: var(--ci-raised); border-color: var(--text); }
+
+@container editor (max-width: 1060px) {
+  .ci-editor .ch-page-bar .ci-tabs > button { padding-inline: 10px; font-size: 13px; }
+  .ci-toolbar { gap: 9px; }
+  .ci-counts button { gap: 5px; padding-inline: 8px; }
+  .ci-tool-actions { gap: 6px; }
+  .ci-editor .ci-collection .content-name b { font-size: 15px; }
+}
+@container editor (max-width: 815px) {
+  .ci-editor .ch-page-bar .ci-tabs svg { display: none; }
+  .ci-editor .ch-page-bar .ci-tabs > button { padding-inline: 8px; }
+  .ci-editor .ci-actions { gap: 5px; }
+  .ci-editor .ci-play button.instance-play { min-width: 90px; padding-inline: 12px; font-size: 14px; }
+  .ci-editor .ci-library { padding: 12px; }
+  .ci-counts button { padding-inline: 7px; font-size: 13px; }
+  .ci-collection { grid-template-columns: repeat(auto-fill,minmax(min(100%,288px),1fr)); gap: 8px; }
+  .desktop-redesign .ci-library .ci-collection .instance-list-row { min-height: 68px; padding: 10px; }
+  .ci-editor .ci-collection .content-icon { width: 38px; height: 38px; }
+  .ci-editor .ci-collection .content-detail-hitarea { gap: 9px; }
+  .ci-collection .content-row-actions { gap: 1px; }
+  .ci-identity { gap: 10px; }
+  .ci-identity p { font-size: 13px; }
+  .ci-filters .catalog-filter-field { flex-basis: 104px; }
+  .ci-toolbar .ci-btn { font-size: 13px; padding-inline: 8px; }
+}
+@container editor (max-width: 740px) {
+  .ci-editor .ch-page-bar :is(.ci-switch,.ch-back) { font-size: 13px; gap: 5px; padding-inline: 7px; }
+  .ci-editor .ci-library .ci-toolbar:has(.ci-counts) { flex-wrap: wrap; }
+  .ci-editor .ci-toolbar .ci-tool-actions { flex: 1 1 325px; }
+  .ci-editor .ci-toolbar .ci-counts button { font-size: 13px; padding-inline: 5px; }
+  .ci-editor .ci-toolbar .ci-counts:has(button:nth-child(4)) button:not([aria-pressed=true]) span { display: none; }
+  .ci-editor .ci-toolbar .ci-tool-actions .ci-search { flex: 1; }
+  .ci-filters { max-height: 39%; }
+  .ci-editor .ci-filters .catalog-filter-field { flex-basis: 26%; }
+  .ci-editor .ci-toolbar .ci-catalog-title:has(+ .ci-tool-actions) { display: none; }
+  .desktop-redesign .ci-editor .ci-preferences .instance-preferences-fields { grid-template-columns: minmax(0,1fr); }
+}
+@container preference (max-width: 580px) {
+  .desktop-redesign .ci-editor .ci-preferences .instance-mod-maintenance {
+    grid-template-columns: minmax(0,1fr);
+    gap: 6px;
+  }
+  .desktop-redesign .ci-editor .ci-preferences .instance-mod-maintenance > :nth-child(2) {
+    grid-area: 2 / 1; justify-self: stretch; justify-items: start; max-width: none;
+  }
+  .ci-editor .instance-preferences .mod-maintenance-actions { justify-content: flex-start; }
+  .ci-editor .instance-preferences .mod-maintenance-actions button { min-width: 0; white-space: normal; }
+}
+@container editor (max-width: 632px) {
+  .client-page .ci-editor .ch-page-bar { grid-template-columns: 1fr 1fr; }
+  .ci-editor .ch-page-bar .ci-tabs { grid-area: 2/1/3/-1; justify-self: center; }
+  .ci-editor .ci-header { gap: 10px; }
+  .ci-identity h1 { font-size: 22px; }
+  .ci-identity p { font-size: 12px; gap: 5px; }
+  .ci-identity p span + span { padding-left: 5px; }
+}
+@media (max-height: 690px) {
+  .client-page .ci-editor > .ch-page-bar { margin-block: 0 10px; }
+  .ci-editor .ci-header { margin-block: 10px 14px; }
+  .ci-editor .ci-toolbar { margin-bottom: 10px; }
+  .ci-editor .instance-pagination-stage { min-block-size: 38px; padding-block-start: 6px; }
+  .ci-editor .instance-pagination-outgoing { inset-block-start: 6px; }
+}
+.ci-editor > .minecraft-mod-update { align-content: start; gap: 20px; }
+.ci-editor > .minecraft-mod-update .minecraft-mod-update-content { gap: 15px; width: 100%; }
+.ci-editor > .health-view { margin-block: 0; max-width: none; }
+.ci-editor .health-view :is(.health-clear,.health-entry) { border: 1px solid var(--ci-edge); background: var(--ci-inset); border-radius: 12px; }
+.ci-editor .instance-tools[open], .ci-editor dialog[open].minecraft-mod-downgrade {
+  padding: 22px;
+  border: 1px solid var(--ci-edge);
+  background: var(--desktop-canvas);
+  color: var(--text);
+  border-radius: 20px;
+}
+.ci-editor .instance-tools::backdrop, [data-client-frame=instance] .content-transfer-dialog::backdrop {
+  background: var(--theme-overlay, rgb(0 0 0 / 45%)); backdrop-filter: blur(9px);
+}
+.ci-editor .instance-tools .tool-list > :is(button,.tool-line) { border: 0; margin-top: 3px; border-radius: 9px; }
+.ci-editor .instance-tools .tool-list > button[aria-pressed=true] { background: var(--ci-raised); }
+.ci-editor .instance-tools .tool-list > button[aria-pressed=true] > svg { color: var(--text); }
+.ci-editor .instance-tools .tool-actions, .ci-editor .instance-tools header { gap: 8px; }
+.ci-editor .instance-tools .tool-actions button { font: inherit; border-radius: 9px; background: var(--ci-raised); border: 1px solid var(--ci-edge); }
+:root[data-animations=on] .ci-editor :is(.ci-filters,.ci-cover span,.ci-destinations,.ci-reset,.ci-catalog-title,.ci-counts,.ci-world-list,.ci-actions) {
+  animation: ci-arrive 200ms cubic-bezier(.25,.65,.3,1);
+}
+:root[data-animations=on] .ci-editor .ci-preferences .settings-group { animation: ci-arrive 210ms 35ms backwards; }
+:root[data-animations=on] .ci-editor .ci-preferences .settings-group:nth-child(3) { animation-delay: 75ms; }
+:root[data-animations=on] .ci-editor :is(.ci-btn,.ci-play button,.ci-counts button,.ci-views button,.ci-tabs button,.installed-content-item,.ci-cover span,.cc-actions button) {
+  transition: color 135ms ease, border-color 155ms ease, background-color 155ms ease, translate 140ms ease;
+}
+:root[data-animations=on] .ci-editor :is(.ci-btn,.ci-play button,.cc-actions button):active:enabled { translate: 0 1px; }
+:root[data-animations=on] .ci-editor .instance-icon-picker > span { transition: opacity 160ms ease; }
+@keyframes ci-arrive {
+  from { opacity: .35; translate: 0 6px; }
+  to { opacity: 1; translate: 0 0; }
+}

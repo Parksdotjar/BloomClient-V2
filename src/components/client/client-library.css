@@ -1,0 +1,156 @@
+/* Shared with the Client's creation, transfer and screenshot workspaces. */
+.desktop-titlebar :is(.ch-tools .ch-downloads[aria-current], .ch-nav summary[data-current], .ch-more button[aria-current]) {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+}
+.client-page .cl-page {
+  --cl-gap: clamp(14px, 1.55vw, 24px);
+  --cl-pad: clamp(15px, 1.7vw, 26px);
+  --cl-line: color-mix(in srgb, var(--text) var(--divider-strength,12%), transparent);
+  --cl-panel: color-mix(in srgb, var(--desktop-canvas) 94%, transparent);
+  --cl-field: color-mix(in srgb, var(--desktop-canvas) 92%, var(--text));
+  --cl-dim: color-mix(in srgb, var(--text) 74%, var(--desktop-canvas));
+  --settings-control: var(--cl-field);
+  --settings-control-border: var(--cl-line);
+  --settings-border: var(--cl-line);
+  --settings-panel: var(--cl-panel);
+  --creation-rule: var(--cl-line);
+  min-height: 0;
+  min-width: 0;
+  max-width: none;
+  width: 100%;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  container: library / inline-size;
+  color: var(--text);
+  padding: 0;
+  margin: 0;
+}
+.cl-page :is(button, input, textarea):focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.cl-page button:disabled { opacity: .52; cursor: default; }
+.cl-page :is(button, input, textarea) { font-family: inherit; }
+.cl-page svg { flex-shrink: 0; }
+.cl-page > .ch-page-bar { width: min(100%,1560px); margin-inline: auto; }
+.cl-page .ch-page-bar .ch-sections > button[aria-current] { font-weight: 650; }
+.cl-page > .cl-scroll {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 2px 5px 8px;
+  margin: -2px -5px -8px;
+  scroll-padding: 5px;
+}
+.cl-page .cl-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  min-height: 36px;
+  margin: 0 0 var(--cl-gap);
+}
+.cl-page .cl-heading > h1 {
+  font-size: clamp(23px,2.25vw,30px);
+  font-weight: 660;
+  line-height: 1.18;
+  letter-spacing: -.02em;
+  margin: 0;
+  color: var(--ch-top-ink, var(--text));
+  text-shadow: var(--ch-top-shadow, none);
+  outline: none;
+}
+.cl-page .cl-panel, .cl-page .cl-empty, .cl-page .cl-alert {
+  min-width: 0;
+  border-radius: var(--ch-radius);
+  border: 1px solid var(--cl-line);
+  padding: var(--cl-pad);
+  background: var(--cl-panel);
+}
+.cl-page .cl-panel > h2 {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 17px;
+  line-height: 1.25;
+  font-weight: 640;
+  margin: 0;
+}
+.cl-page .cl-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 11px;
+  min-height: clamp(160px,31vh,340px);
+  text-align: center;
+  color: var(--cl-dim);
+  font-size: 15px;
+  margin: 0;
+}
+.cl-page .cl-empty :is(h2,p) { margin: 0; }
+.cl-page .cl-empty h2 { font-size: 17px; color: var(--text); }
+.cl-page .cl-alert { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; overflow-wrap: anywhere; margin-bottom: var(--cl-gap); }
+.cl-page .cl-alert button { margin-left: auto; }
+.cl-tools { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.cl-page :is(.cl-button, .cl-search) {
+  background: var(--cl-panel);
+  color: var(--text);
+  border-radius: 10px;
+  border: 1px solid var(--cl-line);
+  font: 600 14px/1.2 var(--interface-font), sans-serif;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 13px;
+  min-height: 35px;
+  white-space: nowrap;
+  box-shadow: none;
+}
+.cl-page .cl-button { cursor: pointer; }
+.cl-page .cl-button.cl-icon { width: 35px; padding: 0; }
+.cl-page .cl-button:enabled:hover { background: var(--cl-field); }
+.cl-page .cl-panel .cl-button { background: var(--cl-field); }
+.cl-page .cl-panel .cl-button:enabled:hover { background: var(--ch-highlight); }
+.cl-page .cl-button.cl-primary, .cl-page .cl-button.cl-primary:enabled:hover,
+.cl-page.cn-page .creation-release > .creation-button, .cl-page.cn-page .creation-release > .creation-button:hover:enabled {
+  border-color: transparent;
+  background: var(--text);
+  color: var(--desktop-canvas);
+  font-weight: 620;
+  border-radius: 10px;
+}
+.cl-page .cl-button.cl-primary:hover:enabled, .cl-page .creation-release > .creation-button:hover:enabled {
+  box-shadow: inset 0 0 0 2px color-mix(in srgb,var(--desktop-canvas) 18%,transparent);
+}
+.cl-page .cl-button.cl-primary:focus-visible { outline-color: var(--text); }
+.cl-page .cl-search { width: clamp(176px,18vw,260px); min-width: 0; max-width: 100%; justify-self: end; padding-inline: 11px; color: var(--muted); }
+.cl-page .cl-search:focus-within { outline: 1px solid var(--text); }
+.cl-page .cl-search input { width: 100%; padding: 0; min-width: 0; height: 33px; outline: none; background: transparent; color: var(--text); border: 0; font: inherit; font-weight: 450; }
+.cl-page .cl-search input::placeholder { color: var(--muted); }
+.cl-page .cl-search input:focus-visible { outline: none; }
+@container library (max-width: 830px) {
+  .cl-page .ch-page-bar .ch-sections > button { padding-inline: 10px; gap: 5px; }
+  .cl-page .ch-page-bar .ch-sections { gap: 2px; }
+}
+@container library (max-width: 756px) {
+  .client-page .cl-page:not(.cg-page) .ch-page-bar { grid-template-columns: auto 1fr; }
+  .cl-page .ch-page-bar .ch-sections { justify-self: end; }
+}
+@container library (max-width: 570px) {
+  .client-page .cl-page .ch-page-bar { display: flex; flex-wrap: wrap; }
+  .cl-page .ch-sections { max-width: 100%; overflow: auto; }
+  .cl-page .ch-sections > button { flex: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-animations=on]:not([data-performance=ultra]) .cl-page .cl-enter { animation: cl-arrive .26s cubic-bezier(.2,.72,.23,1) both; }
+  :root[data-animations=on]:not([data-performance=ultra]) .cl-page .cl-button { transition: background-color .16s, box-shadow .16s, transform .16s; }
+  :root[data-animations=on]:not([data-performance=ultra]) .cl-page .cl-button:active:enabled { transform: scale(.97); }
+}
+@keyframes cl-arrive {
+  from { opacity: 0; transform: translateY(9px); }
+  to { opacity: 1; transform: none; }
+}

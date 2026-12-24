@@ -282,6 +282,24 @@ fn release_major(text: &str) -> Option<u32> {
     major.parse::<u32>().ok().filter(|n| *n > 0)
 }
 
+// The selected Java may have been uninstalled with its entire bin directory.
+// Walk only normal, previously inspected directories. Access errors, links,
+// and unexpected file types are inconclusive, never evidence of absence.
+fn java_path_missing(root: &Path, path: &Path) -> bool {
+    let Ok(relative) = path.strip_prefix(root) else { return false };
+    let mut cursor = root.to_owned();
+    for component in relative.components() {
+        let Component::Normal(name) = component else { return false };
+        cursor.push(name);
+        match fs::symlink_metadata(&cursor) {
+            Ok(meta) if crate::instance_actions::linked(&meta) || !meta.is_dir() => return false,
+            Err(e) => return e.kind() == io::ErrorKind::NotFound,
+            _ => {}
+        }
+    }
+    false
+}
+
 fn java(setting: &str, required: Option<u32>, exact: bool, out: &mut Vec<Finding>) -> Option<u32> {
     if setting.trim().is_empty() || setting.to_ascii_lowercase().starts_with("automatic") {
         // Automatic selection can install a matching runtime later. Never infer
@@ -319,7 +337,7 @@ fn java(setting: &str, required: Option<u32>, exact: bool, out: &mut Vec<Finding
         out.push(unknown());
         return None;
     }
-    if missing(root, path) {
+    if java_path_missing(root, path) {
         out.push(
             Finding::new(
                 "runtime.java",
@@ -379,7 +397,8 @@ fn memory(mib: u32, args: &str, total: u64, required: Option<u32>, out: &mut Vec
     let mut min = 0;
     let mut initial = 0;
     let mut conflict = false;
-    for arg in args.split_whitespace() {
+    let args = crate::parse_jvm_arguments(args);
+    for arg in &args {
         if let Some(n) = arg.strip_prefix("-Xms") {
             min = heap_bytes(n).unwrap_or(u64::MAX);
             initial = min;
@@ -438,7 +457,7 @@ fn memory(mib: u32, args: &str, total: u64, required: Option<u32>, out: &mut Vec
         && floor <= u64::from(target) * MIB
         && !conflict
         && !args
-            .split_whitespace()
+            .iter()
             .any(|a| a.starts_with("-Xmx") || a.starts_with("-XX:MaxHeapSize="));
     let advice = if can_fix {
         format!("Set this instance’s memory to {target} MB.")
@@ -510,4 +529,23 @@ mod tests {
             Integrity::Unknown
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn audit_147_removed_runtime_tree() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("gone/bin/java.exe");
+    let mut findings = vec![];
+    java(path.to_str().unwrap(), Some(21), false, &mut findings);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut control = vec![];
+    java(path.to_str().unwrap(), Some(21), false, &mut control);
+    std::fs::write(&path, b"placeholder").unwrap();
+    assert!(!java_path_missing(&root, &path));
+    assert!(!java_path_missing(&root, &path.join("invalid-child")));
+    std::fs::remove_dir_all(root).unwrap();
+    assert!(matches!(control[0].fix, Some(Fix::AutoJava)), "fixture control failed: {control:?}");
+    assert!(matches!(findings[0].fix, Some(Fix::AutoJava)), "missing runtime folder: {findings:?}");
 }

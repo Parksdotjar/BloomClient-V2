@@ -120,6 +120,18 @@
       "previewRevision": "c44d3a1bd962d481f9b30b0b07ea853c09176c1a9ccccd9ca6c6069880bf69ce"
     },
     {
+      "id": "flip-waffle",
+      "name": "Flip the Waffle",
+      "defaults": {
+        "left": "#ffbc4e",
+        "right": "#d65c1b",
+        "trim": "#fff182"
+      },
+      "revision": "7d6a43d5555b489f2b93a43b4bea7dfd7489a0f5fae5e57d4a6fecfc894349a9",
+      "slot": "buddy",
+      "previewRevision": "7a23d585c289e29a82acd4b122458fc940909126422026149699d5f9f5c3c39c"
+    },
+    {
       "id": "eclipse-angel-wings",
       "name": "Eclipse Angel Wings",
       "defaults": {
@@ -153,6 +165,42 @@
       "revision": "b7eb2662a48c8399f3b0b47403b0634cdeb9a5c0a7b0f3e0d097d3dd20fb392f",
       "slot": "hat",
       "previewRevision": "37da226a98c0c5dc4df9f88fdc84da99c8d20e5def3a155f053ab5daca427b22"
+    },
+    {
+      "id": "waffle-hat",
+      "name": "Waffle Hat",
+      "defaults": {
+        "left": "#FFC15C",
+        "right": "#E57824",
+        "trim": "#F57116",
+        "rightOuter": "#FFEF7A"
+      },
+      "revision": "d6ac8b2301d768ede294cc77d4f8be2f9c555c48f80d763909dca66005235fc7",
+      "slot": "hat",
+      "previewRevision": "3ab82c7b1b615aea1568221b6baec7d27ddda742295272dc7234ba6aa70b55e4"
+    },
+    {
+      "id": "nimbus",
+      "name": "Nimbus",
+      "defaults": {
+        "left": "#80deff",
+        "right": "#fffbef",
+        "trim": "#598fe8"
+      },
+      "revision": "e66a98dc4f7e8fba29af842ddae8a3e7ae926e71b3c2fabf6a982b57a206a36a",
+      "slot": "buddy",
+      "previewRevision": "458ea5630fbd80c66deaa711f5ad9bd743b8dda50de40fb7742bdb9e4a54f6fa"
+    },
+    {
+      "id": "nightfang-wings",
+      "name": "Nightfang Wings",
+      "defaults": {
+        "left": "#73737B",
+        "right": "#73737B",
+        "trim": "#B3B1AE"
+      },
+      "revision": "ed67804ed81f4146dac552bd2cb529c51d515b7f29a0fcea4bcff14c6ad045b0",
+      "previewRevision": "c21fd4d77482a6519f915f961ca405616f66215d4987c09abb62275a587e2f5e"
     },
     {
       "id": "mushroom-cap",

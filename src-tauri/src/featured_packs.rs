@@ -265,7 +265,6 @@ impl Archive {
         crate::open_pack_zip(reader)
     }
 
-    #[cfg(test)]
     fn copy_embedded_mod(
         &self,
         file: &PlayerFile,
@@ -477,6 +476,19 @@ pub(super) fn before_play(config: &crate::InstanceConfig) -> Result<(), String> 
     pack.mod_choices(crate::readable_instance_root(config, true)?, false).map(|_| ())
 }
 
+// A removed file has no live manifest. Read its Fabric identity from the
+// original bundled archive, after checking the receipt's size and digest.
+fn embedded_id(release: &Release, file: &PlayerFile, cancel: &AtomicBool) -> Option<String> {
+    let archive = Archive::for_release(release.edition, &release.version).ok()?;
+    let mut bytes = Vec::new();
+    archive.copy_embedded_mod(file, &mut bytes, cancel).ok()?;
+    let mut jar = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
+    let mut metadata = Vec::new();
+    jar.by_name("fabric.mod.json").ok()?.take(256 * 1024).read_to_end(&mut metadata).ok()?;
+    let manifest = content_transfer::parse_fabric_metadata(&metadata).ok()?;
+    crate::pack_compatibility::fabric_primary_id(&manifest).map(str::to_owned)
+}
+
 /// A curated update builds a separate instance. Carry local changes into the
 /// verified destination, and keep the original as the user's recovery copy.
 pub(super) fn carry_over(
@@ -504,12 +516,20 @@ pub(super) fn carry_over(
         if disabled {
             old_files.insert(managed_path_key(format!("mods/{}.disabled", file.file_name)), file.sha512.clone());
         }
-        // Change only the verified staging copy. Match renamed Modrinth
-        // releases by project and embedded files by their exact name.
-        if let Some(updated) = next.mods.iter().find(|candidate| {
+        // Match versioned embedded JARs by Fabric ID even when their name
+        // changes. Use only the two shipped archives, never a personal JAR.
+        let updated = next.mods.iter().find(|candidate| {
             candidate.project_id == file.project_id
                 && (file.project_id.is_some() || candidate.file_name == file.file_name)
-        }) {
+        }).or_else(|| {
+            if file.source != "delight" { return None; }
+            let id = embedded_id(previous, file, cancel)?;
+            next.mods.iter().find(|candidate| {
+                candidate.source == "delight"
+                    && embedded_id(next, candidate, cancel).as_ref() == Some(&id)
+            })
+        });
+        if let Some(updated) = updated {
             let path = target.join("mods").join(&updated.file_name);
             if disabled {
                 fs::rename(path, target.join("mods").join(format!("{}.disabled", updated.file_name)))
@@ -1178,4 +1198,60 @@ mod tests {
             "__cancelled__"
         );
     }
+}
+
+
+#[cfg(test)]
+mod audit_147_embedded_choices {
+    use super::*;
+
+    fn upgrade(disable: bool) {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(&root).unwrap();
+        let old = root.join("previous");
+        let new = root.join("updated");
+        let edition = Edition::DelightfullyOptimized;
+        let extract = |source: Archive, dir: &Path| {
+            let (mut index, _, game, _) = crate::read_fabric_pack_index(&source).unwrap();
+            assert_eq!(game, "26.4");
+            // Isolate embedded files. The external Modrinth downloads are not needed.
+            index["files"] = serde_json::json!([]);
+            let release = Release::from_archive(edition, &index).unwrap();
+            crate::extract_pack_overrides(&source, dir).unwrap();
+            release.verify_install(dir).unwrap();
+            release
+        };
+        let previous = extract(Archive::for_release(edition, "2.5.2").unwrap(), &old);
+        let next = extract(Archive::for_release(edition, "2.6.2").unwrap(), &new);
+        let config: crate::InstanceConfig = serde_json::from_value(serde_json::json!({
+            "id":"-featured-example","name":"My pack","directory":old,"version":"26.4",
+            "loader":"Fabric","loaderVersion":"0.20.1","java":"Automatic","memory":3072,
+            "jvmArguments":"","mods":true,"resourcePacks":true,"shaderPacks":true,"config":true,
+            "customResolution":false,"visible":true,"shortcut":false,"featuredPack":previous
+        })).unwrap();
+        let old_name = "delight-optimizations-26.4-0.3.0-preview.6.jar";
+        let new_name = "delight-optimizations-26.4-0.3.0-preview.7.jar";
+        let old_file = old.join("mods").join(old_name);
+        let new_file = new.join("mods").join(new_name);
+        let old_id = crate::content_transfer::manifest(&old_file, "mods").unwrap().unwrap();
+        let new_id = crate::content_transfer::manifest(&new_file, "mods").unwrap().unwrap();
+        assert_eq!(old_id["id"], new_id["id"]);
+        if disable {
+            crate::toggle_local_file(&config, "mods", old_name, false).unwrap();
+        } else {
+            fs::remove_file(old_file).unwrap();
+        }
+        before_play(&config).unwrap();
+        carry_over(&config, &next, &new, &AtomicBool::new(false)).unwrap();
+        let enabled = new_file.exists();
+        let disabled = new.join("mods").join(format!("{new_name}.disabled")).exists();
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!((enabled, disabled), (false, disable), "2.5.2 -> 2.6.2, {new_name}: (enabled, disabled)");
+    }
+
+    #[test]
+    fn upgrade_keeps_disabled_optimizations() { upgrade(true); }
+
+    #[test]
+    fn upgrade_keeps_removed_optimizations() { upgrade(false); }
 }

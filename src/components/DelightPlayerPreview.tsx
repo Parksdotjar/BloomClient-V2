@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createDelightViewer } from "../delight-render/viewer";
 import type { CosmeticSelection } from "../delight-render/cosmetics";
 import { wardrobe as wardrobePanel } from "../services/locker-panels";
@@ -16,6 +16,7 @@ export type PlayerPreviewProps = {
   focus?: "body" | "head" | "back" | "shoulders" | "feet";
   motion?: boolean;
   equippedStage?: boolean;
+  inspectionKey?: string;
   texture?: string;
   animation?: CapeAnimation | null;
   model?: Gear;
@@ -45,6 +46,10 @@ function PlayerCanvas(props: PlayerPreviewProps) {
   const { mode, paused, togglePause } = useCharacterPreviewControls();
   const canvas = useRef<HTMLCanvasElement>(null);
   const target = useRef<ReturnType<typeof createDelightViewer> | null>(null);
+  const loads = useRef<{ skin?: Promise<void>; gear?: Promise<void> }>({});
+  const prior = useRef(props.inspectionKey);
+  const facing = useRef({ front, turning: false });
+  const outgoing = useRef<HTMLCanvasElement | undefined>(undefined);
   const [graphicsFailed, setGraphicsFailed] = useState(false);
   const [assetState, setAssetState] = useState<"loading" | "ready" | "error">("loading");
   const [skinState, setSkinState] = useState<"loading" | "ready" | "fallback" | "error">("loading");
@@ -73,6 +78,65 @@ function PlayerCanvas(props: PlayerPreviewProps) {
       target.current = null;
     };
   }, []);
+  // When a back item first opens, turn the live character to show it.
+  // Dragging immediately takes over. Swapping on the same side preserves
+  // the player's angle and zoom, including a turn still in progress.
+  const inspecting = props.inspectionKey !== undefined;
+  useLayoutEffect(() => {
+    const viewer = target.current, live = canvas.current;
+    if (!inspecting || !viewer || !live || (facing.current.front === front && !facing.current.turning)) return;
+    facing.current = { front, turning: true };
+    const goal = front ? -0.35 : Math.PI - 0.18;
+    const start = viewer.getView().yaw;
+    const delta = Math.atan2(Math.sin(goal - start), Math.cos(goal - start));
+    const began = performance.now();
+    let frame = 0;
+    const stop = () => {
+      facing.current.turning = false;
+      cancelAnimationFrame(frame);
+      live.removeEventListener("pointerdown", stop);
+    };
+    const turn = (time: number) => {
+      const t = Math.max(0, Math.min(1, (time - began) / 320));
+      viewer.setView({ yaw: start + delta * t * t * (3 - 2 * t) });
+      if (t < 1) frame = requestAnimationFrame(turn);
+      else stop();
+    };
+    if (motion && !paused && !graphicsFailed) {
+      live.addEventListener("pointerdown", stop);
+      frame = requestAnimationFrame(turn);
+    } else {
+      viewer.setView({ yaw: goal });
+      stop();
+    }
+    return () => {
+      cancelAnimationFrame(frame);
+      live.removeEventListener("pointerdown", stop);
+    };
+  }, [inspecting, front, motion, paused, graphicsFailed]);
+  useLayoutEffect(() => {
+    const viewer = target.current, live = canvas.current;
+    const previous = prior.current;
+    prior.current = props.inspectionKey;
+    if (!viewer || !live || !props.inspectionKey || previous === props.inspectionKey) return;
+    if (motion && !graphicsFailed && previous !== "rest" && props.inspectionKey !== "rest") {
+      const still = viewer.copyFrame();
+      if (still) {
+        still.className = "ch-player-still";
+        still.setAttribute("aria-hidden", "true");
+        live.after(still);
+        // The preview scheduler suspends transparent canvases. A composited
+        // filter leaves it active while the new model and framing are drawn.
+        live.style.filter = "opacity(0)";
+        outgoing.current = still;
+      }
+    }
+    return () => {
+      outgoing.current?.remove();
+      outgoing.current = undefined;
+      live.style.removeProperty("filter");
+    };
+  }, [props.inspectionKey, motion, graphicsFailed]);
   useEffect(() => {
     target.current?.setFraming(framing);
   }, [framing]);
@@ -100,7 +164,7 @@ function PlayerCanvas(props: PlayerPreviewProps) {
       await viewer.setSkin(source, armModel ?? "auto", skinUuid ? skinKey(skinUuid) : undefined);
       if (live) setSkinState(source ? "ready" : "fallback");
     };
-    void load().catch(() => {
+    loads.current.skin = load().catch(() => {
       if (live) setSkinState("error");
     });
     return () => {
@@ -120,7 +184,7 @@ function PlayerCanvas(props: PlayerPreviewProps) {
     if (selected.texture) gear.push({ kind: "cloak", texture: selected.texture, animation: selected.animation });
     setAssetState("loading");
     viewer.setVisible(true);
-    void viewer
+    loads.current.gear = viewer
       .setCosmetics(gear, selected.motion ?? true)
       .then(() => {
         if (!live) return;
@@ -160,6 +224,33 @@ function PlayerCanvas(props: PlayerPreviewProps) {
     if (additional) target.current?.setColors(1, additional.colors);
   }, [model?.colors, additional?.colors, third?.colors]);
 
+  useEffect(() => {
+    const still = outgoing.current, live = canvas.current;
+    if (!still || !live) return;
+    let cancelled = false, frame = 0;
+    let incoming: Animation | undefined, leaving: Animation | undefined;
+    // Hold the previous pose until the new assets are ready to draw.
+    void Promise.all([loads.current.skin, loads.current.gear]).then(() => {
+      if (cancelled) return;
+      frame = requestAnimationFrame(() => {
+        const timing = { duration: 180, easing: "ease-in-out" };
+        live.style.removeProperty("filter");
+        incoming = live.animate([{ filter: "opacity(0)" }, { filter: "opacity(1)" }], timing);
+        leaving = still.animate([{ opacity: 1 }, { opacity: 0 }], timing);
+        leaving.onfinish = () => {
+          still.remove();
+          if (outgoing.current === still) outgoing.current = undefined;
+        };
+      });
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+      incoming?.cancel();
+      leaving?.cancel();
+    };
+  }, [props.inspectionKey, motion, graphicsFailed]);
+
   const failed = graphicsFailed || assetState === "error";
   const label = model
     ? model.item.slot === "hat"
@@ -168,6 +259,15 @@ function PlayerCanvas(props: PlayerPreviewProps) {
         ? "Live back cosmetic preview"
         : model.item.slot === "buddy" ? "Live shoulder buddy preview" : "Live wing preview"
     : "Drag to rotate, scroll to zoom";
+  const character = <canvas
+    ref={canvas}
+    width={320}
+    height={430}
+    aria-label={label}
+    title="Drag to rotate, scroll to zoom"
+    data-ready={!graphicsFailed && assetState === "ready"}
+    data-skin={skinState === "ready"}
+  />;
   const surface = (
     <div
       className={
@@ -178,15 +278,7 @@ function PlayerCanvas(props: PlayerPreviewProps) {
           : "cape-preview"
       }
     >
-      <canvas
-        ref={canvas}
-        width={320}
-        height={430}
-        aria-label={label}
-        title="Drag to rotate, scroll to zoom"
-        data-ready={!graphicsFailed && assetState === "ready"}
-        data-skin={skinState === "ready"}
-      />
+      {inspecting ? <div className="ch-inspection-model">{character}</div> : character}
       {failed && model && <img alt={model.item.name} src={wingThumbnail(model.item)} />}
       {(failed || skinState === "error") && (
         <small role="status">
@@ -194,7 +286,7 @@ function PlayerCanvas(props: PlayerPreviewProps) {
         </small>
       )}
       {!failed && skinState === "fallback" && skinUuid && <small role="status">Account skin unavailable</small>}
-      {!graphicsFailed && (!model || assetState === "ready") && (
+      {!graphicsFailed && (!model || assetState === "ready" || (inspecting && !failed)) && (
         <PreviewPauseButton paused={paused} onToggle={togglePause} />
       )}
     </div>

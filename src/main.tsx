@@ -1,3 +1,4 @@
+import { InstanceFileChoice } from "./components/InstanceFileChoice";
 import {ExtensionPage,pageIcons} from "./components/ExtensionPage";
 import {useExtensions,ExtensionAccount,ExtensionRunner,ExtensionSummaries} from "./components/ExtensionHost";
 import {HealthView, HealthBadge, useHealth, beforePlay, type HealthReport} from "./components/InstanceHealth";
@@ -64,7 +65,7 @@ import { InstanceModMaintenance, ModMaintenanceSettings } from "./components/Mod
 import { MinecraftModUpdate } from "./components/MinecraftModUpdate";
 import { InstanceContentIssue } from "./components/InstanceContentIssue";
 import { runtimeKey, useModMaintenance, type ModMaintenance } from "./services/mod-maintenance";
-import { CoatHangerIcon as HangerIcon, HardDrivesIcon as Server, LauncherIconProvider, type IconSetSelection } from "./launcher-icons";
+import { HardDrivesIcon as Server, LauncherIconProvider, type IconSetSelection } from "./launcher-icons";
 import { PortalPage } from "./components/PortalPage";
 import type { PortalEntry, PortalLibrary, PortalTarget } from "./services/portal";
 
@@ -99,6 +100,7 @@ import {
   lazy,
   Suspense,
   useEffect,
+  useEffectEvent,
   useMemo,
   useSyncExternalStore,
   useLayoutEffect,
@@ -126,6 +128,7 @@ import { launcherUpdateDelay, previewLauncherUpdate, runLauncherUpdate, type Lau
 import { animate } from "animejs";
 import { usePageEntrance } from "./components/usePageEntrance";
 import { useDropdownPresence } from "./components/useDropdownPresence";
+import { DropdownPointer } from "./components/DropdownPointer";
 import { CheckIcon as Check,
   PulseIcon as Activity,
   ArrowsLeftRightIcon as ArrowRightLeft,
@@ -204,7 +207,7 @@ import { discoverySections, lockerNavigation, type LockerSection } from "./compo
 import type { DesktopCosmeticUnlock } from "./components/DesktopCosmeticUnlock";
 import { PlayerAccountActions } from "./components/PlayerAccountActions";
 import { SocialDock, type SocialDockMode } from "./components/SocialDock";
-import { SocialPage, type SocialDestination } from "./components/SocialPage";
+import { SocialDrafts, SocialPage, type SocialDestination } from "./components/SocialPage";
 import { ModVersionsDialog, type ModDrawerSelection, type ModProjectDetails } from "./components/ModDetailDrawer";
 import { OnboardingFlow, OnboardingSplash } from "./components/OnboardingFlow";
 import "./components/desktop-redesign.css";
@@ -219,11 +222,17 @@ import "./components/settings-appearance.css";
 import "./components/control-focus.css";
 import "./components/switch-motion.css";
 import { backgroundDefaults, readBackground, type BackgroundSettings } from "./services/background-settings";
+import type { ClientLibraryPages } from "./components/client/ClientFrame";
+import { useClientMode } from "./components/client/useClientMode";
+import type { CreationSource } from "./components/client/ClientCreation";
+import type { ClientDownloadsRoute } from "./components/client/ClientDownloads";
+import type { ClientEditor, ContentFilter, ContentView } from "./components/client/ClientInstance";
+import type { ClientPreview } from "./components/client/ClientSettings";
 
 type Theme = "oled" | "light" | "system";
 
 type HomeLayout = "Dashboard" | "Spotlight";
-type AppPage = "extension" | "games" | "alula" | "portal" | "screenshots" | "home" | "settings" | "social" | "new-instance" | "downloads" | "logs" | "instance" | "instances" | "locker";
+export type AppPage = "extension" | "games" | "alula" | "portal" | "screenshots" | "home" | "settings" | "social" | "new-instance" | "downloads" | "logs" | "instance" | "instances" | "locker";
 const RECENT_PLAY_STORAGE_KEY = "delight-recently-played-instances";
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "bloom-sidebar-collapsed";
 const ExtensionStudio = lazy(() => import("./components/ExtensionStudio"));
@@ -298,6 +307,8 @@ export type SettingsState = AccentPreferences & IconPreferences & {
   javaArguments: string;
   defaultVersion: string;
   defaultLoader: "Vanilla" | "Fabric";
+  interfaceMode: "Launcher" | "Client";
+  clientUseLauncherBackground: boolean;
   homeLayout: HomeLayout;
   shortcuts: Bindings;
   backdrop: BackgroundSettings;
@@ -341,6 +352,8 @@ const defaults: SettingsState = {
   javaArguments: "",
   defaultVersion: "Latest release",
   defaultLoader: "Fabric",
+  interfaceMode: "Launcher",
+  clientUseLauncherBackground: false,
   homeLayout: "Spotlight",
   shortcuts: {},
   rightSidebar: "Hidden",
@@ -355,14 +368,18 @@ function resetLauncherAppearance(settings: SettingsState): SettingsState {
     snowfallOptions: snowfallDefaults, buttonPressDuration: defaults.buttonPressDuration };
 }
 const spotlightDefaultMigrationKey = "bloom-home-layout-spotlight-v1";
-const nav = [
-  [House, "Home", "home"],
-  [Layers3, "Instances", "instances"],
-  [GameControllerIcon, "Games", "games"],
-  [HangerIcon, "Locker", "locker"],
-  [ImagePlus, "Screenshots", "screenshots"],
-  [Orbit, "Portal", "portal"],
-] as const;
+// Preferences are a convenience. A full WebView store must never tear down
+// the running window, including its download queue and file-choice dialogs.
+function readPreference(key: string) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function writePreference(key: string, value: string | null) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+    return true;
+  } catch { return false; }
+}
 function settingsLabel(label: string) {
   return label === "My Profile" ? "Accounts" : label === "Cache" ? "Storage" : label;
 }
@@ -420,7 +437,7 @@ function PercentSlider({ value, onChange, label, min = 0, max = 100, step = 1, u
 }
 
 function useLauncherMenu(open: boolean, close: (value: boolean) => void, trigger: React.RefObject<HTMLButtonElement | null>,
-  menu: React.RefObject<HTMLDivElement | null>, placement: number | ((panel: HTMLDivElement, button: HTMLButtonElement) => void), alignEnd = false, anchor?: { readonly current: HTMLElement | null }, contentKey?: unknown,
+  menu: React.RefObject<HTMLDivElement | null>, placement: number | ((panel: HTMLDivElement, button: HTMLButtonElement) => void), anchor?: { readonly current: HTMLElement | null }, contentKey?: unknown,
   insetContainerRef?: React.RefObject<HTMLElement | null>) {
   const width = typeof placement === 'number' ? placement : 0;
   const placeCustom = typeof placement === 'function' ? placement : undefined;
@@ -435,8 +452,7 @@ function useLauncherMenu(open: boolean, close: (value: boolean) => void, trigger
       // Expand halfway into the gutter on each side of the trigger.
       const wide = container ? (container.width + bounds.width) / 2 : Math.max(bounds.width, width);
       const height = panel.scrollHeight + panel.offsetHeight - panel.clientHeight;
-      const left = container ? (container.left + bounds.left) / 2 : alignEnd ? bounds.right - wide : bounds.left;
-      setPosition(fitFloatingMenu(anchor?.current?.getBoundingClientRect() || bounds, wide, height, left));
+      setPosition(fitFloatingMenu(anchor?.current?.getBoundingClientRect() || bounds, wide, height, bounds));
     };
     place();
     const observer = new ResizeObserver(place);
@@ -463,7 +479,7 @@ function useLauncherMenu(open: boolean, close: (value: boolean) => void, trigger
     window.addEventListener("resize", place); window.addEventListener("scroll", place, true);
     return () => { observer.disconnect(); document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", keyboard);
       window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); };
-  }, [open, width, alignEnd, anchor, contentKey, close, menu, trigger, insetContainerRef, placeCustom]);
+  }, [open, width, anchor, contentKey, close, menu, trigger, insetContainerRef, placeCustom]);
   return position;
 }
 
@@ -502,7 +518,7 @@ export function Select({
   const menuRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
   const focusChoiceOnOpen = useRef(false);
-  const menuPosition = useLauncherMenu(open, setOpen, triggerRef, menuRef, variant === "filter" ? 150 : 116, true, menuAnchorRef, options.length, menuWidthRef);
+  const menuPosition = useLauncherMenu(open, setOpen, triggerRef, menuRef, variant === "filter" ? 150 : 116, menuAnchorRef, options.length, menuWidthRef);
   const showDropdown = useDropdownPresence(open, menuRef);
   useLayoutEffect(() => {
     if (!open || !focusChoiceOnOpen.current) return;
@@ -536,7 +552,7 @@ export function Select({
         {variant === "filter" ? <SlidersHorizontal size={17} /> : <><span className="select-value">{renderOption ? renderOption(value) : value}</span><ChevronDown size={15} className={open ? "rotated" : ""} /></>}
       </button>
       {showDropdown && createPortal(
-        <div ref={menuRef} inert={!open} id={menuId} role="dialog" aria-label={ariaLabel ?? `Choose an option, currently ${value}`} data-content-filter-owner={menuOwner} className="select-menu select-menu-portal" style={{ position: "fixed", top: menuPosition.top, left: menuPosition.left, right: "auto", width: menuPosition.width, maxHeight: menuPosition.maxHeight }}>
+        <><div ref={menuRef} inert={!open} id={menuId} role="dialog" aria-label={ariaLabel ?? `Choose an option, currently ${value}`} data-content-filter-owner={menuOwner} className="select-menu select-menu-portal" style={{ position: "fixed", top: menuPosition.top, left: menuPosition.left, right: "auto", width: menuPosition.width, maxHeight: menuPosition.maxHeight }}>
           {options.map((option) => (
             <button
         type="button"
@@ -548,7 +564,7 @@ export function Select({
             ><span>{renderOption ? renderOption(option) : option}</span>{showCheckmark && option === value && <Check size={17} aria-hidden="true" />}
             </button>
           ))}
-        </div>, menuPortalRef?.current ?? triggerRef.current?.closest("dialog[open]") ?? document.body
+        </div><DropdownPointer anchor={triggerRef} /></>, menuPortalRef?.current ?? triggerRef.current?.closest("dialog[open]") ?? document.body
       )}
     </div>
   );
@@ -1006,11 +1022,14 @@ function SignInPanel({
   );
 }
 function SettingsPage({
+  clientPreview,
+  openingClient,
   applyTheme,
   unresolvedPurge,
   resolvedTheme,
   settings,
   setSettings,
+  onInterfaceChange,
   onSignOut, onStudio,
   profile,
   sidebarImage,
@@ -1034,10 +1053,13 @@ function SettingsPage({
   onAccountAdded,
   onRestartOnboarding, onPreviewOnboarding,
 }: {
+  clientPreview?: ClientPreview;
+  openingClient: boolean;
   unresolvedPurge: React.MutableRefObject<string | null>;
   resolvedTheme: keyof typeof defaultColors;
   settings: SettingsState;
   setSettings: React.Dispatch<React.SetStateAction<SettingsState>>;
+  onInterfaceChange: (mode: SettingsState["interfaceMode"]) => void;
   applyTheme:(id:string)=>Promise<string>;
   onSignOut: () => void;
   onStudio: () => void;
@@ -1081,12 +1103,28 @@ function SettingsPage({
     setSettings(current => ({ ...current, backdrop: { ...current.backdrop, ...patch } }));
   const changeSnowfall = (patch: Partial<SnowfallSettings>) =>
     setSettings(current => ({ ...current, snowfallOptions: { ...current.snowfallOptions, ...patch } }));
+  const setBackgroundSource = (source: BackgroundSettings["source"] | "Instance") => {
+    if (source === "Instance") {
+      update("clientUseLauncherBackground", false);
+    } else if (source === "Image" && !wallpaper.image) {
+      wallpaper.choose();
+    } else {
+      setSettings(current => ({ ...current, clientUseLauncherBackground: true, backdrop: { ...current.backdrop, source } }));
+    }
+  };
   const saveWallpaper = async (file: File | null) => {
-    if (await wallpaper.save(file)) changeBackdrop({ source: file ? "Image" : "Solid color" });
+    if (!await wallpaper.save(file)) return;
+    setSettings(current => ({
+      ...current,
+      clientUseLauncherBackground: clientPreview && file ? true : current.clientUseLauncherBackground,
+      backdrop: { ...current.backdrop, source: file ? "Image" : "Solid color" },
+    }));
   };
   const canvasKey = paletteKey(resolvedTheme, "Background");
   const selectedAccent = settings.customAccent ? "Custom" : accentPresets.find(preset => preset.color === settings.accent)?.name ?? "Custom";
   const activeTab = initialTab || "Appearance";
+  // Keep drafts alive during a temporary Client search, even in a lazy editor.
+  const keepActiveSection = Boolean(clientPreview) || !query.trim();
   const [aboutMessage, setAboutMessage] = useState("");
   const [releaseOptions, setReleaseOptions] = useState<string[]>([]);
   const [javaOptions, setJavaOptions] = useState<string[]>(["Automatic"]);
@@ -1095,7 +1133,7 @@ function SettingsPage({
   const sections = useRef<Record<string, HTMLDivElement | null>>({});
   const pendingRow = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    const scroller = sections.current[activeTab]?.closest("main");
+    const scroller = sections.current[activeTab]?.closest(".cs-scroll,main");
     if (scroller) scroller.scrollTop = 0;
     if (pendingRow.current) {
       const row = pendingRow.current;
@@ -1107,9 +1145,10 @@ function SettingsPage({
     setAddingAccount(activeTab === "My Profile" && addAccount);
     setPendingProfileAccountId(null);
   }, [navigationKey, activeTab, addAccount]);
+  const needle = query.trim().toLowerCase();
   const searchResults = Object.entries(sections.current).flatMap(([label, node]) => {
-    if (!query.trim() || !node) return [];
-    const matches = (text: string) => text.toLowerCase().includes(query.trim().toLowerCase());
+    if (!needle || !node) return [];
+    const matches = (text: string) => text.toLowerCase().includes(needle);
     const results: { section: string; title: string; row: HTMLElement | null }[] = [];
     if (matches(label) || matches(settingsLabel(label)) || matches(node.querySelector<HTMLElement>(".settings-section-heading")?.dataset.sectionHelp ?? "")) results.push({ section: label, title: settingsLabel(label), row: null });
     for (const row of node.querySelectorAll<HTMLElement>("[data-setting-help]")) {
@@ -1118,6 +1157,13 @@ function SettingsPage({
     }
     return results;
   });
+  if (clientPreview && needle) {
+    const rank = (title: string) => {
+      const text = title.toLowerCase();
+      return text === needle ? 0 : text.startsWith(needle) ? 1 : text.includes(needle) ? 2 : 3;
+    };
+    searchResults.sort((a, b) => rank(a.title) - rank(b.title));
+  }
   useEffect(() => {
     void Promise.all([invoke<Release[]>("get_minecraft_releases"), invoke<JavaInstallation[]>("detect_java_installations")]).then(([releases, javas]) => {
       setReleaseOptions(releases.map(release => release.id));
@@ -1131,13 +1177,93 @@ function SettingsPage({
       sections.current[label] = node;
     },
   });
+  const motionControls = <>
+      <SettingsRow title="Reduce motion" description="Use fewer animations throughout the launcher.">
+        <Toggle label="Reduce motion" value={!settings.animations} onChange={value => update("animations", !value)} />
+      </SettingsRow>
+      <SettingsRow title="Ignore system reduced motion" description={settings.ultraPerformance
+        ? "Ultra Performance Mode keeps animations off even with this enabled."
+        : !settings.animations ? "Turn off Reduce motion in Delight to allow animations."
+        : systemReduced ? "Your system has animations turned off. Enable this to allow them in Delight."
+        : "Use Delight’s motion settings without changing your system preferences."}>
+        <Toggle label="Ignore system reduced motion" value={settings.ignoreSystemReducedMotion} onChange={value => update("ignoreSystemReducedMotion", value)} />
+      </SettingsRow>
+      <SettingsRow title="Snowfall" description="Let snowflakes fall across the launcher workspace.">
+        <Toggle label="Snowfall" value={settings.snowfall === true} onChange={value => update("snowfall", value)} />
+      </SettingsRow>
+      {settings.snowfall === true && <div className="snowfall-settings-panel" role="group" aria-label="Snowfall customization">
+        <SettingsRow title="Flake count" description="How many flakes are visible at once.">
+          <PercentSlider label="Flake count" value={settings.snowfallOptions.count} {...snowfallLimits.count} unit="" onChange={count => changeSnowfall({ count })} />
+        </SettingsRow>
+        <SettingsRow title="Speed" description="How quickly flakes fall and drift.">
+          <PercentSlider label="Snowfall speed" value={settings.snowfallOptions.speed} {...snowfallLimits.speed} step={5} onChange={speed => changeSnowfall({ speed })} />
+        </SettingsRow>
+        <SettingsRow title="Size" description="Scale the flakes while keeping their size variation.">
+          <PercentSlider label="Snowflake size" value={settings.snowfallOptions.size} {...snowfallLimits.size} step={5} onChange={size => changeSnowfall({ size })} />
+        </SettingsRow>
+      </div>}
+      {supportsNowPlaying && <SettingsRow title="Show Now Playing" description="Show media from supported Windows apps in the top bar.">
+        <Toggle label="Show Now Playing" value={settings.showNowPlaying} onChange={value => update("showNowPlaying", value)} />
+      </SettingsRow>}
+      <AnimationEffects>
+        <SettingsRow title="Character motion" description="Normal adds relaxed poses and a small response to rotation. Reduced keeps only faint breathing. Off holds the character still.">
+          <div className="character-motion-setting">
+            {(systemReduced || !settings.animations || settings.ultraPerformance) &&
+              <small role="status">Off · {systemReduced ? "System reduced motion" : settings.ultraPerformance ? "Ultra Performance Mode" : "Launcher reduced motion"}</small>}
+            <Select ariaLabel={`Character motion: ${motionLabels[settings.characterMotion]}`}
+              value={motionLabels[settings.characterMotion]} options={Object.values(motionLabels)}
+              onChange={value => update("characterMotion", readMotionMode(value.toLowerCase()))}/>
+          </div>
+        </SettingsRow>
+        <SettingsRow
+          title="Button press duration"
+          description="Choose how quickly buttons press and spring back. Set to 0 for no button pop."
+        >
+          <PercentSlider label="Button pop duration" min={0} max={1500} step={50} unit=" ms"
+            value={settings.buttonPressDuration} onChange={value => update("buttonPressDuration", value)} />
+        </SettingsRow>
+      </AnimationEffects>
+  </>;
+  function surfaceColor(part: "Background" | "Sidebar" | "Panel" | "Island" | "Foreground") {
+    const key = paletteKey(resolvedTheme, part);
+    const name = part === "Foreground" ? "Text" : part === "Panel" ? "Context sidebar" : part === "Sidebar" ? "Icon rail" : part;
+    const color = validColor(settings[key]) ? settings[key] : defaultColors[resolvedTheme][part];
+    return <SettingsRow key={part} title={name} description={{ Background: "The workspace background in this color mode.", Sidebar: "The narrow icon rail and title bar.", Panel: "The wider navigation panel beside the icon rail.", Island: "The centered top-bar control and its expanded panel.", Foreground: "The main text color in this mode." }[part]}>
+      <CustomAccentPicker label={name + " color"} value={color} onApply={value => update(key, part === "Island" ? normalizeIslandColor(value) : value)} />
+    </SettingsRow>;
+  }
+  const railBrightness = (
+      <SettingsRow title="Rail hover brightness" description="Adjust the surface and bevel behind navigation icons.">
+        <PercentSlider label="Rail hover brightness" value={settings.railHoverBrightness} onChange={value => update("railHoverBrightness", value)} />
+      </SettingsRow>
+  );
+  const surfaceColors = (
+    <SettingsGroup icon={SettingsIcons.Layers} title="Surface colors" className="appearance-options">
+      {surfaceColor("Background")}
+      {!clientPreview && <>{surfaceColor("Sidebar")}{surfaceColor("Panel")}</>}
+      {surfaceColor("Island")}
+      {surfaceColor("Foreground")}
+      {!clientPreview && railBrightness}
+      <SettingsRow title="Dividers" description="Adjust the visibility of lines between sections and rows.">
+        <PercentSlider label="Divider strength" value={settings.dividerStrength} onChange={value => update("dividerStrength", value)} />
+      </SettingsRow>
+      {clientPreview && <details className="cs-rails">
+        <summary>Launcher sidebars<ChevronDown size={15} /></summary>
+        {surfaceColor("Sidebar")}{surfaceColor("Panel")}{railBrightness}
+      </details>}
+    </SettingsGroup>
+  );
   return (
     <div className="settings-page">
       {query.trim() && <section className="settings-search-results" aria-label="Settings search results">
-        <h2>Search results</h2>
-        {searchResults.length ? searchResults.map(({ section, title, row }) => <button key={section + title} onClick={() => { pendingRow.current = row; onNavigate(section); }}>
-          <span>{title}</span><small>{settingsLabel(section)}</small><ChevronRight size={16} />
-        </button>) : <p>No settings match “{query.trim()}”.</p>}
+        <h2>Search results{clientPreview && <small aria-live="polite">{searchResults.length}</small>}</h2>
+        {searchResults.length ? searchResults.map(({ section, title, row }) => {
+          const Symbol = settingTabs.find(([, key]) => key === section)?.[0] ?? SettingsIcons.Info;
+          return <button key={section + title} onClick={() => { pendingRow.current = row; onNavigate(section); }}>
+            {clientPreview && <Symbol size={17} aria-hidden="true"/>}
+            <span>{title}</span><small>{settingsLabel(section)}</small><ChevronRight size={16} />
+          </button>;
+        }) : <p>No settings match “{query.trim()}”.</p>}
       </section>}
       <div className="settings-layout">
         <div className="settings-content">
@@ -1163,7 +1289,7 @@ function SettingsPage({
                   onChange={(v) => update("tray", v)}
                 />
               </SettingsRow>
-              <SettingsRow title="Right Sidebar" description="Choose what to show beside the main workspace.">
+              <SettingsRow title="Right Sidebar" description={clientPreview ? "Choose what appears beside pages that use the Launcher layout." : "Choose what to show beside the main workspace."}>
                 <Select ariaLabel={`Right Sidebar: ${settings.rightSidebar}`} value={settings.rightSidebar} options={[...sidebarChoices]}
                   onChange={value => { if (isSidebarChoice(value)) update("rightSidebar", value); }} />
               </SettingsRow>
@@ -1177,6 +1303,11 @@ function SettingsPage({
               </button>
             </SettingsHeading>
             <SettingsGroup icon={SettingsIcons.Monitor} title="Visual style" className="appearance-options">
+              <SettingsRow title="Interface mode" description="Client is an optional download. Both layouts share your accounts, settings and instances.">
+                <SegmentedControl<SettingsState["interfaceMode"]> label="Interface mode" value={settings.interfaceMode}
+                  onChange={onInterfaceChange}
+                  options={[{ value: "Launcher", label: "Launcher", icon: SettingsIcons.Layers }, { value: "Client", label: openingClient ? "Opening…" : "Client", icon: GameControllerIcon }]} />
+              </SettingsRow>
               <SettingsRow title="Color mode" description="Choose how the launcher looks.">
                 <SegmentedControl label="Theme" value={settings.theme} onChange={theme => update("theme", theme)}
                   options={[{ value: "system", label: "System", icon: SettingsIcons.Monitor }, { value: "oled", label: "Dark", icon: SettingsIcons.Moon }, { value: "light", label: "Light", icon: SettingsIcons.Sun }]} />
@@ -1199,22 +1330,10 @@ function SettingsPage({
                 </div>
               </SettingsRow>
             </SettingsGroup>
-            <SettingsGroup icon={SettingsIcons.Layers} title="Surface colors" className="appearance-options">
-              {(["Background", "Sidebar", "Panel", "Island", "Foreground"] as const).map(part => {
-                const key = paletteKey(resolvedTheme, part);
-                const name = part === "Foreground" ? "Text" : part === "Panel" ? "Context sidebar" : part === "Sidebar" ? "Icon rail" : part;
-                const color = validColor(settings[key]) ? settings[key] : defaultColors[resolvedTheme][part];
-                return <SettingsRow key={part} title={name} description={{ Background: "The workspace background in this color mode.", Sidebar: "The narrow icon rail and title bar.", Panel: "The wider navigation panel beside the icon rail.", Island: "The centered top-bar control and its expanded panel.", Foreground: "The main text color in this mode." }[part]}>
-                  <CustomAccentPicker label={name + " color"} value={color} onApply={value => update(key, part === "Island" ? normalizeIslandColor(value) : value)} />
-                </SettingsRow>;
-              })}
-              <SettingsRow title="Rail hover brightness" description="Adjust the surface and bevel behind navigation icons.">
-                <PercentSlider label="Rail hover brightness" value={settings.railHoverBrightness} onChange={value => update("railHoverBrightness", value)} />
-              </SettingsRow>
-              <SettingsRow title="Dividers" description="Adjust the visibility of lines between sections and rows.">
-                <PercentSlider label="Divider strength" value={settings.dividerStrength} onChange={value => update("dividerStrength", value)} />
-              </SettingsRow>
-            </SettingsGroup>
+            {clientPreview ? <div className="cs-palette">
+              {activeTab === "Appearance" && clientPreview.scene}
+              {surfaceColors}
+            </div> : surfaceColors}
             <SettingsGroup icon={SettingsIcons.Sliders} title="Interface" className="appearance-options">
               <SettingsRow title="Font" description="Choose the typeface for launcher menus and controls.">
                 <Select ariaLabel="Interface font" value={settings.interfaceFont} options={[...interfaceFonts]} onChange={font => update("interfaceFont", font as SettingsState["interfaceFont"])} />
@@ -1243,60 +1362,29 @@ function SettingsPage({
                 <SegmentedControl label="Spacing" value={settings.spacing} onChange={spacing => update("spacing", spacing)}
                   options={[{ value: "comfortable", label: "Comfortable" }, { value: "compact", label: "Compact" }]} />
               </SettingsRow>
-              <SettingsRow title="Reduce motion" description="Use fewer animations throughout the launcher.">
-                <Toggle label="Reduce motion" value={!settings.animations} onChange={value => update("animations", !value)} />
-              </SettingsRow>
-              <SettingsRow title="Ignore system reduced motion" description={settings.ultraPerformance
-                ? "Ultra Performance Mode keeps animations off even with this enabled."
-                : !settings.animations ? "Turn off Reduce motion in Delight to allow animations."
-                : systemReduced ? "Your system has animations turned off. Enable this to allow them in Delight."
-                : "Use Delight’s motion settings without changing your system preferences."}>
-                <Toggle label="Ignore system reduced motion" value={settings.ignoreSystemReducedMotion} onChange={value => update("ignoreSystemReducedMotion", value)} />
-              </SettingsRow>
-              <SettingsRow title="Snowfall" description="Let snowflakes fall across the launcher workspace.">
-                <Toggle label="Snowfall" value={settings.snowfall === true} onChange={value => update("snowfall", value)} />
-              </SettingsRow>
-              {settings.snowfall === true && <div className="snowfall-settings-panel" role="group" aria-label="Snowfall customization">
-                <SettingsRow title="Flake count" description="How many flakes are visible at once.">
-                  <PercentSlider label="Flake count" value={settings.snowfallOptions.count} {...snowfallLimits.count} unit="" onChange={count => changeSnowfall({ count })} />
-                </SettingsRow>
-                <SettingsRow title="Speed" description="How quickly flakes fall and drift.">
-                  <PercentSlider label="Snowfall speed" value={settings.snowfallOptions.speed} {...snowfallLimits.speed} step={5} onChange={speed => changeSnowfall({ speed })} />
-                </SettingsRow>
-                <SettingsRow title="Size" description="Scale the flakes while keeping their size variation.">
-                  <PercentSlider label="Snowflake size" value={settings.snowfallOptions.size} {...snowfallLimits.size} step={5} onChange={size => changeSnowfall({ size })} />
-                </SettingsRow>
-              </div>}
-              {supportsNowPlaying && <SettingsRow title="Show Now Playing" description="Show media from supported Windows apps in the top bar.">
-                <Toggle label="Show Now Playing" value={settings.showNowPlaying} onChange={value => update("showNowPlaying", value)} />
-              </SettingsRow>}
-              <AnimationEffects>
-                <SettingsRow title="Character motion" description="Normal adds relaxed poses and a small response to rotation. Reduced keeps only faint breathing. Off holds the character still.">
-                  <div className="character-motion-setting">
-                    {(systemReduced || !settings.animations || settings.ultraPerformance) &&
-                      <small role="status">Off · {systemReduced ? "System reduced motion" : settings.ultraPerformance ? "Ultra Performance Mode" : "Launcher reduced motion"}</small>}
-                    <Select ariaLabel={`Character motion: ${motionLabels[settings.characterMotion]}`}
-                      value={motionLabels[settings.characterMotion]} options={Object.values(motionLabels)}
-                      onChange={value => update("characterMotion", readMotionMode(value.toLowerCase()))}/>
-                  </div>
-                </SettingsRow>
-                <SettingsRow
-                  title="Button press duration"
-                  description="Choose how quickly buttons press and spring back. Set to 0 for no button pop."
-                >
-                  <PercentSlider label="Button pop duration" min={0} max={1500} step={50} unit=" ms"
-                    value={settings.buttonPressDuration} onChange={value => update("buttonPressDuration", value)} />
-                </SettingsRow>
-              </AnimationEffects>
+              {!clientPreview && motionControls}
             </SettingsGroup>
+            {clientPreview && <SettingsGroup icon={Activity} title="Motion and effects" className="appearance-options">
+              {motionControls}
+            </SettingsGroup>}
           </div>
           <div className="settings-section" {...section("Background")}>
             <SettingsHeading title="Background" description="Choose a local wallpaper and adjust how much shows through the launcher." />
-            <SettingsGroup title="Workspace" icon={SettingsIcons.Background} className="appearance-options">
-              <SettingsRow title="Background source" description="Switch to a solid color or use a saved image. Switching to solid keeps your image for later.">
-                <Select ariaLabel="Background source" value={backdrop.source} options={["Solid color", "Image"]} disabled={!!wallpaper.operation}
-                  onChange={value => changeBackdrop({ source: value as BackgroundSettings["source"] })} />
-              </SettingsRow>
+            {clientPreview && activeTab === "Background" && clientPreview.scene}
+            <SettingsGroup title={clientPreview ? "Background source" : "Workspace"} icon={SettingsIcons.Background} className="appearance-options">
+              {clientPreview ? clientPreview.renderSources({
+                value: settings.clientUseLauncherBackground ? backdrop.source : "Instance",
+                wallpaper: wallpaper.source, busy: !!wallpaper.operation, onChange: setBackgroundSource,
+              }) : <>
+                <SettingsRow title="Use launcher background" description="Keep your chosen color or wallpaper across Client pages. Turn this off to follow the selected instance cover.">
+                  <Toggle label="Use launcher background" value={settings.clientUseLauncherBackground}
+                    onChange={value => update("clientUseLauncherBackground", value)} />
+                </SettingsRow>
+                <SettingsRow title="Background source" description="Switch to a solid color or use a saved image. Switching to solid keeps your image for later.">
+                  <Select ariaLabel="Background source" value={backdrop.source} options={["Solid color", "Image"]} disabled={!!wallpaper.operation}
+                    onChange={value => changeBackdrop({ source: value as BackgroundSettings["source"] })} />
+                </SettingsRow>
+              </>}
               <SettingsRow title="Canvas color" description="The workspace color in this theme. It also tints the wallpaper.">
                 <CustomAccentPicker label="Canvas color" value={settings[canvasKey] || defaultColors[resolvedTheme].Background} onApply={value => update(canvasKey, value)} />
               </SettingsRow>
@@ -1308,7 +1396,7 @@ function SettingsPage({
                       event.currentTarget.value = "";
                       if (file) void saveWallpaper(file);
                     }} />
-                  {wallpaper.source && <img src={wallpaper.source} alt="Current wallpaper" />}
+                  {!clientPreview && wallpaper.source && <img src={wallpaper.source} alt="Current wallpaper" />}
                   <button className="settings-action" disabled={wallpaper.image === undefined || !!wallpaper.operation} onClick={wallpaper.choose}>
                     {wallpaper.operation === "saving" ? "Saving…" : wallpaper.image ? "Change image" : "Choose image"}
                   </button>
@@ -1414,14 +1502,14 @@ function SettingsPage({
           </div>
           <div className="settings-section" {...section("Cosmetics")}>
             <SettingsHeading title="Cosmetics" description="Control cloaks and your in-game Delight identity." />
-            <CosmeticsSettings profile={profile} />
+            <CosmeticsSettings key={profile?.id ?? "guest"} profile={profile} />
           </div>
           <div className="settings-section" {...section("Launcher")}>
             <SettingsHeading title="Launcher" description="Control how Delight Launcher starts and launches games." />
             <SettingsGroup title="Home and launching" icon={SettingsIcons.Rocket}>
               <SettingsRow
-                title="Home Layout"
-                description="Choose between Delight's full dashboard and a focused traditional launcher."
+                title={clientPreview ? "Launcher home layout" : "Home Layout"}
+                description={clientPreview ? "Choose which Home page opens when you switch back to Launcher." : "Choose between Delight's full dashboard and a focused traditional launcher."}
               >
                 <Select
                   value={settings.homeLayout}
@@ -1431,7 +1519,7 @@ function SettingsPage({
               </SettingsRow>
               <SettingsRow
                 title="Double Click to Play"
-                description="Quickly double-click an instance to launch it. A single click still opens its page."
+                description={clientPreview ? "Double-click a card to play. A single click selects the instance." : "Double-click an instance in Dashboard to launch it. A single click opens its page."}
               >
                 <Toggle
                   label="Double Click to Play" value={settings.doubleClickToPlay}
@@ -1522,25 +1610,25 @@ function SettingsPage({
           </div>
           <div className="settings-section" {...section("Automations")}>
             <SettingsHeading title="Automations" description="Build routines for your instances, worlds and play sessions." />
-            {activeTab === "Automations" && !query.trim() && (profile ? automations : <button className="settings-action" onClick={()=>onNavigate("My Profile")}>Sign in to use Automations</button>)}
+            {activeTab === "Automations" && keepActiveSection && (profile ? automations : <button className="settings-action" onClick={()=>onNavigate("My Profile")}>Sign in to use Automations</button>)}
           </div>
           <div className="settings-section" {...section("GitHub Packs")}>
             <SettingsHeading title="GitHub Packs" description="Publish releases, follow packs, and share updates." />
-            {activeTab === "GitHub Packs" && !query.trim() && (profile ? <div ref={onPacksHost}/> : <PackSignIn openAccounts={()=>onNavigate("My Profile")}/>)}
+            {activeTab === "GitHub Packs" && keepActiveSection && (profile ? <div ref={onPacksHost}/> : <PackSignIn openAccounts={()=>onNavigate("My Profile")}/>)}
           </div>
           <div className="settings-section" {...section("AI Assistants")}>
             <SettingsHeading title="AI Assistants" description="Connect Codex and manage access to Delight." />
-            {activeTab === "AI Assistants" && !query.trim() && <div ref={onAssistantHost}/>}
+            {activeTab === "AI Assistants" && keepActiveSection && <div ref={onAssistantHost}/>}
           </div>
           <div className="settings-section" {...section("Extensions")}>
             <SettingsHeading title="Extensions" description="Install and manage extensions for this profile on this device." />
-            {activeTab === "Extensions" && !query.trim() && (profile
+            {activeTab === "Extensions" && keepActiveSection && (profile
               ? <Suspense fallback={<p>Loading extensions…</p>}><ExtensionStudio key={profile.id}/></Suspense>
               : <button className="settings-action" onClick={()=>onNavigate("My Profile")}>Sign in to manage extensions</button>)}
           </div>
           <div className="settings-section" {...section("Developer Mode")}>
             <SettingsHeading title="Developer Mode" description="Manage the Local API and choose what connected apps can request." />
-            {activeTab === "Developer Mode" && !query.trim() && (profile
+            {activeTab === "Developer Mode" && keepActiveSection && (profile
               ? <Suspense fallback={<p>Loading developer tools…</p>}><DeveloperMode key={profile.id} player={profile.id}/></Suspense>
               : <button className="settings-action" onClick={()=>onNavigate("My Profile")}>Sign in to use Developer Mode</button>)}
           </div>
@@ -1577,7 +1665,7 @@ function SettingsPage({
               <section className="accounts-library" aria-label="Minecraft accounts">
                 <ul className="settings-account-list" aria-label="Saved Minecraft accounts">
                   {(accounts.length ? accounts : profile ? [profile] : []).map(account => <li key={account.id}>
-                    {activeTab === "My Profile" && !query.trim() && <AccountSkinPortrait accountId={account.id} />}
+                    {activeTab === "My Profile" && keepActiveSection && <AccountSkinPortrait accountId={account.id} />}
                     <b>{account.name}</b>
                     <div className="account-confirm-actions">
                     {account.reconnectRequired && <button className="settings-action" onClick={() => { setPendingProfileAccountId(null); setAddingAccount(true); }}>Reconnect account</button>}
@@ -1595,11 +1683,11 @@ function SettingsPage({
                   <button className="settings-action" onClick={() => setAddingAccount(false)}>Close</button>
                 </div> : <button className="settings-action accounts-add" aria-label="Add Minecraft account" disabled={switchingAccount}
                   onClick={() => { setPendingProfileAccountId(null); setAddingAccount(true); }}><Plus size={16}/>Add account</button>}
-                {profile && activeTab === "My Profile" && !query.trim() && <AccountRole key={profile.id} accountId={profile.id} onStudio={onStudio}/>}
+                {profile && activeTab === "My Profile" && keepActiveSection && <AccountRole key={profile.id} accountId={profile.id} onStudio={onStudio}/>}
               </section>
               </div>
             </SettingsGroup>
-            {activeTab === "My Profile" && !query.trim() && myReports}
+            {activeTab === "My Profile" && keepActiveSection && myReports}
           </div>
           <div className="settings-section" {...section("Advanced")}>
             <SettingsHeading title="Advanced" description="Power-user settings for troubleshooting and development." />
@@ -1642,11 +1730,14 @@ function SettingsPage({
               </SettingsRow>
               <SettingsRow
                 title="Reset Preferences"
-                description="Return Delight Launcher settings to their defaults."
+                description="Restore default settings, including the Launcher interface."
               >
                 <button
                   className="danger-button"
-                  onClick={() => setSettings(defaults)}
+                  onClick={() => {
+                    setSettings(defaults);
+                    onInterfaceChange(defaults.interfaceMode);
+                  }}
                 >
                   Reset settings
                 </button>
@@ -1659,7 +1750,7 @@ function SettingsPage({
     </div>
   );
 }
-type InstanceDraft = {
+export type InstanceDraft = {
   featuredPack?: { edition: string; version: string } | null;
   lastGameLogMs?: number | null;
   id: string;
@@ -1690,7 +1781,7 @@ type JavaInstallation = {
 type Release = { id: string; type: string; url: string };
 
 type InstanceSource = "scratch" | "featured" | "catalog" | "file" | "player-link";
-type SetupStep = "source" | Exclude<InstanceSource, "player-link">;
+type SetupStep = "source" | "github" | Exclude<InstanceSource, "player-link">;
 
 type SourceDraft = {
   draft: InstanceDraft;
@@ -1699,6 +1790,8 @@ type SourceDraft = {
 };
 
 function NewInstancePage({
+  client,
+  github,
   savedDraft,
   onSources,
   onCancel,
@@ -1707,12 +1800,14 @@ function NewInstancePage({
   initialStep,
   featuredLibrary,
 }: {
+  client?: ClientLibraryPages;
+  github?: ReactNode;
   initialStep: SetupStep;
   savedDraft?: SourceDraft;
   onSources?: (draft: SourceDraft) => void;
   featuredLibrary: FeaturedLibrary;
   onCancel: () => void;
-  onCreated: (destination: "home" | "downloads") => void;
+  onCreated: (destination: "home" | "downloads", id?: string) => void;
   defaults: SettingsState;
 }) {
   const [draft, setDraft] = useState<InstanceDraft>(savedDraft?.draft ?? {
@@ -1738,8 +1833,9 @@ function NewInstancePage({
   const [javas, setJavas] = useState<JavaInstallation[]>([]);
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
-  const [step, setStep] = useState<SetupStep | "review-scratch" | "review-file">(initialStep);
-  useLayoutEffect(() => { setMessage(""); setStep(initialStep); }, [initialStep]);
+  const start = client && initialStep === "source" ? "scratch" : initialStep;
+  const [step, setStep] = useState<SetupStep | "review-scratch" | "review-file">(start);
+  useLayoutEffect(() => { setMessage(""); setStep(start); }, [start]);
   const [pack, setPack] = useState<SourceDraft["pack"]>(savedDraft?.pack ?? null);
   const heading = useRef<HTMLHeadingElement>(null);
   const navigate = (next: typeof step) => { setMessage(""); setStep(next); };
@@ -1768,10 +1864,12 @@ function NewInstancePage({
     return () => { current = false; };
   }, []);
   const versionReady = Boolean(draft.version && draft.version !== "Latest release");
-  const update = <K extends keyof InstanceDraft>(
+  // A full release list can contain hundreds of tiles. Keep the updater
+  // stable so typing a name or adjusting memory leaves that list alone.
+  const update = useCallback(<K extends keyof InstanceDraft>(
     key: K,
     value: InstanceDraft[K],
-  ) => setDraft(current => ({ ...current, [key]: value }));
+  ) => setDraft(current => ({ ...current, [key]: value })), []);
   const create = async () => {
     if (saving || importing || !versionReady || !draft.name.trim()) return;
     setSaving(true);
@@ -1784,7 +1882,7 @@ function NewInstancePage({
       setMessage(
         `${saved.loader} instance created and ready to play.`,
       );
-      onCreated("home");
+      onCreated("home", saved.id);
     } catch (error) {
       setMessage(String(error));
     } finally { setSaving(false); }
@@ -1795,7 +1893,7 @@ function NewInstancePage({
     try {
       if (!pack) return;
       const importedId = await invoke<string | null>("import_fabric_modpack", { packPath: pack.path });
-      if (importedId) onCreated("downloads");
+      if (importedId) onCreated("downloads", importedId);
     } catch (error) {
       setMessage(String(error));
     } finally {
@@ -1831,13 +1929,22 @@ function NewInstancePage({
   const javaOptions = [...new Set(["Automatic (Recommended)", draft.java, ...javas.filter(java => java.usable).map(java => `Java ${java.majorVersion} — ${java.path}`)])];
   const busy = saving || importing;
   const showSources = () => onSources ? onSources({ draft, pack, advancedOpen }) : navigate("source");
+  const pickSource = (next: CreationSource) => navigate(next);
+  if (step === "github" && client) return <client.ClientCreation source="github" select={pickSource} home={onCancel} busy={busy}>
+    <div className="cn-github">{github}</div>
+  </client.ClientCreation>;
+  if (step === "catalog" && !versionReady && client) return <client.ClientCreation source="catalog" select={pickSource} home={onCancel} busy={busy}>
+    <div className="cl-empty">{releaseIssue ? <div role="alert">{releaseIssue} <button className="cl-button" onClick={() => setReleaseAttempt(n => n + 1)}>Retry versions</button></div>
+      : <p role="status">Loading releases…</p>}</div>
+  </client.ClientCreation>;
   if (step === "catalog" && !versionReady) return <section className="creation-workspace">
     <button className="creation-button" onClick={showSources}><X size={16}/>Back</button>
     {releaseIssue ? <p role="alert" className="creation-notice">{releaseIssue}<button className="creation-button" onClick={() => setReleaseAttempt(n => n + 1)}>Retry versions</button></p>
       : <p role="status" className="creation-status">Loading releases…</p>}
   </section>;
-  if (step === "catalog" || step === "featured") return <ModrinthPackBrowser key={step} featuredOnly={step === "featured"} initialVersion={draft.version} versions={releases} gameDirectory={draft.directory} featuredLibrary={featuredLibrary}
-    onClose={showSources} onImported={() => onCreated("downloads")} />;
+  if (step === "catalog" || step === "featured") return <ModrinthPackBrowser key={step}
+    client={client && { views: client, home: onCancel, select: pickSource }} featuredOnly={step === "featured"} initialVersion={draft.version} versions={releases} gameDirectory={draft.directory} featuredLibrary={featuredLibrary}
+    onClose={showSources} onImported={id => onCreated("downloads", id)} />;
   const review = step === "review-file" || step === "review-scratch";
   const reviewRows = step === "review-file" && pack ? [
     ["Modpack", pack.name], ["File", pack.path], ["Minecraft", pack.minecraft], ["Fabric Loader", pack.fabric],
@@ -1848,6 +1955,47 @@ function NewInstancePage({
     ["Launch behavior", behaviorOptions.filter(([key]) => draft[key]).map(([,title]) => title).join(", ") || "None"],
     ...(draft.jvmArguments ? [["JVM arguments", draft.jvmArguments]] : []),
   ];
+  const directoryControl = <div className="creation-field"><label htmlFor="creation-directory">Game directory</label>
+          <div className="creation-directory"><input id="creation-directory" value={draft.directory} onChange={e => update("directory", e.target.value)} /><button aria-label="Choose game directory" title="Choose game directory" onClick={() => void chooseDirectory()}><FolderOpen size={18}/></button></div>
+        </div>;
+  const runtimeControls = <><div className="creation-field"><span>Memory allocation</span>
+          <CommitSlider label="Memory allocation" minimum={1024} maximum={8192} step={512} unit=" MB" value={draft.memory} onCommit={v => update("memory",v)}>
+            {value => <MemoryAmount value={value} onChange={v => update("memory",v)} />}
+          </CommitSlider>
+        </div>
+        <div className="creation-field"><span>Java runtime</span><Select ariaLabel="Java runtime" value={draft.java} options={javaOptions} onChange={v => update("java",v)}/></div></>;
+  const advancedControls = <><button className="creation-disclosure" aria-expanded={advancedOpen} aria-controls="new-instance-advanced-options" onClick={() => setAdvancedOpen(!advancedOpen)}>
+      <SlidersHorizontal size={17}/><span>Advanced options</span><ChevronDown size={17}/>
+    </button>
+    {advancedOpen && <div id="new-instance-advanced-options" className="creation-columns creation-advanced">
+      <section className="creation-group"><h2>Instance folders</h2>
+        {folderOptions.map(([key,title]) => {
+          const required = key === "mods" && draft.loader === "Fabric";
+          return <div className="creation-switch" key={key}><span>{title}{required && <small>Required by Fabric</small>}</span>
+            <Toggle label={title} value={required || draft[key]} disabled={required} onChange={v => update(key,v)}/></div>;
+        })}
+      </section>
+      <section className="creation-group"><h2>Launch behavior</h2>
+        {behaviorOptions.map(([key,title]) => <div className="creation-switch" key={key}><span>{title}</span><Toggle label={title} value={draft[key]} onChange={v => update(key,v)}/></div>)}
+        <label className="creation-field"><span>JVM arguments</span><textarea spellCheck={false} value={draft.jvmArguments} onChange={e => update("jvmArguments", e.target.value)} placeholder="Optional Java flags" /></label>
+      </section>
+    </div>}</>;
+  if (client) {
+    const file = step === "file" || step === "review-file";
+    const edit = () => navigate(file ? "file" : "scratch");
+    return <client.ClientCreation source={file ? "file" : "scratch"} home={onCancel} busy={busy} select={pickSource}
+      back={review ? edit : undefined}>
+      <client.ClientSetup draft={draft} update={update} file={file} pack={pack} versions={releases}
+        versionReady={versionReady} review={review ? reviewRows : undefined}
+        advanced={advancedControls} advancedOpen={advancedOpen} runtime={runtimeControls} directory={directoryControl}
+        busy={busy} message={message} versionError={releaseIssue} retry={() => setReleaseAttempt(n => n + 1)}
+        chooseFile={choosePackFile} proceed={() => {
+          if (!review) navigate(file ? "review-file" : "review-scratch");
+          else if (file) void importPack();
+          else void create();
+        }}/>
+    </client.ClientCreation>;
+  }
   return <section className="creation-workspace" aria-label="Create an instance" aria-busy={busy}>
     <header className="creation-header"><h1 ref={heading} tabIndex={-1}>New instance</h1>
       <button className="creation-button" onClick={onCancel} disabled={busy}>Cancel</button>
@@ -1883,35 +2031,13 @@ function NewInstancePage({
           <div className="creation-field"><span>Mod loader</span><Select ariaLabel="Mod loader" value={draft.loader} options={["Vanilla", "Fabric"]} onChange={v => update("loader", v)} /></div>
           <div className="creation-field"><span>Minecraft version</span><Select ariaLabel="Minecraft version" disabled={!versionReady} value={versionReady ? draft.version : "Loading releases…"} options={[...new Set([draft.version, ...releases.map(release => release.id)])]} onChange={v => update("version", v)} /></div>
         </div>
-        <div className="creation-field"><label htmlFor="creation-directory">Game directory</label>
-          <div className="creation-directory"><input id="creation-directory" value={draft.directory} onChange={e => update("directory", e.target.value)} /><button aria-label="Choose game directory" title="Choose game directory" onClick={() => void chooseDirectory()}><FolderOpen size={18}/></button></div>
-        </div>
+        {directoryControl}
       </section>
       <section className="creation-group"><h2>Memory &amp; Java</h2>
-        <div className="creation-field"><span>Memory allocation</span>
-          <CommitSlider label="Memory allocation" minimum={1024} maximum={8192} step={512} unit=" MB" value={draft.memory} onCommit={v => update("memory",v)}>
-            {value => <MemoryAmount value={value} onChange={v => update("memory",v)} />}
-          </CommitSlider>
-        </div>
-        <div className="creation-field"><span>Java runtime</span><Select ariaLabel="Java runtime" value={draft.java} options={javaOptions} onChange={v => update("java",v)}/></div>
+        {runtimeControls}
       </section>
     </div>
-    <button className="creation-disclosure" aria-expanded={advancedOpen} aria-controls="new-instance-advanced-options" onClick={() => setAdvancedOpen(!advancedOpen)}>
-      <SlidersHorizontal size={17}/><span>Advanced options</span><ChevronDown size={17}/>
-    </button>
-    {advancedOpen && <div id="new-instance-advanced-options" className="creation-columns creation-advanced">
-      <section className="creation-group"><h2>Instance folders</h2>
-        {folderOptions.map(([key,title]) => {
-          const required = key === "mods" && draft.loader === "Fabric";
-          return <div className="creation-switch" key={key}><span>{title}{required && <small>Required by Fabric</small>}</span>
-            <Toggle label={title} value={required || draft[key]} disabled={required} onChange={v => update(key,v)}/></div>;
-        })}
-      </section>
-      <section className="creation-group"><h2>Launch behavior</h2>
-        {behaviorOptions.map(([key,title]) => <div className="creation-switch" key={key}><span>{title}</span><Toggle label={title} value={draft[key]} onChange={v => update(key,v)}/></div>)}
-        <label className="creation-field"><span>JVM arguments</span><textarea spellCheck={false} value={draft.jvmArguments} onChange={e => update("jvmArguments", e.target.value)} placeholder="Optional Java flags" /></label>
-      </section>
-    </div>}
+    {advancedControls}
     </>}
     {step !== "source" && <footer className="creation-footer">
       <button className="creation-button" disabled={busy} onClick={() => review ? navigate(step === "review-scratch" ? "scratch" : "file") : showSources()}><X size={16}/>Back</button>
@@ -1939,7 +2065,7 @@ function MemoryAmount({ value, onChange }: { value: number; onChange: (value: nu
     }} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }} /><span>MB</span></label>;
 }
 
-type CatalogItem = { provider: string; projectId: string; slug: string; title: string; summary: string; iconUrl?: string | null; iconSourceUrl?: string | null; author: string; downloads: number; loader: string; gameVersion: string; versionId: string; versionNumber: string; fileName: string; fileSize: number; fileSha512?: string | null; loaders?: string[]; gameVersions?: string[] };
+export type CatalogItem = { provider: string; projectId: string; slug: string; title: string; summary: string; iconUrl?: string | null; iconSourceUrl?: string | null; author: string; downloads: number; loader: string; gameVersion: string; versionId: string; versionNumber: string; fileName: string; fileSize: number; fileSha512?: string | null; loaders?: string[]; gameVersions?: string[] };
 type CatalogSearchResult = { items: CatalogItem[]; offset: number; limit: number; total: number };
 const catalogMemoryCache = new Map<string, CatalogSearchResult>();
 const catalogPrefetches = new Map<string, Promise<CatalogSearchResult>>();
@@ -2038,7 +2164,8 @@ function usePackInstall(featuredLibrary: FeaturedLibrary, gameDirectory: string,
   return { installingId, installError, setInstallError, install, featuredActions };
 }
 
-function ModrinthPackBrowser({ featuredOnly, initialVersion, versions, gameDirectory, featuredLibrary, onClose, onImported }: {
+function ModrinthPackBrowser({ client, featuredOnly, initialVersion, versions, gameDirectory, featuredLibrary, onClose, onImported }: {
+  client?: { views: ClientLibraryPages; home: () => void; select: (source: CreationSource) => void };
   featuredOnly: boolean;
   initialVersion: string;
   versions: Release[];
@@ -2164,18 +2291,8 @@ function ModrinthPackBrowser({ featuredOnly, initialVersion, versions, gameDirec
   };
   const goBack = selection ? returnToPacks : onClose;
   const chosen = delightReleases.find(row => delightReleaseLabel(row) === gameVersion) ?? delightReleases[0];
-  return <section className="creation-workspace creation-catalog" aria-label={featuredOnly ? "Add a Delight modpack" : "Add a Modrinth modpack"} onKeyDown={event => {
-    if (event.key === "Escape" && !installingId && !document.querySelector(".select-menu-portal:not([inert])")) {
-      event.stopPropagation(); goBack();
-    }
-  }}>
-    <header className="creation-header">
-      <div className="creation-catalog-title"><button ref={packActionRef} className="creation-back" disabled={Boolean(installingId)} onClick={goBack}
-        aria-label={selection ? "Back to modpacks" : "Back to new instance"} title={selection ? "Back to modpacks" : "Back to new instance"}><X size={18}/></button>
-        <h1>{selection ? "Choose version" : featuredOnly ? "Delight modpacks" : "Modrinth modpacks"}</h1></div>
-    </header>
-    <CreationSteps current={selection ? 3 : 2} />
-    {featuredEdition ? <FeaturedPackReview edition={featuredEdition} onChoose={edition => { setInstallError(""); setSelection(edition); }} renderer={renderer} error={installError} {...featuredActions} />
+  const chosenEdition = featuredEdition ?? (client && featuredOnly ? chosen : null);
+  const packReview = chosenEdition ? <FeaturedPackReview edition={chosenEdition} onChoose={edition => { setInstallError(""); setSelection(edition); }} renderer={renderer} error={installError} {...featuredActions} />
       : selectedPack ? <section className="creation-release">
       <header className="creation-pack-identity"><span className="creation-pack-art"><CatalogArtwork source={selectedPack.iconUrl} fallback={<PackageOpen size={28}/>} /></span>
         <div><h2>{selectedPack.title}</h2><span>{selectedPack.author}</span></div></header>
@@ -2193,7 +2310,34 @@ function ModrinthPackBrowser({ featuredOnly, initialVersion, versions, gameDirec
             () => invoke<string>("import_modrinth_modpack", { projectId: selectedPack.projectId, versionId: selectedRelease.id }))}>
             <Download size={16}/>{installingId ? "Importing…" : "Import"}</button>
         </> : <p className="creation-status" role="status">No compatible Fabric releases for this pack.</p>}
-    </section> : featuredOnly ? <>
+    </section> : null;
+  const viewOnModrinth = (item: CatalogItem) => void openPeek("https://modrinth.com/modpack/" + encodeURIComponent(item.slug || item.projectId), {
+    label: "Choose a version of " + item.title, run: () => void choosePack(item),
+  }).catch(reason => setError(String(reason)));
+  if (client) {
+    const { ClientCreation, ClientPacks } = client.views;
+    return <ClientCreation source={featuredOnly ? "featured" : "catalog"} select={client.select}
+      home={client.home} busy={!!installingId} back={selectedPack ? returnToPacks : undefined}>
+      <ClientPacks edition={chosenEdition} chooseEdition={edition => { setInstallError(""); setSelection(edition); }}
+        pending={!!installingId} version={gameVersion} versions={versions} changeVersion={setGameVersion}
+        query={query} search={setQuery} items={catalog.items} total={catalog.total} page={page}
+        busy={loading} error={error} retry={() => setRetry(n => n + 1)} visit={viewOnModrinth} select={choosePack}
+        details={packReview} selected={selectedPack} selectedVersion={selectedGameVersion}
+        pagination={pageCount > 1 && <PaginationControls page={page} pages={pageCount} busy={loading} onPage={changePage} />} />
+    </ClientCreation>;
+  }
+  return <section className="creation-workspace creation-catalog" aria-label={featuredOnly ? "Add a Delight modpack" : "Add a Modrinth modpack"} onKeyDown={event => {
+    if (event.key === "Escape" && !installingId && !document.querySelector(".select-menu-portal:not([inert])")) {
+      event.stopPropagation(); goBack();
+    }
+  }}>
+    <header className="creation-header">
+      <div className="creation-catalog-title"><button ref={packActionRef} className="creation-back" disabled={Boolean(installingId)} onClick={goBack}
+        aria-label={selection ? "Back to modpacks" : "Back to new instance"} title={selection ? "Back to modpacks" : "Back to new instance"}><X size={18}/></button>
+        <h1>{selection ? "Choose version" : featuredOnly ? "Delight modpacks" : "Modrinth modpacks"}</h1></div>
+    </header>
+    <CreationSteps current={selection ? 3 : 2} />
+    {packReview ? packReview : featuredOnly ? <>
       <div className="creation-searchbar"><label><Search size={17}/><input aria-label="Search Delight modpacks" placeholder="Search Delight modpacks…" value={query} onChange={event => setQuery(event.target.value)} /></label>
         <Select ariaLabel="Filter packs by Minecraft version" value={gameVersion} options={["All versions", ...delightReleases.map(delightReleaseLabel)]} onChange={setGameVersion} /><span>Fabric</span>
       </div>
@@ -2208,9 +2352,7 @@ function ModrinthPackBrowser({ featuredOnly, initialVersion, versions, gameDirec
           <span className="creation-pack-art"><CatalogArtwork source={item.iconUrl} fallback={<PackageOpen size={22}/>} /></span>
           <div className="creation-pack-copy"><b>{item.title}</b><small>{item.summary || item.author}</small></div>
           <span className="creation-result-size">{formatBytes(item.fileSize)}</span>
-          <button className="creation-back" aria-label={`View ${item.title} on Modrinth`} title="View on Modrinth" onClick={() => void openPeek(`https://modrinth.com/modpack/${encodeURIComponent(item.slug || item.projectId)}`, {
-            label: `Choose a version of ${item.title}`, run: () => void choosePack(item),
-          }).catch(reason => setError(String(reason)))}><ExternalLink size={16}/></button>
+          <button className="creation-back" aria-label={`View ${item.title} on Modrinth`} title="View on Modrinth" onClick={() => viewOnModrinth(item)}><ExternalLink size={16}/></button>
           <button className="creation-button" onClick={() => void choosePack(item)} aria-label={`Choose a version of ${item.title}`}>Select<ChevronRight size={15}/></button>
         </li>)}</ul>}
       {!loading && (error ? <div className="creation-notice" role="alert">{error}<button className="creation-button" onClick={() => setRetry(n => n + 1)}>Retry</button></div>
@@ -2242,17 +2384,17 @@ function InstanceContentActions({
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const position = useLauncherMenu(open, setOpen, triggerRef, menuRef, 184, true);
+  const position = useLauncherMenu(open, setOpen, triggerRef, menuRef, 184);
   const showDropdown = useDropdownPresence(open, menuRef);
   return <>
     <button ref={triggerRef} className="content-dots" aria-haspopup="dialog" aria-label={`Actions for ${item.name}`} aria-expanded={open} onClick={() => setOpen(value => !value)}><MoreHorizontal size={18} /></button>
     {showDropdown && createPortal(
-      <div ref={menuRef} inert={!open} role="dialog" aria-label={`Actions for ${item.name}`} className="select-menu select-menu-portal content-actions-menu" style={{ position: "fixed", top: position.top, left: position.left, right: "auto", width: position.width, maxHeight: position.maxHeight }}>
+      <><div ref={menuRef} inert={!open} role="dialog" aria-label={`Actions for ${item.name}`} className="select-menu select-menu-portal content-actions-menu" style={{ position: "fixed", top: position.top, left: position.left, right: "auto", width: position.width, maxHeight: position.maxHeight }}>
         <button onClick={() => { setOpen(false); onCopy(); }}><Copy size={14} />Copy to instance…</button>
         {onRestore && <button onClick={() => { setOpen(false); onRestore(); }}><RefreshCw size={14} />Restore previous version</button>}
         <button className="view-modrinth-action" onClick={() => { setOpen(false); onView(); }}><ExternalLink size={14} />View on Modrinth</button>
         <button className="delete-content-action" onClick={() => { setOpen(false); void onDelete(); }}><Trash2 size={14} />Delete</button>
-      </div>,
+      </div><DropdownPointer anchor={triggerRef} /></>,
       document.body,
     )}
   </>;
@@ -2265,12 +2407,14 @@ function ContentEmptyState({ title, description, actions }: { title: string; des
   </div>;
 }
 
-function InstanceWorlds({ instanceId, busy, onPlay }: {
+function InstanceWorlds({ instanceId, busy, onPlay, client }: {
   instanceId: string;
   busy: boolean;
   onPlay: (target: PortalTarget) => void;
+  client?: boolean;
 }) {
   const [worlds, setWorlds] = useState<PortalEntry[] | null>(null);
+  const [query, setQuery] = useState("");
   const [failure, setFailure] = useState("");
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -2286,17 +2430,32 @@ function InstanceWorlds({ instanceId, busy, onPlay }: {
     actions={<button onClick={() => setAttempt(value => value + 1)}>Try again</button>} />;
   if (!worlds) return <CatalogLoadingState label="Loading worlds" />;
   if (!worlds.length) return <ContentEmptyState title="No saved worlds yet." />;
-  return <ul className="desktop-worlds" aria-label="Saved worlds">
-    {worlds.map(world => <li className="instance-list-row" key={world.id}>
+  const matches = client ? worlds.filter(world => world.name.toLowerCase().includes(query.trim().toLowerCase()))
+    .sort((a, b) => Number(b.favorite) - Number(a.favorite)) : worlds;
+  const list = <ul className={client ? "ci-world-list" : "desktop-worlds"} aria-label="Saved worlds">
+    {matches.map(world => <li className={client ? undefined : "instance-list-row"} key={world.id}>
       <span className="content-icon"><CatalogArtwork source={world.icon} fallback={<Cuboid size={22} />} /></span>
-      <span className="content-name"><b>{world.name}</b>{world.unavailableReason && <small>{world.unavailableReason}</small>}</span>
+      <span className="content-name"><b title={world.name}>{world.name}</b>
+        {world.unavailableReason ? <small title={world.unavailableReason}>{world.unavailableReason}</small>
+          : client && <small>{world.favorite && "Favorite · "}{world.lastPlayed
+            ? "Last played " + new Date(world.lastPlayed).toLocaleDateString() : world.version}</small>}</span>
       <button disabled={busy || Boolean(world.unavailableReason)} onClick={() => window.dispatchEvent(new CustomEvent("delight-world-automation", {detail:{instance:instanceId,world:world.target}}))}><Database size={15}/>Back up</button>
       <button disabled={busy || Boolean(world.unavailableReason)} onClick={() => onPlay({ kind: "world", target: world.target })}><Play size={15} />Play</button>
     </li>)}
   </ul>;
+  return client ? <section className="ci-worlds">
+    <header className="ci-toolbar">
+      <span className="ci-catalog-title">Saved worlds <small>{worlds.length}</small></span>
+      <label className="ci-search"><Search size={16}/><input type="search" value={query} onChange={e => setQuery(e.target.value)}
+        placeholder="Search worlds" aria-label="Search worlds" />
+        {query && <button aria-label="Clear search" title="Clear search" onClick={() => setQuery("")}><CloseIcon size={15}/></button>}
+      </label>
+    </header>
+    {matches.length ? list : <ContentEmptyState title="No matching worlds." actions={<button onClick={() => setQuery("")}>Show all worlds</button>}/>}
+  </section> : list;
 }
 
-function InstancePage({ refreshLibrary, findMod, pickPersonalIcon, displayIcon, motionEnabled, reportLocation, instance, healthLanding, checkingLaunch, playAnyway, workspaceOpen, contentTasks, groupRole, busy, initialTab = "mods", initialCatalog = false, onPopOut, floating, onPlay, onRename, onExport, onDuplicate, onDelete, onChanged, onInstallContent, onMessage, maintenance }: { refreshLibrary:()=>void; findMod?:string; pickPersonalIcon?: (file: File) => Promise<void>; displayIcon?: string | null; motionEnabled: boolean; reportLocation: { current: ReportLocation }; maintenance: ModMaintenance; healthLanding?: HealthLanding; checkingLaunch:boolean; playAnyway:(target?:PortalTarget,reviewed?:boolean)=>void; onMessage: (message: string, kind?: "notification" | "error") => void; instance: InstanceDraft; contentTasks: ContentDownload[]; groupRole?: PackChannelRole; busy: boolean; initialTab?: InstanceTab; initialCatalog?: boolean; workspaceOpen: boolean; onPopOut: () => void; floating: boolean; onPlay: (target?: PortalTarget) => void; onRename: (name: string) => Promise<void>; onExport: () => Promise<void>; onDuplicate: () => Promise<void>; onDelete: () => Promise<void>; onChanged: (instance: InstanceDraft) => void; onInstallContent: (item: CatalogItem, category: Exclude<InstanceTab, "settings">, replaceFile?: string) => Promise<void> }) {
+function InstancePage({ client, refreshLibrary, findMod, pickPersonalIcon, displayIcon, motionEnabled, reportLocation, instance, healthLanding, checkingLaunch, playAnyway, workspaceOpen, contentTasks, groupRole, busy, initialTab = "mods", initialCatalog = false, onPopOut, floating, onPlay, onRename, onExport, onDuplicate, onDelete, onChanged, onInstallContent, onMessage, maintenance }: { client?: ClientEditor; refreshLibrary:()=>void; findMod?:string; pickPersonalIcon?: (file: File) => Promise<void>; displayIcon?: string | null; motionEnabled: boolean; reportLocation: { current: ReportLocation }; maintenance: ModMaintenance; healthLanding?: HealthLanding; checkingLaunch:boolean; playAnyway:(target?:PortalTarget,reviewed?:boolean)=>void; onMessage: (message: string, kind?: "notification" | "error") => void; instance: InstanceDraft; contentTasks: ContentDownload[]; groupRole?: PackChannelRole; busy: boolean; initialTab?: InstanceTab; initialCatalog?: boolean; workspaceOpen: boolean; onPopOut: () => void; floating: boolean; onPlay: (target?: PortalTarget) => void; onRename: (name: string) => Promise<void>; onExport: () => Promise<void>; onDuplicate: () => Promise<void>; onDelete: () => Promise<void>; onChanged: (instance: InstanceDraft) => void; onInstallContent: (item: CatalogItem, category: Exclude<InstanceTab, "settings">, replaceFile?: string) => Promise<void> }) {
   const [tool,setTool]=useState<ToolsView>();
   const recentKey=JSON.stringify([instance.id,instance.directory,runtimeKey(instance)]);
   const followReview = useContext(FollowUpdateContext)?.reviews[instance.id];
@@ -2314,6 +2473,15 @@ function InstancePage({ refreshLibrary, findMod, pickPersonalIcon, displayIcon, 
   const contentTransfer = useContentTransfer();
   const [tab, setTab] = useState<InstanceTab>(initialTab);
   const [worldsOpen, setWorldsOpen] = useState(false);
+  const [installedFilter, setInstalledFilter] = useState<ContentFilter>("All");
+  const [contentView, setContentView] = useState<ContentView>(() => {
+    try { return client && localStorage.getItem("delight-client-instance-layout") === "list" ? "list" : "tiles"; }
+    catch { return "tiles"; }
+  });
+  function chooseContentView(view: ContentView) {
+    setContentView(view);
+    try { localStorage.setItem("delight-client-instance-layout", view); } catch { /* Session-only layout. */ }
+  }
   const workspaceRef = useRef<HTMLDivElement>(null);
   const { items, ready: contentReady, hasInventory, error: contentError, refresh: loadContent } =
     useInstalledContent(instance, tab === "settings" || workspaceOpen || worldsOpen ? null : tab);
@@ -2321,7 +2489,7 @@ function InstancePage({ refreshLibrary, findMod, pickPersonalIcon, displayIcon, 
   const packArtwork = usePackArtwork(instance.id, tab, contentReady ? items : undefined);
   const health=useHealth(instance.id,JSON.stringify([runtime,instance.memory,instance.java,instance.jvmArguments,
     ...contentTasks.map(t=>[t.id,t.state])]),workspaceOpen||busy,healthLanding?.report);
-  usePageEntrance(workspaceRef, health.open ? "health" : worldsOpen ? "worlds" : tab, motionEnabled && !workspaceOpen, "tab");
+  usePageEntrance(workspaceRef, health.open ? "health" : worldsOpen ? "worlds" : tab, motionEnabled && !workspaceOpen && !client, "tab");
   const inventoryKey=JSON.stringify(items.map(i=>[i.fileName,i.size,i.enabled]));
   const inventories=useRef(new Map<string,string>());
   useEffect(()=>{
@@ -2408,25 +2576,30 @@ function InstancePage({ refreshLibrary, findMod, pickPersonalIcon, displayIcon, 
       return current && installed ? { ...current, installed: true, canInstall: false, installedVersion: installed.version || current.installedVersion } : current;
     });
   }, [instance.id, tab, contentCompletionKey]);
-  useEffect(() => { setName(instance.name); setMemory(instance.memory); setJvmArguments(instance.jvmArguments); }, [instance]);
+  useEffect(() => { setMemory(instance.memory); }, [instance.memory]);
+  useEffect(() => { setJvmArguments(instance.jvmArguments); }, [instance.jvmArguments]);
   useEffect(() => {
     setModDrawer(null);
   }, [instance.id, tab, browsingCatalog, catalogFilters, catalogVersion]);
   const drawerCatalogItem = browsingCatalog && modDrawer?.key.startsWith("catalog:") ?
     [ ...catalog.items,...(recentProjects.get(recentKey)??[]) ].find(item => item.projectId===modDrawer.projectId && item.fileName===modDrawer.fileName) : undefined;
+  const installedSelection = modDrawer?.key.startsWith("local:")
+    ? items.find(file => file.fileName === modDrawer.fileName) : undefined;
   const projectId = modDrawer?.projectId;
   const gameVersion = drawerCatalogItem?.gameVersion || instance.version;
   const loader = drawerCatalogItem?.loaders?.[0] || drawerCatalogItem?.loader.toLowerCase().split(",")[0];
-  const versionId = drawerCatalogItem?.versionId;
+  const versionId = drawerCatalogItem?.versionId ?? (installedSelection && maintenanceReport?.installedReleases?.[installedSelection.fileName]?.versionId);
+  const detailCategory = tab === "settings" ? "mods" : tab;
   const loadDetails = useCallback(() => invoke<ModProjectDetails>("get_modrinth_project_details",
-    { projectId, gameVersion, category: "mods", loader, versionId }), [projectId, gameVersion, loader, versionId]);
-  const details = usePanel(modDetailsCache, projectId ? JSON.stringify([projectId, gameVersion, loader, versionId]) : null, loadDetails);
-  const instanceMenuPosition = useLauncherMenu(menuOpen, setMenuOpen, instanceMenuTriggerRef, instanceMenuRef, 240, true);
+    { projectId, gameVersion, category: detailCategory, loader, versionId }), [projectId, gameVersion, detailCategory, loader, versionId]);
+  const details = usePanel(modDetailsCache, projectId ? JSON.stringify([detailCategory, projectId, gameVersion, loader, versionId]) : null, loadDetails);
+  const instanceMenuPosition = useLauncherMenu(menuOpen, setMenuOpen, instanceMenuTriggerRef, instanceMenuRef, client ? 620 : 240);
   const showInstanceMenu = useDropdownPresence(menuOpen, instanceMenuRef);
   useEffect(() => { if (!menuOpen) setConfirmInstanceDelete(false); }, [menuOpen]);
   const positionKey=recentKey+tab;
   useLayoutEffect(() => {
     setModImport({});
+    setInstalledFilter("All");
     if (preserveInitialCatalog.current) { preserveInitialCatalog.current = false; return; }
     const saved = !initialSearch.current ? installedPositions.get(positionKey) : undefined;
     installedView.current=saved??null;
@@ -2453,7 +2626,7 @@ function InstancePage({ refreshLibrary, findMod, pickPersonalIcon, displayIcon, 
     }
     setRenderedItemCount(10);
     if (contentListRef.current) contentListRef.current.scrollTop = 0;
-  }, [tab, browsingCatalog, search, contentPage, instance.id, catalogFilters, catalogVersion]);
+  }, [tab, browsingCatalog, search, contentPage, instance.id, catalogFilters, catalogVersion, installedFilter]);
   useEffect(() => {
     if (!browsingCatalog || tab === "settings") return;
     const category = tab;
@@ -2556,6 +2729,7 @@ function InstancePage({ refreshLibrary, findMod, pickPersonalIcon, displayIcon, 
     recentProjects.set(recentKey,[item,...(recentProjects.get(recentKey)??[]).filter(other=>other.projectId!==item.projectId)].slice(0,16));
     if(recentProjects.size>12)recentProjects.delete(recentProjects.keys().next().value!);
   };
+  const catalogSection = tab === "mods" ? "mod" : tab === "resourcepacks" ? "resourcepack" : "shader";
   const showVersions = (item: CatalogItem) => {
     const installedItem = matchingInstalledItem(item);
     setModDrawer({
@@ -2569,8 +2743,8 @@ function InstancePage({ refreshLibrary, findMod, pickPersonalIcon, displayIcon, 
       summary: item.summary,
       fileName: item.fileName,
       fileSize: item.fileSize,
-      projectUrl: `https://modrinth.com/mod/${encodeURIComponent(item.slug || item.projectId)}`,
-      canInstall: !catalogItemInstalled(item) && !catalogInstallRestriction(item, instance),
+      projectUrl: `https://modrinth.com/${catalogSection}/${encodeURIComponent(item.slug || item.projectId)}`,
+      canInstall: !catalogItemInstalled(item) && (tab !== "mods" || !catalogInstallRestriction(item, instance)),
       installed: catalogItemInstalled(item),
     });
   };
@@ -2580,6 +2754,14 @@ function InstancePage({ refreshLibrary, findMod, pickPersonalIcon, displayIcon, 
     void openPeek(projectId
       ? "https://modrinth.com/mod/" + encodeURIComponent(projectId)
       : "https://modrinth.com/discover/" + section + "?q=" + encodeURIComponent(item.name));
+  };
+  const inspectInstalled = (item: InstanceContentItem) => {
+    if (!client) { openInstalledProject(item); return; }
+    setModDrawer({
+      key: "local:" + item.id, title: item.name || item.fileName, icon: packArtwork[item.fileName] || item.icon,
+      projectId: knownRelease(item)?.projectId, installedVersion: item.version, source: "Installed",
+      fileName: item.fileName, fileSize: item.size, canInstall: false, installed: true, author: "", summary: "",
+    });
   };
   const queueCatalogInstall = async (item: CatalogItem, specificVersion = false, replaceFile?: string) => {
     if (tab === "settings" || catalogItemInstalled(item, specificVersion) || (tab === "mods" && catalogInstallRestriction(item, instance))) return;
@@ -2604,7 +2786,13 @@ function InstancePage({ refreshLibrary, findMod, pickPersonalIcon, displayIcon, 
       setPendingCatalogItems(current => { const next = new Set(current); next.delete(key); return next; });
     }
   };
-  const visibleItems = items.filter(item => item.name.toLowerCase().includes(search.toLowerCase()))
+  const updateNames = new Set(tab === "mods" ? maintenanceReport?.updates.map(update => update.fileName) : []);
+  const enabledCount = client ? items.filter(item => item.enabled).length : 0;
+  const installedMatches = (item: InstanceContentItem) => installedFilter === "All" ||
+    (installedFilter === "Updates" ? updateNames.has(item.fileName) : item.enabled === (installedFilter === "Enabled"));
+  const phrase = search.toLowerCase();
+  const visibleItems = items.filter(item => installedMatches(item) && (item.name.toLowerCase().includes(phrase)
+    || (client && item.fileName.toLowerCase().includes(phrase))))
     .sort((a,b)=>a.name.localeCompare(b.name));
   const pageCount = Math.max(1, Math.ceil(visibleItems.length / 50));
   const safePage = Math.min(contentPage, pageCount);
@@ -2640,7 +2828,7 @@ function InstancePage({ refreshLibrary, findMod, pickPersonalIcon, displayIcon, 
     const observer = new ResizeObserver(fillViewport);
     observer.observe(list);
     return () => observer.disconnect();
-  }, [workspaceOpen, tab, worldsOpen, renderedItemCount, totalOnPage, browsingCatalog, catalogLoading, contentReady, contentPage, instance.id, search]);
+  }, [workspaceOpen, tab, worldsOpen, health.open, renderedItemCount, totalOnPage, browsingCatalog, catalogLoading, contentReady, contentPage, instance.id, search, contentView]);
   const changeCatalogPage = (nextPage: number) => {
     if (tab === "settings") return;
     const cached = cachedCatalogPage(catalogCacheKey(tab, catalogGameVersion, search, nextPage, activeCatalogFilters));
@@ -2657,8 +2845,7 @@ function InstancePage({ refreshLibrary, findMod, pickPersonalIcon, displayIcon, 
   };
   const openCatalogProject = (item: CatalogItem) => {
     if (tab === "mods") rememberMod(item);
-    const section = tab === "mods" ? "mod" : tab === "resourcepacks" ? "resourcepack" : "shader";
-    void openPeek(`https://modrinth.com/${section}/${encodeURIComponent(item.slug || item.projectId)}`, peekAdd(item),
+    void openPeek(`https://modrinth.com/${catalogSection}/${encodeURIComponent(item.slug || item.projectId)}`, peekAdd(item),
       tab === "mods" ? () => showVersions(item) : undefined);
   };
   const openCatalog = () => {
@@ -2697,7 +2884,7 @@ function InstancePage({ refreshLibrary, findMod, pickPersonalIcon, displayIcon, 
     if (cached) { setCatalog(cached); setCatalogLoading(false); } else setCatalogLoading(true);
   };
   useEffect(() => {
-    if (workspaceOpen || health.open || applyingMods || updatingVersion || tab === "settings") { setDraggingContent(false); return; }
+    if (workspaceOpen || worldsOpen || health.open || applyingMods || updatingVersion || tab === "settings") { setDraggingContent(false); return; }
     const category = tab;
     let active = true;
     const subscription = getCurrentWindow().onDragDropEvent((event) => {
@@ -2713,16 +2900,21 @@ function InstancePage({ refreshLibrary, findMod, pickPersonalIcon, displayIcon, 
           ? invoke<string[]>("import_instance_mod_files", { instanceId: instance.id, paths })
           : invoke<string[]>("import_instance_content_files", { instanceId: instance.id, category, paths });
         void importRequest
-          .then((names) => {
+          .then(() => {
             installedView.current = null;
             setBrowsingCatalog(false); setSearch(""); setContentPage(1);
             if (category === "mods") {
-              setModImport(names.length ? {} : { error: "Already installed." });
+              setModImport({});
               void maintenance.check(instance.id, true);
             }
             return refreshInstalledContent(instance, category, true);
           })
           .catch(error => {
+            if (error === "__cancelled__") {
+              setModImport({});
+              void refreshInstalledContent(instance, category, true);
+              return;
+            }
             if (category === "mods") {
               const message = userError(error);
               const conflict = message.match(/Replace installed mod: (.+) is already enabled\.$/);
@@ -2734,7 +2926,7 @@ function InstancePage({ refreshLibrary, findMod, pickPersonalIcon, displayIcon, 
       }
     });
     return () => { active = false; void subscription.then(unlisten => unlisten()); };
-  }, [workspaceOpen, health.open, applyingMods, updatingVersion, tab, instance.id]);
+  }, [workspaceOpen, worldsOpen, health.open, applyingMods, updatingVersion, tab, instance.id]);
   const contentTabs: Array<[Exclude<InstanceTab, "settings">, string, typeof Puzzle]> = [["mods", "Mods", Puzzle], ["resourcepacks", "Resource packs", Layers3], ["shaderpacks", "Shaders", WandSparkles]];
   const versionReviewContent = versionReview ? (<MinecraftModUpdate<InstanceDraft> key={runtime} instanceId={instance.id} current={instance.version}
         busy={busy} downgradeOnly={downgradeOnly} Select={Select} onBusy={setUpdatingVersion} onBack={closeVersionReview} onUpdated={updated => {
@@ -2745,7 +2937,105 @@ function InstancePage({ refreshLibrary, findMod, pickPersonalIcon, displayIcon, 
           if (runtimeKey(updated) === runtime) void maintenance.check(updated.id, true);
         }} />) : null;
   if (workspaceOpen) return null;
-  return <div ref={workspaceRef} className="instance-workspace">
+  const filterControls = tab === "mods" && <CatalogFilterControls active={browsingCatalog} SelectControl={Select} value={catalogFilters} version={catalogVersion} instanceVersion={instance.version} changed={catalogFiltered}
+              onChange={value => { setCatalogFilters(value); setContentPage(1); }} onVersion={value => { setCatalogVersion(value); setContentPage(1); }}
+              onReset={resetCatalogFilters} />;
+  const playDisabled = busy || updatingVersion || health.saving || checkingLaunch || (!!client && savingSettings);
+  const CatalogLoading = client?.CatalogLoading ?? CatalogSkeleton;
+  const ProjectDetails = client?.Project ?? ModVersionsDialog;
+  const pendingTask = (id?: string) => contentTasks.find(task => task.instanceId === instance.id && task.category === tab &&
+    task.projectId === id && contentPending(task));
+  const dirty = name !== instance.name || memory !== instance.memory || loaderVersion !== undefined || jvmArguments !== instance.jvmArguments;
+  const modChecks = <InstanceModMaintenance entry={maintenanceEntry} disabled={applyingMods}
+    onCheck={() => void maintenance.recheck(instance.id)}
+    onReview={() => { setWorldsOpen(false); setTab("mods"); modsTabButton.current?.focus(); }} />;
+  const icon = <>
+    <button className="instance-icon-picker" onClick={() => iconInput.current?.click()} aria-label="Change instance icon" title={pickPersonalIcon ? "Change personal pack icon" : "Change instance icon"}>{displayIcon ? <img src={displayIcon} alt="" /> : client ? <Cuboid size={28} /> : <b className="instance-icon-fallback" aria-hidden="true">?</b>}<span aria-hidden="true"><ArrowRightLeft size={27} /></span></button>
+    <input ref={iconInput} type="file" accept={pickPersonalIcon ? "image/png,image/jpeg,image/webp" : "image/png,image/jpeg"} hidden onChange={event => { chooseIcon(event.target.files?.[0]); event.target.value = ""; }} />
+  </>;
+  const instanceTitle = <h1 aria-label={instance.name}><InstanceName name={instance.name} onRename={onRename} disabled={savingSettings} /></h1>;
+  const badge = <HealthBadge model={health}/>;
+  const play = <button className="instance-play" disabled={playDisabled} aria-busy={checkingLaunch}
+        onClick={() => health.open && health.alerts ? playAnyway(healthLanding?.target,healthLanding?.reviewed) : onPlay(health.open?healthLanding?.target:undefined)}>
+        {client?.playStatus ?? (health.open && health.alerts ? <><Play size={17}/>Play anyway</> : hasUpdate(followReview) ? <><Download size={17}/>View update</> : <><Play size={17}/>Play</>)}
+    </button>;
+  const menuGroup = (title: string, children: ReactNode) => client
+    ? <section><h3>{title}</h3>{children}</section> : children;
+  const actions = <>
+    <button className="instance-more desktop-open-folder" aria-label="Open instance folder" title="Open instance folder" onClick={() => void invoke("open_instance_folder", { instanceId: instance.id }).catch(error => onMessage(String(error), "error"))}><FolderOpen size={20} /></button>
+    <div className="instance-more-wrap"><button ref={instanceMenuTriggerRef} className="instance-more" title="Instance actions" disabled={health.saving} aria-haspopup="dialog" aria-expanded={menuOpen} aria-label={`Actions for ${instance.name}`} onClick={() => setMenuOpen(value => !value)}><MoreHorizontal size={20} /></button>{showInstanceMenu && createPortal(<><div ref={instanceMenuRef} inert={!menuOpen} role="dialog" aria-label={`Actions for ${instance.name}`} className={"select-menu select-menu-portal instance-folder-menu" + (client ? " ci-command-menu" : "")} style={{ position: "fixed", top: instanceMenuPosition.top, left: instanceMenuPosition.left, right: "auto", width: instanceMenuPosition.width, maxHeight: instanceMenuPosition.maxHeight }}>
+      {menuGroup("Tools", <>
+      {([["Snapshots & undo",Database], ...((tab==="mods" && instance.loader.toLowerCase()==="fabric")?
+        [["Manage mods",ListOrdered],["Dependencies",Puzzle],["Recently viewed",RefreshCw]] as const : [])] as const).map(([label,Icon])=>
+        <button key={label} className="instance-menu-action" disabled={label==="Manage mods" && (!contentReady || busy || applyingMods || modsQueued) || label==="Snapshots & undo" && busy}
+          onClick={()=>{setMenuOpen(false);setTool(label)}}><Icon size={18}/><span><b>{label}</b></span></button>)}
+      </>)}
+      {!client && <span className="instance-menu-divider"/>}
+      {menuGroup("Launch and files", <>
+      <button className="instance-menu-action" onClick={() => { setMenuOpen(false); onPopOut(); }}><ExternalLink size={18} /><span><b>{floating ? "Put away floating controls" : "Pop out Play controls"}</b></span></button>
+      <button className="instance-menu-action" onClick={() => { setMenuOpen(false); void invoke("open_instance_folder", { instanceId: instance.id }); }}><FolderOpen size={18} /><span><b>Open folder</b></span></button>
+      <button className="instance-menu-action" onClick={() => { setMenuOpen(false); void invoke("open_instance_folder", { instanceId: instance.id, category: "mods" }); }}><PackageOpen size={18} /><span><b>Open mods folder</b></span></button>
+      {instance.loader.toLowerCase() === "fabric" && <button type="button" className="instance-menu-action"
+        disabled={applyingMods || modsQueued || updatingVersion}
+        onClick={() => {
+          setMenuOpen(false);
+          instanceMenuTriggerRef.current?.focus({ preventScroll: true });
+          maintenance.requestUpdate(instance.id);
+        }}><Download size={18} /><span><b>{applyingMods ? "Updating\u2026" : modsQueued ? "Update queued" : "Update all"}</b></span></button>}
+      <button className="instance-menu-action"
+        disabled={busy || updatingVersion || instance.loader.toLowerCase() !== "fabric"}
+        title={instance.loader.toLowerCase() !== "fabric" ? "Pack downgrades currently support Fabric instances." : undefined}
+        onClick={() => { if(health.open)health.toggle(); setMenuOpen(false); setDowngradeOnly(true); setVersionReview(true); }}>
+        <Download size={18} /><span><b>Downgrade pack</b></span>
+      </button>
+      </>)}
+      {menuGroup("Instance", <>
+      {client ?
+        <button className="instance-menu-action" onClick={() => { setMenuOpen(false); client.editCover(); }}>
+          <ImagePlus size={18}/><span><b>Change cover</b></span>
+        </button>
+      : <span className="instance-menu-divider" />}
+      <button className="instance-menu-action described" disabled={instanceMenuBusy !== null || busy} onClick={() => { setInstanceMenuBusy("duplicate"); void onDuplicate().finally(() => { setInstanceMenuBusy(null); setMenuOpen(false); }); }}><Copy size={18} /><span><b>{instanceMenuBusy === "duplicate" ? "Duplicating…" : "Duplicate instance"}</b></span></button>
+      <button className="instance-menu-action" onClick={() => { if(health.open)health.toggle(); setWorldsOpen(false); setTab("settings"); setMenuOpen(false); }}><SettingsIcon size={18} /><span><b>Instance settings</b></span></button>
+      <button className="instance-menu-action" disabled={busy || instanceMenuBusy !== null} onClick={() => { setInstanceMenuBusy("export"); void onExport().catch(() => {}).finally(() => { setInstanceMenuBusy(null); setMenuOpen(false); }); }}><Download size={18} /><span><b>{instanceMenuBusy === "export" ? "Exporting…" : "Export ZIP"}</b></span></button>
+      {!client && <span className="instance-menu-divider danger" />}
+      <button className={`instance-menu-action instance-menu-delete ${confirmInstanceDelete ? "confirm" : ""}`} disabled={instanceMenuBusy !== null || busy} onClick={() => { if (!confirmInstanceDelete) { setConfirmInstanceDelete(true); return; } setInstanceMenuBusy("delete"); void onDelete().finally(() => { setInstanceMenuBusy(null); setMenuOpen(false); }); }}><Trash2 size={18} /><span><b>{instanceMenuBusy === "delete" ? "Deleting…" : confirmInstanceDelete ? "Delete instance and files?" : "Delete instance"}</b></span></button>
+      </>)}
+    </div><DropdownPointer anchor={instanceMenuTriggerRef} /></>, document.body)}</div>
+  </>;
+  const summaries = !health.open&&<ExtensionSummaries loader={instance.loader} version={instance.version} memoryMB={instance.memory}/>;
+  const destinations = [...contentTabs, ["worlds", "Worlds", Globe], ["settings", "Settings", SettingsIcon]] as const;
+  const tabs = <div className={client ? "ch-sections ci-tabs" : "instance-content-segments"} role="tablist" aria-label="Instance content"
+    onKeyDown={client ? event => {
+      if (event.altKey || event.ctrlKey || event.metaKey || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled"));
+      if (!buttons.length) return;
+      const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 :
+        (index + (event.key === "ArrowLeft" ? -1 : 1) + buttons.length) % buttons.length;
+      event.preventDefault();
+      event.stopPropagation();
+      buttons[next].focus({preventScroll:true});
+      buttons[next].click();
+    } : undefined}>
+    {destinations.map(([id, label, Icon]) => {
+      const current = !health.open && (worldsOpen ? id === "worlds" : tab === id);
+      return <button key={id} ref={id === "mods" ? modsTabButton : undefined}
+        className={current ? "active" : ""} role="tab" data-ask-target={id === "worlds" || id === "settings" ? undefined : id}
+        aria-label={id === "settings" ? "Instance settings" : undefined}
+        aria-current={client && current ? "page" : undefined} aria-selected={current}
+        tabIndex={client && !current && !health.open ? -1 : undefined}
+        disabled={!!client && (health.saving || updatingVersion)}
+        onClick={() => {
+          if (health.open) health.toggle();
+          if (client && versionReview && !downgradeOnly) setVersionReview(false);
+          setWorldsOpen(id === "worlds");
+          if (id !== "worlds") setTab(id);
+        }}><Icon size={16} aria-hidden="true" /><span className="segment-label">{label}</span></button>;
+    })}
+  </div>;
+  return <div ref={workspaceRef} className={client ? "instance-workspace ci-editor" : "instance-workspace"}
+    data-destination={client ? health.open ? "health" : worldsOpen ? "worlds" : tab : undefined}>
     {tool && <InstanceTools key={tool} view={tool} id={instance.id} close={()=>setTool(undefined)}
       notify={message=>onMessage(message)} items={items} updates={maintenanceReport?.updates.map(u=>u.fileName)??[]}
       update={files=>maintenance.requestUpdate(instance.id,files)}
@@ -2767,48 +3057,25 @@ function InstancePage({ refreshLibrary, findMod, pickPersonalIcon, displayIcon, 
       {!recentProjects.get(recentKey)?.length && <p>Open a mod in this instance’s catalog to see it here.</p>}</>}
     </InstanceTools>}
     {draggingContent && <div className="content-drop-overlay" role="status" aria-label={`Drop files into ${categoryLabel}`}><FileDown className="content-drop-symbol" size={58} aria-hidden="true" /></div>}
-    <div className="desktop-breadcrumb"><Cuboid size={16} />Instances <ChevronRight size={13} /><strong>{instance.name}</strong></div>
-<section className="instance-hero-panel"><div className="instance-hero-main"><div className="instance-identity"><button className="instance-icon-picker" onClick={() => iconInput.current?.click()} aria-label="Change instance icon" title={pickPersonalIcon ? "Change personal pack icon" : "Change instance icon"}>{displayIcon ? <img src={displayIcon} alt="" /> : <b className="instance-icon-fallback" aria-hidden="true">?</b>}<span aria-hidden="true"><ArrowRightLeft size={27} /></span></button><input ref={iconInput} type="file" accept={pickPersonalIcon ? "image/png,image/jpeg,image/webp" : "image/png,image/jpeg"} hidden onChange={event => { chooseIcon(event.target.files?.[0]); event.target.value = ""; }} /><div><h1 aria-label={instance.name}><InstanceName name={instance.name} onRename={onRename} disabled={savingSettings} /></h1><p>{instance.version} • {instance.loader}</p><small>{instance.directory}</small></div></div><div className="instance-hero-actions">
-      <HealthBadge model={health}/>
-      <button className="instance-play" disabled={busy || updatingVersion || health.saving || checkingLaunch} aria-busy={checkingLaunch}
-        onClick={() => health.open && health.alerts ? playAnyway(healthLanding?.target,healthLanding?.reviewed) : onPlay(health.open?healthLanding?.target:undefined)}>
-        {health.open && health.alerts ? <><Play size={17}/>Play anyway</> : hasUpdate(followReview) ? <><Download size={17}/>View update</> : <><Play size={17}/>Play</>}</button><button className="instance-more desktop-open-folder" aria-label="Open instance folder" title="Open instance folder" onClick={() => void invoke("open_instance_folder", { instanceId: instance.id }).catch(error => onMessage(String(error), "error"))}><FolderOpen size={20} /></button><div className="instance-more-wrap"><button ref={instanceMenuTriggerRef} className="instance-more" disabled={health.saving} aria-haspopup="dialog" aria-expanded={menuOpen} aria-label={`Actions for ${instance.name}`} onClick={() => setMenuOpen(value => !value)}><MoreHorizontal size={20} /></button>{showInstanceMenu && createPortal(<div ref={instanceMenuRef} inert={!menuOpen} role="dialog" aria-label={`Actions for ${instance.name}`} className="select-menu select-menu-portal instance-folder-menu" style={{ position: "fixed", top: instanceMenuPosition.top, left: instanceMenuPosition.left, right: "auto", width: instanceMenuPosition.width, maxHeight: instanceMenuPosition.maxHeight }}>
-      {([["Snapshots & undo",Database], ...((tab==="mods" && instance.loader.toLowerCase()==="fabric")?
-        [["Manage mods",ListOrdered],["Dependencies",Puzzle],["Recently viewed",RefreshCw]] as const : [])] as const).map(([label,Icon])=>
-        <button key={label} className="instance-menu-action" disabled={label==="Manage mods" && (!contentReady || busy || applyingMods || modsQueued) || label==="Snapshots & undo" && busy}
-          onClick={()=>{setMenuOpen(false);setTool(label)}}><Icon size={18}/><span><b>{label}</b></span></button>)}
-      <span className="instance-menu-divider"/>
-      <button className="instance-menu-action" onClick={() => { setMenuOpen(false); onPopOut(); }}><ExternalLink size={18} /><span><b>{floating ? "Put away floating controls" : "Pop out Play controls"}</b></span></button>
-      <button className="instance-menu-action" onClick={() => { setMenuOpen(false); void invoke("open_instance_folder", { instanceId: instance.id }); }}><FolderOpen size={18} /><span><b>Open folder</b></span></button>
-      <button className="instance-menu-action" onClick={() => { setMenuOpen(false); void invoke("open_instance_folder", { instanceId: instance.id, category: "mods" }); }}><PackageOpen size={18} /><span><b>Open mods folder</b></span></button>
-      {instance.loader.toLowerCase() === "fabric" && <button type="button" className="instance-menu-action"
-        disabled={applyingMods || modsQueued || updatingVersion}
-        onClick={() => {
-          setMenuOpen(false);
-          instanceMenuTriggerRef.current?.focus({ preventScroll: true });
-          maintenance.requestUpdate(instance.id);
-        }}><Download size={18} /><span><b>{applyingMods ? "Updating\u2026" : modsQueued ? "Update queued" : "Update all"}</b></span></button>}
-      <button className="instance-menu-action"
-        disabled={busy || updatingVersion || instance.loader.toLowerCase() !== "fabric"}
-        title={instance.loader.toLowerCase() !== "fabric" ? "Pack downgrades currently support Fabric instances." : undefined}
-        onClick={() => { if(health.open)health.toggle(); setMenuOpen(false); setDowngradeOnly(true); setVersionReview(true); }}>
-        <Download size={18} /><span><b>Downgrade pack</b></span>
-      </button>
-      <span className="instance-menu-divider" />
-      <button className="instance-menu-action described" disabled={instanceMenuBusy !== null || busy} onClick={() => { setInstanceMenuBusy("duplicate"); void onDuplicate().finally(() => { setInstanceMenuBusy(null); setMenuOpen(false); }); }}><Copy size={18} /><span><b>{instanceMenuBusy === "duplicate" ? "Duplicating…" : "Duplicate instance"}</b></span></button>
-      <button className="instance-menu-action" onClick={() => { if(health.open)health.toggle(); setWorldsOpen(false); setTab("settings"); setMenuOpen(false); }}><SettingsIcon size={18} /><span><b>Instance settings</b></span></button>
-      <button className="instance-menu-action" disabled={busy || instanceMenuBusy !== null} onClick={() => { setInstanceMenuBusy("export"); void onExport().catch(() => {}).finally(() => { setInstanceMenuBusy(null); setMenuOpen(false); }); }}><Download size={18} /><span><b>{instanceMenuBusy === "export" ? "Exporting…" : "Export ZIP"}</b></span></button>
-      <span className="instance-menu-divider danger" />
-      <button className={`instance-menu-action instance-menu-delete ${confirmInstanceDelete ? "confirm" : ""}`} disabled={instanceMenuBusy !== null || busy} onClick={() => { if (!confirmInstanceDelete) { setConfirmInstanceDelete(true); return; } setInstanceMenuBusy("delete"); void onDelete().finally(() => { setInstanceMenuBusy(null); setMenuOpen(false); }); }}><Trash2 size={18} /><span><b>{instanceMenuBusy === "delete" ? "Deleting…" : confirmInstanceDelete ? "Delete instance and files?" : "Delete instance"}</b></span></button>
-    </div>, document.body)}</div></div></div>
-    {!health.open&&<ExtensionSummaries loader={instance.loader} version={instance.version} memoryMB={instance.memory}/>}
-    {!health.open&&<div className="instance-tabbar">
-      <div className="instance-content-segments" role="tablist" aria-label="Instance content">
-        {contentTabs.map(([id, label, Icon]) => <button key={id} ref={id === "mods" ? modsTabButton : undefined} className={!worldsOpen && tab === id ? "active" : ""} role="tab" data-ask-target={id} aria-selected={!worldsOpen && tab === id} onClick={() => { setWorldsOpen(false); setTab(id); }}><Icon size={16} aria-hidden="true" /><span className="segment-label">{label}</span></button>)}
-        <button className={worldsOpen ? "active" : ""} role="tab" aria-selected={worldsOpen} onClick={() => setWorldsOpen(true)}><Globe size={16} aria-hidden="true" /><span className="segment-label">Worlds</span></button>
-        <button className={!worldsOpen && tab === "settings" ? "active" : ""} role="tab" aria-label="Instance settings" aria-selected={!worldsOpen && tab === "settings"} onClick={() => { setWorldsOpen(false); setTab("settings"); }}><SettingsIcon size={16} aria-hidden="true" /><span className="segment-label">Settings</span></button>
-      </div>
-    </div>}</section>
+    {client ? <>
+      {client.header({
+        motion: motionEnabled, page: contentPage, filter: installedFilter, browsing: browsingCatalog,
+        destination: health.open ? "health" : worldsOpen ? "worlds" : versionReview && !downgradeOnly ? "version" : tab,
+        tabs, icon, name: instanceTitle, tools: <>{badge}{actions}</>, play,
+        disabled: playDisabled || health.open, onPlay, editing: health.saving || savingSettings || updatingVersion,
+      })}
+      {summaries}
+    </> : <>
+      <div className="desktop-breadcrumb"><Cuboid size={16} />Instances <ChevronRight size={13} /><strong>{instance.name}</strong></div>
+      <section className="instance-hero-panel">
+        <div className="instance-hero-main">
+          <div className="instance-identity">{icon}<div>{instanceTitle}<p>{instance.version} • {instance.loader}</p><small>{instance.directory}</small></div></div>
+          <div className="instance-hero-actions">{badge}{play}{actions}</div>
+        </div>
+        {summaries}
+        {!health.open && <div className="instance-tabbar">{tabs}</div>}
+      </section>
+    </>}
     {health.open?<HealthView model={health} busy={busy||checkingLaunch||savingSettings||updatingVersion} changed={afterRepair}
       navigate={(destination,query)=>{
         health.toggle();
@@ -2823,14 +3090,19 @@ function InstancePage({ refreshLibrary, findMod, pickPersonalIcon, displayIcon, 
         }
       }}/>:<>
     {downgradeOnly && versionReviewContent}
-    {versionReview && !downgradeOnly && tab === "settings" ? versionReviewContent : worldsOpen ? <InstanceWorlds instanceId={instance.id} busy={busy} onPlay={onPlay} /> : tab === "settings" ? (
-      <section className="instance-manager settings-manager instance-preferences">
+    {versionReview && !downgradeOnly && tab === "settings" && !worldsOpen ? versionReviewContent : worldsOpen ? <InstanceWorlds instanceId={instance.id} busy={busy} onPlay={onPlay} client={!!client} /> : tab === "settings" ? (
+      <section className={client ? "instance-preferences ci-preferences" : "instance-manager settings-manager instance-preferences"}>
         <SettingsHeading title="Instance settings" description="Choose how this instance launches.">
           {groupRole && <span className="instance-role-badge">{groupRole === "editor" ? "Editor" : groupRole === "member" ? "Guest" : "Owner"}</span>}
-          <button className="instance-preferences-save" disabled={savingSettings || !name.trim() || (busy && loaderVersion !== undefined)} onClick={() => void saveSettings()}>{savingSettings ? "Saving…" : "Save changes"}</button>
+          {client && dirty &&
+            <button className="ci-btn ci-reset" disabled={savingSettings} onClick={() => {
+              setName(instance.name); setMemory(instance.memory); setLoaderVersion(undefined); setJvmArguments(instance.jvmArguments);
+            }}>Revert changes</button>}
+          <button className="instance-preferences-save" disabled={savingSettings || !name.trim() || (busy && loaderVersion !== undefined) || (!!client && !dirty)} onClick={() => void saveSettings()}>{savingSettings ? "Saving…" : "Save changes"}</button>
         </SettingsHeading>
         <fieldset className="instance-preferences-fields" disabled={savingSettings}>
           <SettingsGroup title="Instance" icon={SettingsIcons.Game}>
+            {client?.cover}
             <div className="instance-preference-row">
               <label htmlFor="instance-display-name">Instance name</label>
               <input id="instance-display-name" value={name} onChange={event => setName(event.target.value)} />
@@ -2842,9 +3114,7 @@ function InstancePage({ refreshLibrary, findMod, pickPersonalIcon, displayIcon, 
                 onClick={() => { setDowngradeOnly(false); setVersionReview(true); }}>Change version</button>
             </div>}
             {instance.loader.toLowerCase() === "fabric" && <FabricLoaderSetting instanceId={instance.id} minecraftVersion={instance.version} currentVersion={instance.loaderVersion} value={loaderVersion} onChange={setLoaderVersion} disabled={busy || savingSettings} busy={busy} />}
-            <InstanceModMaintenance entry={maintenanceEntry} disabled={applyingMods}
-              onCheck={() => void maintenance.recheck(instance.id)}
-              onReview={() => { setWorldsOpen(false); setTab("mods"); modsTabButton.current?.focus(); }} />
+            {!client && modChecks}
           </SettingsGroup>
           <SettingsGroup title="Runtime" icon={SettingsIcons.Memory}>
             <div className="instance-preference-row">
@@ -2865,12 +3135,32 @@ function InstancePage({ refreshLibrary, findMod, pickPersonalIcon, displayIcon, 
               </div>
             </details>
           </SettingsGroup>
+          {client && <SettingsGroup title="Updates and recovery" icon={SettingsIcons.Refresh}>
+            {instance.loader.toLowerCase() === "fabric" && modChecks}
+            <div className="instance-preference-row">
+              <span className="instance-preference-label">Backups</span>
+              <button type="button" className="settings-action" disabled={busy} onClick={() => setTool("Snapshots & undo")}>
+                <Database size={16}/>Snapshots &amp; undo
+              </button>
+            </div>
+          </SettingsGroup>}
         </fieldset>
       </section>
     ) : (
-      <section className={`instance-manager ${browsingCatalog ? "catalog-manager" : ""}`}
-        data-content-layers={tab} data-mods-content={tab === "mods" || undefined} data-filter-sidebar-open={showCatalogFilters || undefined}>
-        <ContentToolbar key={`toolbar:${instance.id}:${tab}`} category={categoryLabel}
+      <section className={client ? "ci-library" : `instance-manager ${browsingCatalog ? "catalog-manager" : ""}`}
+        data-layout={client ? contentView : undefined} data-catalog={client && browsingCatalog || undefined}
+        data-content-layers={client ? undefined : tab} data-mods-content={!client && tab === "mods" || undefined}
+        data-filter-sidebar-open={!client && showCatalogFilters || undefined}>
+        {client ? <client.Toolbar key={tab} label={categoryLabel} browsing={browsingCatalog}
+          browseRestriction={tab === "mods" && instance.loader.toLowerCase() !== "fabric" ? "The built-in mod catalog currently supports Fabric instances only." : undefined}
+          query={search} search={updateContentSearch} browse={openCatalog} back={closeCatalog}
+          counts={contentReady ? { All: items.length, Enabled: enabledCount, Disabled: items.length - enabledCount,
+            Updates: items.filter(item => updateNames.has(item.fileName)).length } : undefined}
+          filter={installedFilter} filterBy={value => { setInstalledFilter(value); setContentPage(1); }}
+          view={contentView} setView={chooseContentView} filtered={catalogFiltered} filters={filterControls}
+          matches={catalogLoading || catalogError ? undefined : catalog.total}
+          folder={() => void invoke("open_instance_folder", { instanceId: instance.id, category: tab })
+            .catch(error => onMessage(String(error), "error"))} /> : <ContentToolbar key={`toolbar:${instance.id}:${tab}`} category={categoryLabel}
           browsing={browsingCatalog}
           searchField={<div
             className={`content-search ${search ? "has-query" : ""}`}
@@ -2893,8 +3183,8 @@ function InstancePage({ refreshLibrary, findMod, pickPersonalIcon, displayIcon, 
             </span>
             {search && <button type="button" className="content-search-clear" aria-label="Clear search" title="Clear search" onClick={() => updateContentSearch("")}><CloseIcon size={17} /></button>}
           </div>}
-          onAdd={openCatalog} onBack={closeCatalog} />
-        <div className="instance-content-top">
+          onAdd={openCatalog} onBack={closeCatalog} />}
+        <div className={client ? "ci-notices" : "instance-content-top"}>
           {tab === "mods" && <>
             {maintenanceEntry?.scanError&&<div className="mod-maintenance-notice">
               <span role="status">{maintenanceEntry.scanError}</span>
@@ -2940,31 +3230,34 @@ function InstancePage({ refreshLibrary, findMod, pickPersonalIcon, displayIcon, 
           {!browsingCatalog && contentError && <InstanceContentIssue
             title={`Couldn’t ${hasInventory ? "refresh" : "load"} installed ${categoryLabel.toLowerCase()}.`}
             details={contentError} onRetry={() => void loadContent(true)} />}
-          <div className="instance-content-context" data-mode={browsingCatalog ? "catalog" : "installed"}
+          {!client && <div className="instance-content-context" data-mode={browsingCatalog ? "catalog" : "installed"}
             data-installed-readout={contentReady && visibleItems.length > 0}>
             <div className="desktop-content-columns content-mode-copy" data-content-copy="installed" aria-hidden="true"><span>{categoryLabel}</span><span>Enabled</span></div>
             <div className="content-toolbar-readout content-mode-copy" data-content-copy="catalog" aria-hidden={!browsingCatalog}>Minecraft {instance.version} · {instance.loader}</div>
-          </div>
+          </div>}
         </div>
-        {tab === "mods" && <div className="catalog-filter-rail" inert={!showCatalogFilters}>
+        {!client && tab === "mods" && <div className="catalog-filter-rail" inert={!showCatalogFilters}>
           <aside className="catalog-filter-sidebar" aria-label="Modrinth filters">
-            <CatalogFilterControls active={browsingCatalog} SelectControl={Select} value={catalogFilters} version={catalogVersion} instanceVersion={instance.version} changed={catalogFiltered}
-              onChange={value => { setCatalogFilters(value); setContentPage(1); }} onVersion={value => { setCatalogVersion(value); setContentPage(1); }}
-              onReset={resetCatalogFilters} />
+            {filterControls}
           </aside>
         </div>}
-        <div className="instance-content-list-shell">
+        <div className={client ? "ci-scroll-shell" : "instance-content-list-shell"}>
           {[false, true].map(isCatalog => {
             const active = isCatalog === browsingCatalog;
-            return <div key={isCatalog ? "catalog" : "installed"} className="content-list"
+            return <div key={isCatalog ? "catalog" : "installed"} className={client ? "ci-collection" : "content-list"}
               data-mods-layer={isCatalog ? "catalog" : "installed"}
               data-layer-visible={active} inert={!active}
               ref={active ? contentListRef : undefined} onScroll={active ? event => revealMoreContent(event.currentTarget) : undefined}>
           {isCatalog ? (
-            catalogLoading ? <CatalogSkeleton label={search ? "Searching Modrinth" : "Loading " + categoryLabel.toLowerCase()} /> : catalogError ? <ContentEmptyState title="Couldn’t load Modrinth results." description={catalogError} actions={<button onClick={() => setCatalogRetry(value => value + 1)}>Try again</button>} /> : catalog.items.length ? renderedCatalogItems.map(item => {
+            catalogLoading ? <CatalogLoading label={search ? "Searching Modrinth" : "Loading " + categoryLabel.toLowerCase()} /> : catalogError ? <ContentEmptyState title="Couldn’t load Modrinth results." description={catalogError} actions={<button onClick={() => setCatalogRetry(value => value + 1)}>Try again</button>} /> : catalog.items.length ? renderedCatalogItems.map(item => {
               const installed = catalogItemInstalled(item);
               const pending = pendingCatalogItems.has(catalogKey(item));
               const restriction = tab === "mods" ? catalogInstallRestriction(item, instance) : undefined;
+              if (client) return <client.CatalogCard key={item.projectId} item={item}
+                fallback={tab === "mods" ? <Puzzle size={23}/> : tab === "resourcepacks" ? <PackageOpen size={23}/> : <WandSparkles size={23}/>}
+                pending={pending} task={pendingTask(item.projectId)} installed={installed} restriction={restriction}
+                details={() => { if (tab === "mods") rememberMod(item); showVersions(item); }}
+                source={() => openCatalogProject(item)} install={() => void queueCatalogInstall(item)}/>;
               return <CatalogFeedRow key={item.projectId} title={item.title} icon={item.iconUrl} fallback={tab === "mods" ? <Puzzle size={22}/> : tab === "resourcepacks" ? <PackageOpen size={22}/> : <Cuboid size={22}/>} subtitle={`${item.versionNumber} • by ${item.author}`} loader={item.loader} detail={formatBytes(item.fileSize)} installed={installed} pending={pending} restriction={restriction} detailLabel={tab === "mods" ? undefined : `View ${item.title} on Modrinth`} openDetails={() => openCatalogProject(item)} openProject={() => openCatalogProject(item)} install={() => void queueCatalogInstall(item)}/>;
             }) : <ContentEmptyState
               title={search ? `No ${categoryLabel.toLowerCase()} match “${search}”.` : activeCatalogFilters ? "No mods match these filters." : `No ${categoryLabel.toLowerCase()} for Minecraft ${catalogGameVersion}.`}
@@ -2987,12 +3280,15 @@ function InstancePage({ refreshLibrary, findMod, pickPersonalIcon, displayIcon, 
             interaction={{
               "aria-label": `Open details for ${item.name}`,
               onPointerDown: event => contentTransfer.start(event, { ...item, sourceId: instance.id, category: tab }),
-              onClick: () => openInstalledProject(item),
+              onClick: () => inspectInstalled(item),
             }}>
             <Toggle value={item.enabled} disabled={tab === "mods" && applyingMods} label={item.enabled ? `Disable ${item.name}` : `Enable ${item.name}`} onChange={value => void toggleItem(item, value)} />
             <InstanceContentActions item={item} onView={() => openInstalledProject(item)} onDelete={() => deleteItem(item)} onCopy={() => contentTransfer.choose({ ...item, sourceId: instance.id, category: tab })} />
           </InstalledContentRow>;
-          }) : items.length ? <ContentEmptyState
+          }) : client && installedFilter !== "All" ? <ContentEmptyState
+            title={search ? "No matches in this filter." : "Nothing in this filter."}
+            actions={<button onClick={() => { setInstalledFilter("All"); updateContentSearch(""); }}>Show all {categoryLabel.toLowerCase()}</button>}
+          /> : items.length ? <ContentEmptyState
             title={`No ${categoryLabel.toLowerCase()} match “${search}”.`}
             actions={<button onClick={() => updateContentSearch("")}>Clear search</button>}
           /> : <ContentEmptyState
@@ -3011,21 +3307,31 @@ function InstancePage({ refreshLibrary, findMod, pickPersonalIcon, displayIcon, 
           onPage={browsingCatalog ? changeCatalogPage : setContentPage} />
 
 
-        {modDrawer && <ModVersionsDialog
+        {modDrawer && <ProjectDetails
           key={modDrawer.key}
+          instance={instance.name} retry={details.retry} motion={motionEnabled}
+          reason={drawerCatalogItem && tab === "mods" ? catalogInstallRestriction(drawerCatalogItem,instance) : undefined}
+          task={pendingTask(modDrawer.projectId)}
+          local={installedSelection ? {enabled: installedSelection.enabled, copy: () => {
+            setModDrawer(null);
+            contentTransfer.choose({...installedSelection, sourceId:instance.id, category:tab});
+          }} : undefined}
           selection={modDrawer.canInstall && !drawerCatalogItem ? {...modDrawer,canInstall:false} : modDrawer}
           details={details.value ?? null}
           loading={!!projectId && !details.value && !details.error}
           error={details.error ?? ""}
-          actionPending={Boolean(modDrawer.projectId && pendingCatalogItems.has(`mods:${modDrawer.projectId}`))}
+          actionPending={Boolean(modDrawer.projectId && pendingCatalogItems.has(`${tab}:${modDrawer.projectId}`))}
           onClose={() => setModDrawer(null)}
-          onOpenSource={drawerCatalogItem ? () => { setModDrawer(null); openCatalogProject(drawerCatalogItem); } : undefined}
+          onOpenSource={drawerCatalogItem ? () => { setModDrawer(null); openCatalogProject(drawerCatalogItem); } :
+            installedSelection ? () => { setModDrawer(null); openInstalledProject(installedSelection); } : undefined}
           onAction={() => { if (drawerCatalogItem) void queueCatalogInstall(drawerCatalogItem); }}
           versionAction={drawerCatalogItem ? version => {
             const item = { ...drawerCatalogItem, versionNumber: version.versionNumber, versionId: version.id,
               fileName: version.fileName, fileSize: version.fileSize, fileSha512: version.fileSha512,
               gameVersions: version.gameVersions, loaders: version.loaders };
-            if (!item.fileName?.endsWith(".jar") || !item.fileSha512 || catalogInstallRestriction(item, instance)) return null;
+            if (!item.fileSha512 || (tab === "mods"
+                ? !item.fileName?.endsWith(".jar") || catalogInstallRestriction(item, instance)
+                : !item.fileName?.toLowerCase().endsWith(".zip") || !version.gameVersions.includes(instance.version))) return null;
             return { installed: catalogItemInstalled(item, true), install: () => void queueCatalogInstall(item, true) };
           } : undefined}
         />}
@@ -3036,10 +3342,21 @@ function InstancePage({ refreshLibrary, findMod, pickPersonalIcon, displayIcon, 
 }
 
 type DownloadTaskKind = "mod" | "resourcepack" | "shaderpack" | "game";
-type DownloadViewState = { completedAt?: number; launch?: boolean; active: boolean; progress: number; state: string; message: string; instanceId?: string; downloadedBytes?: number; totalBytes?: number; bytesPerSecond?: number; taskName?: string; taskVersion?: string; taskKind?: DownloadTaskKind; taskIcon?: string };
+type DownloadViewState = { launchId?: string; completedAt?: number; launch?: boolean; active: boolean; progress: number; state: string; message: string; instanceId?: string; downloadedBytes?: number; totalBytes?: number; bytesPerSecond?: number; taskName?: string; taskVersion?: string; taskKind?: DownloadTaskKind; taskIcon?: string };
 const emptyLogs: LogEntry[] = [];
 const noLogSnapshot = () => emptyLogs;
-type LogEntry = { id: string; instanceId: string; instanceName: string; stream: string; level: "info" | "warn" | "error"; message: string; timestamp: number };
+export type LogEntry = { id: string; instanceId: string; instanceName: string; stream: string; level: "info" | "warn" | "error"; message: string; timestamp: number };
+
+// A stale or partially written diagnostic cache must not break the log viewer.
+function isLogEntry(value: unknown): value is LogEntry {
+  if (!value || typeof value !== "object") return false;
+  const row = value as Partial<LogEntry>;
+  return typeof row.id === "string" && typeof row.stream === "string" &&
+    typeof row.instanceName === "string" && typeof row.instanceId === "string" &&
+    (row.level === "info" || row.level === "warn" || row.level === "error") &&
+    typeof row.message === "string" && typeof row.timestamp === "number" &&
+    Number.isFinite(new Date(row.timestamp).getTime());
+}
 
 function LogsPage({ entries, running, onClear, onShare }: { onShare?: () => void; entries: LogEntry[]; running: boolean; onClear: () => void }) {
   const [search, setSearch] = useState("");
@@ -3141,7 +3458,7 @@ function InstanceSidebar({ play, choosing, onChoosing, folderCache, instances, s
         {item.icon ? <img src={item.icon} alt="" draggable={false} /> : <Cuboid size={17} />}<span>{item.name}</span>
       </button>
       {progress !== null ? <>
-        <button className="instance-row-action launch-cancel" aria-label={`Cancel launch of ${item.name}`} title="Cancel launch" onClick={onCancelLaunch}><CloseIcon size={15} /></button>
+        <button className="instance-row-action launch-cancel" disabled={!activity.launchId} aria-label={`Cancel launch of ${item.name}`} title="Cancel launch" onClick={onCancelLaunch}><CloseIcon size={15} /></button>
         <span className="instance-launch-progress" role="progressbar" aria-label="Launching Minecraft" aria-valuenow={progress}>
           <i style={{ width: `${progress}%` }} />
         </span>
@@ -3213,9 +3530,9 @@ function ContentDownloadRow({ canMoveDown, adjust, task, position, onCancel, onD
   </div>;
 }
 
-type DownloadSection = "Downloading" | "Queued" | "Completed" | "Stopped";
+export type DownloadSection = "Downloading" | "Queued" | "Completed" | "Stopped";
 
-function DownloadsPage({ adjust, section, download, launchBusy, onPlay, contentTasks, onCancelContent, onDismissContent, instances, completed, missingMods, motion, onClear, onCancel, onDismissMissing }: { adjust:Adjust; section: DownloadSection; launchBusy: boolean; onPlay: (instance: InstanceDraft) => void; contentTasks: ContentDownload[]; onCancelContent: (id: string) => void; onDismissContent: (id: string) => void; motion: boolean; download: DownloadViewState; instances: InstanceDraft[]; completed: CompletedDownload[]; missingMods: string[]; onClear: (ids: string[]) => void; onCancel: () => void; onDismissMissing: () => void }) {
+function DownloadsPage({ client, adjust, section, download, launchBusy, onPlay, contentTasks, onCancelContent, onDismissContent, instances, completed, missingMods, motion, onClear, onCancel, onDismissMissing }: { client?: ClientDownloadsRoute; adjust:Adjust; section: DownloadSection; launchBusy: boolean; onPlay: (instance: InstanceDraft) => void; contentTasks: ContentDownload[]; onCancelContent: (id: string) => void; onDismissContent: (id: string) => void; motion: boolean; download: DownloadViewState; instances: InstanceDraft[]; completed: CompletedDownload[]; missingMods: string[]; onClear: (ids: string[]) => void; onCancel: () => void; onDismissMissing: () => void }) {
   const filterTrigger = useRef<HTMLButtonElement>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -3252,42 +3569,63 @@ function DownloadsPage({ adjust, section, download, launchBusy, onPlay, contentT
   );
   const gameVisible = !ready && !download.launch && (download.active || failed) && matches(`${download.taskName || "Minecraft"} ${activeInstance?.name || ""}`, types[download.taskKind || "game"]);
   const contentRow = (task: ContentDownload, position?: number) => <ContentDownloadRow canMoveDown={!!position && position<waiting.length} adjust={adjust} key={task.id} task={task} position={position} onCancel={onCancelContent} onDismiss={onDismissContent} />;
-  return <div className="downloads-page">
-    <header className="downloads-heading"><h1>{section}</h1>
-      <div className="download-search-tools">{section === "Completed" && <button className="clear-history-button" form="clear-download-history" type="submit" disabled={!history.length}><Trash2 size={15}/>{isFiltered ? "Clear results" : "Clear completed"}</button>}<label className="download-search"><Search size={18}/><input type="search" value={query} onChange={event => setQuery(event.target.value)} aria-label="Search downloads" placeholder="Search downloads…"/></label>
-        <button ref={filterTrigger} type="button" className="download-filter-trigger" aria-haspopup="menu" aria-expanded={filtersOpen} aria-controls={filtersOpen ? "download-type-filters" : undefined} data-filtered={kind !== "All types"} onClick={() => setFiltersOpen(value => !value)}><SlidersHorizontal size={16}/>Filter</button>
+  const clearButton = <button className="clear-history-button" form="clear-download-history" type="submit" disabled={!history.length}><Trash2 size={15}/>{isFiltered ? "Clear results" : "Clear completed"}</button>;
+  const searchBox = <label className="download-search"><Search size={18}/><input type="search" value={query} onChange={event => setQuery(event.target.value)} aria-label="Search downloads" placeholder="Search downloads…"/></label>;
+  const filterControls = <><button ref={filterTrigger} type="button" className="download-filter-trigger" aria-haspopup="menu" aria-expanded={filtersOpen} aria-controls={filtersOpen ? "download-type-filters" : undefined} data-filtered={kind !== "All types"} onClick={() => setFiltersOpen(value => !value)}><SlidersHorizontal size={16}/>{client && kind !== "All types" ? kind : "Filter"}</button>
         <FilterMenu open={filtersOpen} anchor={filterTrigger} id="download-type-filters" title="Filter downloads" onClose={() => setFiltersOpen(false)}>
           <FilterSection label="Download type" value={kind} options={["All types", ...Object.values(types)]} onChange={setKind} />
           <FilterReset disabled={kind === "All types"} onReset={() => setKind("All types")} />
-        </FilterMenu></div>
-    </header>
-    {missingMods.length > 0 && <section className="missing-mods-panel" aria-labelledby="missing-mods-title">
+        </FilterMenu></>;
+  const missingPanel = missingMods.length > 0 && <section className="missing-mods-panel" aria-labelledby="missing-mods-title">
       <div className="missing-mods-heading"><div><h2 id="missing-mods-title">Find these mods</h2><span>{missingMods.length} not available through Modrinth</span></div><button onClick={onDismissMissing} aria-label="Dismiss missing mods" title="Dismiss"><CloseIcon size={18} /></button></div>
       <div className="missing-mods-list">{missingMods.map(fileName => <span key={fileName}>{fileName}</span>)}</div>
-    </section>}
-    <div className="download-list" aria-label={section + " downloads"}>
-      {(section === "Downloading" || section === "Stopped") && <>
-      {section === "Downloading" && ready && <div className="download-task completed-task">
+    </section>;
+  const readyRow = ready && <div className="download-task completed-task">
         {ready.iconUrl && <span className="download-task-icon has-artwork"><DownloadArtwork source={ready.iconUrl} /></span>}
         <div className="download-task-main" role="status"><b>{ready.name}</b><small>Installed and ready to play</small></div>
         {playPack(ready.pack)}
-      </div>}
-      {gameVisible && (failed ? section === "Stopped" : section === "Downloading") && <div className={`download-task active-task ${failed ? "failed-task" : ""}`}>
-        <span className={`download-task-icon ${activeArtwork ? "has-artwork" : ""}`}>{activeArtwork ? <DownloadArtwork source={activeArtwork} progress={download.state === "complete" || download.state === "running" ? 100 : download.progress} /> : gameTask ? <b className="instance-icon-fallback" aria-hidden="true">?</b> : download.taskKind === "mod" ? <Puzzle size={24} /> : download.taskKind === "resourcepack" ? <PackageOpen size={24} /> : <Cuboid size={24} />}</span>
-        <div className="download-task-main"><div className="download-task-title"><div><b>{download.taskName || activeInstance?.name || "Minecraft"}</b><small>{download.taskKind && download.taskKind !== "game" ? `${download.taskVersion || (download.taskKind === "mod" ? "Fabric mod" : download.taskKind === "resourcepack" ? "Resource pack" : "Shader")} • Installing to ${activeInstance?.name || "instance"}` : activeInstance ? `${activeInstance.version} • ${activeInstance.loader}` : "Preparing instance"}</small></div><span>{Math.round(download.progress)}%</span></div><div className="download-linear"><i style={{ width: `${download.progress}%` }} /></div></div>
+      </div>;
+  const gameRow = <div className={`download-task active-task ${failed ? "failed-task" : ""}`}>
+        <span className={`download-task-icon ${activeArtwork ? "has-artwork" : ""}`}>{activeArtwork ? <DownloadArtwork source={activeArtwork} progress={download.state === "complete" || download.state === "running" ? 100 : download.progress} /> : gameTask ? client ? <Cuboid size={23}/> : <b className="instance-icon-fallback" aria-hidden="true">?</b> : download.taskKind === "mod" ? <Puzzle size={24} /> : download.taskKind === "resourcepack" ? <PackageOpen size={24} /> : <Cuboid size={24} />}</span>
+        <div className="download-task-main"><div className="download-task-title"><div><b>{download.taskName || activeInstance?.name || "Minecraft"}</b><small>{download.taskKind && download.taskKind !== "game" ? `${download.taskVersion || (download.taskKind === "mod" ? "Fabric mod" : download.taskKind === "resourcepack" ? "Resource pack" : "Shader")} • Installing to ${activeInstance?.name || "instance"}` : activeInstance ? `${activeInstance.version} • ${activeInstance.loader}` : "Preparing instance"}</small></div><span>{Math.round(download.progress)}%</span></div><div className="download-linear" role="progressbar" aria-label="Minecraft download progress" aria-valuenow={Math.round(download.progress)}><i style={{ width: `${download.progress}%` }} /></div></div>
         <div className="download-metrics"><span>{failed ? "Task stopped" : download.totalBytes ? `${formatBytes(download.downloadedBytes)} / ${formatBytes(download.totalBytes)}` : "Scanning files"}</span><small>{failed ? "See error" : download.bytesPerSecond ? `${formatBytes(download.bytesPerSecond)}/s` : "Calculating speed"}</small></div>
         <div className="download-task-status"><b>{status}</b><small title={download.message}>{download.message || "Preparing files"}{download.message === "Loading assets" && <i className="loading-dots" />}</small></div>{["installing", "launching"].includes(download.state) && <button className="cancel-download" onClick={onCancel} aria-label="Cancel task" title="Cancel download"><CloseIcon size={17} /></button>}
-      </div>}
+      </div>;
+  const historyRow = (item: typeof history[number]) => <div className="download-task completed-task">
+        <span className={`download-task-icon ${item.iconUrl ? "has-artwork" : ""}`}>{item.iconUrl ? <DownloadArtwork source={item.iconUrl} /> : (!item.kind || item.kind === "game") ? client ? <Cuboid size={23}/> : <b className="instance-icon-fallback" aria-hidden="true">?</b> : item.kind === "mod" ? <Puzzle size={22} /> : item.kind === "resourcepack" ? <PackageOpen size={22} /> : <Cuboid size={22} />}</span><div className="download-task-main"><b>{item.name}</b><small>{item.kind && item.kind !== "game" ? `${item.version ? item.version + " • " : ""}Installed to ${item.targetName}` : `${item.version} • ${item.loader || "Vanilla"}`}</small></div>{client ? <client.Time timestamp={item.completedAt}/> : <span className="completed-time">Completed {new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(-Math.max(1, Math.round((Date.now() - item.completedAt) / 60000)), "minute")}</span>}
+        {playPack(item.pack)}
+        <button type="button" className="remove-history" aria-label={`Remove ${item.name} from history`} title="Remove from history" onClick={() => onClear([item.id])}><Trash2 size={17}/></button>
+      </div>;
+  if (client) {
+    const active = activeContent.map(task => contentRow(task));
+    const stopped = stoppedContent.map(task => contentRow(task));
+    if (readyRow) active.unshift(<Fragment key="ready">{readyRow}</Fragment>);
+    if (gameVisible) (failed ? stopped : active).unshift(<Fragment key="game">{gameRow}</Fragment>);
+    const recent = history.filter(item => item.id !== ready?.id);
+    return <client.Panel home={client.home} summary={client.summary} section={section} select={client.select}
+      search={searchBox} filters={filterControls} filtered={isFiltered} reset={() => { setQuery(""); setKind("All types"); }}
+      clear={clearButton} missing={missingPanel} active={active} stopped={stopped}
+      queued={queuedContent.map(({ task, position }) => contentRow(task, position))}
+      recent={recent.slice(0, 3).map(item => <Fragment key={item.id}>{historyRow(item)}</Fragment>)} recentCount={recent.length}
+      completed={<DownloadHistory items={history} filtered={isFiltered} motion={motion}
+        onClear={() => onClear(history.map(item => item.id))} renderItem={historyRow} />} />;
+  }
+  return <div className="downloads-page">
+    <header className="downloads-heading"><h1>{section}</h1>
+      <div className="download-search-tools">{section === "Completed" && clearButton}{searchBox}
+        {filterControls}</div>
+    </header>
+    {missingPanel}
+    <div className="download-list" aria-label={section + " downloads"}>
+      {(section === "Downloading" || section === "Stopped") && <>
+      {section === "Downloading" && readyRow}
+      {gameVisible && (failed ? section === "Stopped" : section === "Downloading") && gameRow}
       {section === "Downloading" ? activeContent.map(task => contentRow(task)) : stoppedContent.map(task => contentRow(task))}
       {section === "Downloading" && !ready && !activeContent.length && !(gameVisible && !failed) && <p className="downloads-list-empty" role="status">{isFiltered ? "No matching active downloads" : "No active downloads"}</p>}
       {section === "Stopped" && !stoppedContent.length && !(gameVisible && failed) && <p className="downloads-list-empty" role="status">{isFiltered ? "No matching stopped downloads" : "No stopped downloads"}</p>}
       </>}
       {section === "Queued" && (queuedContent.length ? queuedContent.map(({ task, position }) => contentRow(task, position)) : <p className="downloads-list-empty" role="status">{isFiltered ? "No matching queued downloads" : "The queue is empty."}</p>)}
-      {section === "Completed" && <DownloadHistory items={history} filtered={isFiltered} motion={motion} onClear={() => onClear(history.map(item => item.id))} renderItem={item => <div className="download-task completed-task">
-        <span className={`download-task-icon ${item.iconUrl ? "has-artwork" : ""}`}>{item.iconUrl ? <DownloadArtwork source={item.iconUrl} /> : (!item.kind || item.kind === "game") ? <b className="instance-icon-fallback" aria-hidden="true">?</b> : item.kind === "mod" ? <Puzzle size={22} /> : item.kind === "resourcepack" ? <PackageOpen size={22} /> : <Cuboid size={22} />}</span><div className="download-task-main"><b>{item.name}</b><small>{item.kind && item.kind !== "game" ? `${item.version ? item.version + " • " : ""}Installed to ${item.targetName}` : `${item.version} • ${item.loader || "Vanilla"}`}</small></div><span className="completed-time">Completed {new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(-Math.max(1, Math.round((Date.now() - item.completedAt) / 60000)), "minute")}</span>
-        {playPack(item.pack)}
-        <button type="button" className="remove-history" aria-label={`Remove ${item.name} from history`} title="Remove from history" onClick={() => onClear([item.id])}><Trash2 size={17}/></button>
-      </div>} />}
+      {section === "Completed" && <DownloadHistory items={history} filtered={isFiltered} motion={motion} onClear={() => onClear(history.map(item => item.id))} renderItem={historyRow} />}
     </div>
   </div>;
 }
@@ -3336,7 +3674,7 @@ function SpotlightInstanceSelect({ instances, selected, onSelect, activity }: {
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null);
-  useLauncherMenu(open, setOpen, trigger, panel, placeInstancePicker, false, undefined, instances.length);
+  useLauncherMenu(open, setOpen, trigger, panel, placeInstancePicker, undefined, instances.length);
   const showDropdown = useDropdownPresence(open, panel);
   useLayoutEffect(() => {
     if (!open && panel.current) {
@@ -3413,6 +3751,8 @@ export function App() {
         "sidebarSurfaceDarkness", "sidebarElementDarkness", "sidebarElementFrost", "sidebarOutline", "sidebarTextColor",
         "sidebarFrost", "elementFrost", "sidebarOpacity", "elementOpacity"]) delete stored[retiredKey];
       let loaded = { ...defaults, ...normalizeAccent(stored) } as SettingsState;
+      loaded.interfaceMode = stored.interfaceMode === "Client" ? "Client" : defaults.interfaceMode;
+      loaded.clientUseLauncherBackground = stored.clientUseLauncherBackground === true;
       loaded.ignoreSystemReducedMotion = stored.ignoreSystemReducedMotion === true;
       loaded.characterMotion = readMotionMode(stored.characterMotion);
       if (!stored.redesignAppearanceV1) {
@@ -3422,7 +3762,7 @@ export function App() {
       Object.assign(loaded, readIconPreferences(stored));
       if (localStorage.getItem(spotlightDefaultMigrationKey) !== "complete") {
         loaded = { ...loaded, homeLayout: "Spotlight" as HomeLayout };
-        localStorage.setItem(spotlightDefaultMigrationKey, "complete");
+        writePreference(spotlightDefaultMigrationKey, "complete");
       }
       loaded = { ...loaded, theme: loaded.theme === "light" || loaded.theme === "system" ? loaded.theme : "oled" };
       loaded.backdrop = readBackground(stored.backdrop);
@@ -3452,13 +3792,14 @@ export function App() {
         if (settings.startupBehavior === "Remember last page") {
           const remembered = localStorage.getItem("bloom-last-page");
           const validPages: AppPage[] = ["games", "alula", "portal", "home", "settings", "social", "screenshots", "new-instance", "downloads", "logs", "instance", "instances", "locker"];
-          return remembered !== "social" && validPages.includes(remembered as AppPage) ? remembered as AppPage : "home";
+          return (remembered !== "social" || settings.interfaceMode === "Client") && validPages.includes(remembered as AppPage) ? remembered as AppPage : "home";
         }
       } catch {}
       return "home";
     },
   );
   const [instances, setInstances] = useState<InstanceDraft[]>([]);
+  const [spotlightInstanceId, setSpotlightInstanceId] = useState<string | null>(() => readPreference("bloom-spotlight-instance"));
   const [packsHost, setPacksHost] = useState<HTMLDivElement | null>(null);
   const [assistantHost, setAssistantHost] = useState<HTMLDivElement | null>(null);
   const [playedIds, setPlayedIds] = useState<string[]>(() => {
@@ -3468,7 +3809,7 @@ export function App() {
     } catch { return []; }
   });
   useEffect(() => {
-    localStorage.setItem(RECENT_PLAY_STORAGE_KEY, JSON.stringify(playedIds));
+    writePreference(RECENT_PLAY_STORAGE_KEY, JSON.stringify(playedIds));
   }, [playedIds]);
   const railInstances = useMemo(() => {
     const library = new Map(instances.map(instance => [instance.id, instance]));
@@ -3484,22 +3825,32 @@ export function App() {
     return ordered.concat(remaining.slice(0, 5 - ordered.length));
   }, [instances, playedIds]);
   const [packMemberships, setPackMemberships] = useState<Map<string, PackChannelRole>>(() => new Map());
-  const [selectedInstanceId, setSelectedInstanceId] = useState<string | null>(null);
+  const [selectedInstanceId, setSelectedInstanceId] = useState<string | null>(() =>
+    requestedPage === "instance" || requestedPage === "instances" ? readPreference("delight-last-editor-instance") : null);
+  const choosePlayInstance = (id: string) => {
+    setSpotlightInstanceId(id);
+    setSelectedInstanceId(id);
+  };
   // Browsing another pack leaves the entry instance and its active tab mounted.
   const [healthLanding,setHealthLanding]=useState<HealthLanding>();
   const [workspaceInstanceId, setWorkspaceInstanceId] = useState<string | null>(null);
 
   const [floatingInstanceId, setFloatingInstanceId] = useState<string | null>(null);
   const [instanceNavigationKey, setInstanceNavigationKey] = useState(0);
+  const [clientChat, setClientChat] = useState<HTMLDivElement | null>(null);
   const [alulaSidebar, setAlulaSidebar] = useState<HTMLDivElement | null>(null);
   const [socialDock, setSocialDock] = useState<SocialDockMode>("closed");
   const [socialDestination, setSocialDestination] = useState<SocialDestination>();
+  const openConversation = useEffectEvent((friendId: string) => {
+    setSocialDestination({ friendId });
+    setPage("social");
+  });
   useEffect(() => {
+    let active = true;
     const subscription = listen<string>("game-friends-conversation", ({ payload }) => {
-      setSocialDestination({ friendId: payload });
-      setPage("social");
+      if (active) openConversation(payload);
     });
-    return () => { void subscription.then(unlisten => unlisten()); };
+    return () => { active = false; void subscription.then(unlisten => unlisten()).catch(() => {}); };
   }, []);
   const [instanceDestination, setInstanceDestination] = useState<InstanceLibraryDestination>("view");
   const [libraryState, setLibraryState] = useState<"loading" | "ready" | "error">("loading");
@@ -3508,7 +3859,8 @@ export function App() {
   const [libraryError, setLibraryError] = useState("");
   const instanceRoute = requestedPage === "instances" || requestedPage === "instance";
   const reportLocation = useRef<ReportLocation>({ area: "instances" });
-  const selectedInstance = instances.find(item => item.id === selectedInstanceId) ?? instances[0];
+  const selectedInstance = instances.find(item => item.id === selectedInstanceId)
+    ?? instances.find(item => item.id === spotlightInstanceId) ?? instances[0];
   const page = instanceRoute
     ? selectedInstance ? "instance" : libraryState === "ready" ? "new-instance" : "instances"
     : requestedPage;
@@ -3539,10 +3891,12 @@ export function App() {
     pendingDashboardClick.current = undefined;
   };
   const setPage = (next: AppPage, entry: typeof creationEntry.step = "source", link = "", sidebar = false) => {
+    interfaceSwitch.cancel();
+    if (next === "social" && settings.interfaceMode !== "Client") { setSocialDock("pinned"); return; }
     setChoosingSource(false);
     if (!sidebar) setSourceDraft(undefined);
     cancelDashboardClick();
-    if (next === "social") { setSocialDock("pinned"); return; }
+    if (settings.interfaceMode === "Client") setSocialDock("closed");
     if (next === "games") setPlayingOrefall(false);
     setPlayAfterReview(null);
     setWorkspaceInstanceId(null);
@@ -3552,7 +3906,9 @@ export function App() {
     }
     if (next === "instances") {
       setInstanceNavigationKey(value => value + 1);
-      // selectedInstance already falls back to the first entry if the previous one disappeared.
+      // Client manages the pack on Play. The Launcher rail reopens the editor
+      // the player last used, until they explicitly choose a different pack.
+      if (settings.interfaceMode === "Client") setSelectedInstanceId(spotlightInstanceId);
       setInstanceDestination("view");
     }
     navigate(next);
@@ -3596,7 +3952,6 @@ export function App() {
   useLayoutEffect(() => {
     if (workspace.current) workspace.current.scrollTop = 0;
   }, [workspaceRoute]);
-  const [spotlightInstanceId, setSpotlightInstanceId] = useState<string | null>(() => localStorage.getItem("bloom-spotlight-instance"));
   const [gameDownload, setDownload] = useState<DownloadViewState>({
     active: false,
     progress: 0,
@@ -3636,7 +3991,7 @@ export function App() {
     // Persist before acknowledging a native snapshot, including bursts batched by React.
     const saved = readCompletedDownloads();
     const next = normalizeCompletedDownloads([...saved, ...additions]);
-    localStorage.setItem("bloom-completed-downloads", JSON.stringify(next));
+    writePreference("bloom-completed-downloads", JSON.stringify(next));
     setCompletedDownloads(next);
   };
   const [availableUpdate, setAvailableUpdate] = useState<TauriUpdate | null>(null);
@@ -3651,6 +4006,9 @@ export function App() {
   const [updateProgress, setUpdateProgress] = useState<number | undefined>(undefined);
   const [updateError, setUpdateError] = useState("");
   const [mockUpdateActive, setMockUpdateActive] = useState(false);
+  const [ClientDownloadPreview, setClientDownloadPreview] = useState<
+    typeof import("./components/client-preview/ClientDownloadPreview").default
+  >();
   const updateCheckStarted = useRef(false);
   const updateCheckFailed = useRef(false);
   const updateCheck = useRef<Promise<TauriUpdate | null> | undefined>(undefined);
@@ -3727,9 +4085,32 @@ export function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === "true");
   const [accounts, setAccounts] = useState<MinecraftProfile[]>([]);
   const [switchingAccount, setSwitchingAccount] = useState(false);
+  const [lockerSection, setLockerSection] = useState<LockerSection>("Equipped look");
+  const [portalSection, setPortalSection] = useState<"All" | "Servers" | "Worlds">("All");
+  const [shotLibrary, setShotLibrary] = useState("");
   const [downloadSection, setDownloadSection] = useState<DownloadSection>("Downloading");
   const [settingsTarget, setSettingsTarget] = useState("Appearance");
   const [settingsQuery, setSettingsQuery] = useState("");
+  const interfaceSwitch = useClientMode(settings.interfaceMode, interfaceMode => {
+    setSocialDock("closed");
+    setSocialDestination(undefined);
+    setProfileMenuOpen(false);
+    setSignInOpen(false);
+    setSettingsQuery("");
+    setSettings(current => ({ ...current, interfaceMode }));
+    setPage("home");
+  }, message => showToolMessage(message, "error"), () => {
+    void import("./components/client-preview/ClientDownloadPreview")
+      .then(module => setClientDownloadPreview(() => module.default))
+      .catch(() => showToolMessage("Couldn’t open the Client introduction. Try again in Settings.", "error"));
+  });
+  const { ClientFrame } = interfaceSwitch;
+  const previousMode = useRef(settings.interfaceMode);
+  useLayoutEffect(() => {
+    if (previousMode.current === settings.interfaceMode) return;
+    previousMode.current = settings.interfaceMode;
+    workspace.current?.focus({ preventScroll: true });
+  }, [settings.interfaceMode]);
   const [addAccount, setAddAccount] = useState(false);
   const [settingsNavigationKey, setSettingsNavigationKey] = useState(0);
   const motionEnabled = useLauncherMotion(settings);
@@ -3764,7 +4145,17 @@ export function App() {
   const sidebarImage = useLauncherImage(settings.rightSidebar === "Custom Image", "selected");
   const editingWallpaper = page === "settings" && settingsTarget === "Background";
   const wallpaper = useLauncherImage(settings.backdrop.source === "Image" || editingWallpaper, "wallpaper");
-  const showWallpaper = settings.backdrop.source === "Image" && !!wallpaper.source;
+  // Choose the shell once, including remembered routes, shortcuts and loading states.
+  const clientPage = settings.interfaceMode === "Client" ? page : null;
+  const clientHome = clientPage === "home";
+  const editedId = clientPage === "instance" ? selectedInstance?.id : undefined;
+  useEffect(() => {
+    if (editedId) setSpotlightInstanceId(editedId);
+  }, [editedId]);
+  const [clientStart, setClientStart] = useState<HTMLDivElement | null>(null);
+  const [clientTools, setClientTools] = useState<HTMLDivElement | null>(null);
+  const instanceBackground = !!clientPage && !settings.clientUseLauncherBackground && displayInstances.length > 0;
+  const showWallpaper = !instanceBackground && settings.backdrop.source === "Image" && !!wallpaper.source;
   const contentDownloads = useContentDownloads({
     ultraPerformance: settings.ultraPerformance,
     onInstalled: tasks => {
@@ -3796,6 +4187,7 @@ export function App() {
       const target = instances.find(instance => instance.id === instanceId);
       if (target) void refreshInstalledContent(target, "mods", true);
     });
+  const playBlocked = launchBusy || playerInstalling || Boolean(checkingLaunch) || Boolean(modMaintenance.active);
   const updateBlockedReason = gameRunning ? "Close Minecraft to update"
     : launchRequestPending.current || playerInstalling || modMaintenance.active
       || contentDownloads.tasks.some(contentPending)
@@ -3848,9 +4240,10 @@ export function App() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       try {
-        const saved = JSON.parse(localStorage.getItem("bloom-live-logs") || "[]") as LogEntry[];
+        const saved: unknown = JSON.parse(localStorage.getItem("bloom-live-logs") || "[]");
         if (Array.isArray(saved) && saved.length) {
-          setLogs(current => [...saved, ...current].slice(-600));
+          const restored = saved.slice(-600).filter(isLogEntry);
+          if (restored.length) setLogs(current => [...restored, ...current].slice(-600));
         }
       } catch {}
     }, 500);
@@ -3866,7 +4259,11 @@ export function App() {
     ]);
   }, [settings.theme, resolvedTheme]);
   useEffect(() => {
-    localStorage.setItem("bloom-settings", JSON.stringify(settings));
+    if (!writePreference("bloom-settings", JSON.stringify(settings))) {
+      showToolMessage("Couldn’t save settings. Your changes will only apply to this session.", "error");
+    }
+  }, [settings, showToolMessage]);
+  useEffect(() => {
     window.dispatchEvent(new Event("delight-character-motion"));
     const root = document.documentElement;
     root.dataset.theme = resolvedTheme;
@@ -3945,10 +4342,17 @@ export function App() {
       stop();
     };
   }, [motionEnabled, settings.buttonPressDuration]);
-  useEffect(() => { if (requestedPage !== "new-instance") localStorage.setItem("bloom-last-page", instanceRoute ? "instances" : requestedPage); }, [requestedPage, instanceRoute]);
   useEffect(() => {
-    if (spotlightInstanceId) localStorage.setItem("bloom-spotlight-instance", spotlightInstanceId);
-    else localStorage.removeItem("bloom-spotlight-instance");
+    if (requestedPage !== "new-instance") writePreference("bloom-last-page", instanceRoute ? "instances" : requestedPage);
+  }, [requestedPage, instanceRoute]);
+  useEffect(() => {
+    // An empty list during a refresh is not evidence that the pack was removed.
+    if (instanceRoute && libraryState === "ready") {
+      writePreference("delight-last-editor-instance", selectedInstance?.id ?? null);
+    }
+  }, [instanceRoute, libraryState, selectedInstance?.id]);
+  useEffect(() => {
+    writePreference("bloom-spotlight-instance", spotlightInstanceId);
   }, [spotlightInstanceId]);
   useEffect(() => {
     // Without tray mode let the native close proceed. The JS listener would
@@ -4082,6 +4486,10 @@ export function App() {
     }
   };
 
+  function cancelLaunch(launchId?: string) {
+    if (launchId) void invoke("cancel_titlebar_launch", { launchId })
+      .catch(error => showToolMessage(String(error), "error"));
+  }
   const cancellableLaunchId = titleBarLaunch.progress?.phase === "launching" ? titleBarLaunch.progress.id : undefined;
   const previewUpdate = import.meta.env.DEV && mockUpdateActive;
   const cachedUpdateVersion = !updateVerified && notifications.items.find(item =>
@@ -4103,8 +4511,7 @@ export function App() {
     return () => { window.clearTimeout(timer); stop?.(); };
   }, []);
   useEffect(() => {
-    if (profile) localStorage.setItem("bloom-profile", JSON.stringify(profile));
-    else localStorage.removeItem("bloom-profile");
+    writePreference("bloom-profile", profile ? JSON.stringify(profile) : null);
   }, [profile]);
   // The Settings page unmounts on navigation. Only the native receipt authorizes removal.
   const unresolvedPurge = useRef<string | null>(null);
@@ -4233,6 +4640,7 @@ export function App() {
         legacyInstallingInstance.current = next.state === "installing" ? next.instanceId : undefined;
         setDownload((current) => ({
           active: next.state === "installing" || next.state === "launching" || next.state === "running" || next.state === "complete",
+          launchId: next.launchId,
           launch: Boolean(next.launchId) || next.state === "launching" || next.state === "running" || (current.instanceId === next.instanceId && current.launch && (current.active || current.state === next.state)),
           progress: next.progress,
           state: next.state,
@@ -4269,7 +4677,7 @@ export function App() {
     if (!download.instanceId || instances.some(instance => instance.id === download.instanceId)) return;
     void refreshInstances();
   }, [download.instanceId]);
-  useEffect(() => { localStorage.setItem("bloom-shared-pack-missing-mods", JSON.stringify(sharedPackMissingMods)); }, [sharedPackMissingMods]);
+  useEffect(() => { writePreference("bloom-shared-pack-missing-mods", JSON.stringify(sharedPackMissingMods)); }, [sharedPackMissingMods]);
   useEffect(() => {
     if (!settings.debugLogging) {
       const clear = window.setTimeout(() => localStorage.removeItem("bloom-live-logs"), settings.ultraPerformance ? 1500 : 700);
@@ -4279,7 +4687,7 @@ export function App() {
     const schedule = () => {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
-        localStorage.setItem("bloom-live-logs", JSON.stringify(logStore.read()));
+        writePreference("bloom-live-logs", JSON.stringify(logStore.read()));
       }, settings.ultraPerformance ? 1500 : 700);
     };
     schedule();
@@ -4290,13 +4698,13 @@ export function App() {
     if (!settings.analytics) return;
     const counts = JSON.parse(localStorage.getItem("bloom-local-usage") || "{}") as Record<string, number>;
     counts[page] = (counts[page] || 0) + 1;
-    localStorage.setItem("bloom-local-usage", JSON.stringify(counts));
+    writePreference("bloom-local-usage", JSON.stringify(counts));
   }, [page, settings.analytics]);
   useEffect(() => {
     if (!settings.crashReports) return;
     const capture = (message: string) => {
       const reports = JSON.parse(localStorage.getItem("bloom-local-crashes") || "[]") as Array<{ message: string; timestamp: number }>;
-      localStorage.setItem("bloom-local-crashes", JSON.stringify([{ message, timestamp: Date.now() }, ...reports].slice(0, 20)));
+      writePreference("bloom-local-crashes", JSON.stringify([{ message, timestamp: Date.now() }, ...reports].slice(0, 20)));
       setLogs(current => [...current, { id: `${Date.now()}-client-crash`, instanceId: "bloom-client", instanceName: "Delight Launcher", stream: "client", level: "error" as const, message, timestamp: Date.now() }].slice(-600));
     };
     const onError = (event: ErrorEvent) => capture(event.error?.stack || event.message);
@@ -4530,7 +4938,7 @@ export function App() {
     pendingDashboardClick.current = window.setTimeout(() => openInstancePage(instance), 240);
   };
   const handleInstanceDoubleClick = (event: MouseEvent<HTMLElement>, instance: InstanceDraft) => {
-    if (!settings.doubleClickToPlay) return;
+    if (!settings.doubleClickToPlay || playBlocked) return;
     event.preventDefault();
     cancelDashboardClick();
     void launch(instance);
@@ -4542,14 +4950,21 @@ export function App() {
       reviewed: {versionId: item.versionId, name: item.fileName, size: item.fileSize, sha512: item.fileSha512, replaceFile} });
   };
   const floatingInstance = instances.find(instance => instance.id === floatingInstanceId);
-  const mostRecentInstance = instances[0];
+  // Bring a Client selection into the four visible Dashboard slots without
+  // mutating the library, the recently played list, or the user's layout.
+  const dashboardInstances = useMemo(() => {
+    const choice = displayInstances.find(item => item.id === spotlightInstanceId);
+    if (!choice) return displayInstances.slice(0, 4);
+    return [choice, ...displayInstances.slice(0, 4).filter(item => item.id !== choice.id).slice(0, 3)];
+  }, [displayInstances, spotlightInstanceId]);
+  const dashboardInstance = instances.find(item => item.id === dashboardInstances[0]?.id);
   const deleteClientInstance = async (instance: InstanceDraft) => {
     try {
       await invoke("delete_instance", { instanceId: instance.id });
       setInstances(current => current.filter(item => item.id !== instance.id));
       if (floatingInstanceId === instance.id) setFloatingInstanceId(null);
       if (selectedInstance?.id === instance.id) { setSelectedInstanceId(null); setInstanceDestination("view"); navigate("instances"); }
-      if (spotlightInstanceId === instance.id) { setSpotlightInstanceId(null); localStorage.removeItem("bloom-spotlight-instance"); }
+      if (spotlightInstanceId === instance.id) setSpotlightInstanceId(null);
     } catch (error) {
       showToolMessage(String(error), "error");
       throw error;
@@ -4708,7 +5123,7 @@ export function App() {
       }else if(kind==="accent"&&/^#[0-9a-f]{6}$/i.test(value)){
         setSettings(current=>({...current,...normalizeAccent({accent:value,lastCustomAccent:value,customAccent:true})}));
       }else if(kind==="openPage"&&["home","instances","settings","downloads","screenshots","locker","logs","social","games"].includes(value)){
-        if(value==="settings") openSettings(); else setPage(value as AppPage);
+        viewActions.find(action => action.id === value)?.run();
       }else if(kind==="browseMods"||(kind==="openInstance"&&["view","mods","resourcepacks","shaderpacks","settings"].includes(value))){
         const instance=instances.find(i=>i.visible&&i.id===id);
         if(!instance)return false;
@@ -4744,11 +5159,35 @@ export function App() {
   const studioAvailable = !currentRole.error && currentRole.value?.role === "Partner" && currentRole.value.canOpenStudio;
   useDropAlerts(profile?.id, showToolMessage);
   const indexMods = useCallback((current:()=>boolean)=>indexModsForSearch(instances,current),[instances]);
+  // A generic destination should mean the same thing from either title bar,
+  // the Launcher rail, a shortcut or Quick switcher. Deep links keep their targets.
+  const openPortal = (section: "All" | "Servers" | "Worlds") => { setPortalSection(section); setPage("portal"); };
+  const openLocker = () => { setPartnerTarget(undefined); setLockerSection("Equipped look"); setPage("locker"); };
+  const openScreenshots = () => { setShotLibrary(""); setPage("screenshots"); };
+  const openDownloads = () => { if (page !== "downloads") setDownloadSection("Downloading"); setPage("downloads"); };
+  const primaryNavigation = [
+    [House, "Home", "home", () => setPage("home")],
+    [Layers3, "Instances", "instances", () => setPage("instances")],
+    [GameControllerIcon, "Games", "games", () => setPage("games")],
+    [Download, "Downloads", "downloads", openDownloads],
+    [Shirt, "Locker", "locker", openLocker],
+    [Orbit, "Portal", "portal", () => openPortal("All")],
+    [BotMessageSquare, "Alula", "alula", () => setPage("alula")],
+    [ImagePlus, "Screenshots", "screenshots", openScreenshots],
+    [SettingsIcon, "Settings", "settings", () => openSettings()],
+  ] as const;
+  const viewActions = [
+    ...primaryNavigation.map(([, label, id, run]) => ({ label, id, run })),
+    { label: "Social", id: "social", run: () => setPage("social") },
+    { label: "Logs", id: "logs", run: () => setPage("logs") },
+  ];
   const switchTargets = (): SwitchTarget[] => [
     ...(studioAvailable ? [{ id: "partner-studio", label: "Partner Studio", detail: profile!.name, kind: "page" as const, run: openStudio }] : []),
     ...discoverySections.map(({ label }) => ({ id: `locker:${label}`, label, detail: "Cosmetics", kind: "page" as const, run: () => { setLockerSection(label); setPage("locker"); } })),
     ...instances.map(instance => ({ id: `instance:${instance.id}`, label: instance.name, detail: `${instance.version} · ${instance.loader}`, kind: "instance" as const, run: () => openInstancePage(instance) })),
-    ...([ ["Home", "home"], ["Instances", "instances"], ["Locker", "locker"], ["Social", "social"], ["Alula", "alula"], ["Screenshots", "screenshots"], ["Portal", "portal"], ["Downloads", "downloads"], ["Logs", "logs"], ["New instance", "new-instance"] ] as const).map(([label, destination]) => ({ id: `page:${destination}`, label, detail: "Page", kind: "page" as const, run: () => setPage(destination) })),
+    ...viewActions.map(({ label, id, run }) => ({ id: "page:" + id, label, detail: "Page", kind: "page" as const, run })),
+    { id: "page:new-instance", label: "New instance", detail: "Page", kind: "page", run: () => setPage("new-instance") },
+    { id: "interface-mode", label: "Interface mode", detail: "Settings · Appearance", keywords: "switch to client launcher", kind: "setting", run: () => openSettings() },
     ...settingTabs.map(([, label]) => ({ id: `setting:${label}`, label: settingsLabel(label), detail: "Settings", keywords: ({ Appearance: "theme accent color animations reduce motion ignore system reduced motion", Background: "wallpaper image blur frosted tint opacity", General: "right sidebar download queue image friends hide", Performance: "memory ram java arguments", Minecraft: "version loader", "My Profile": "account login avatar feedback my reports fixes", Cache: "storage disk", "GitHub Packs": "discord webhook import publish repository", "AI Assistants": "MCP Codex connection permissions", "Extensions": "SDK plugins local extensions permissions sidebar pages", "Developer Mode": "local API developer pairing HTTP REST" } as Record<string, string>)[label], kind: "setting" as const, run: () => openSettings(label) })),
     ...instances.flatMap(instance=>[
       ...(["mods","resourcepacks","shaderpacks"] as const).map(tab=>({
@@ -4759,15 +5198,19 @@ export function App() {
       ...(indexedMods(instance)??[]).map(item=>({id:"mod:"+instance.id+":"+item.fileName,label:item.name,detail:"Mod · "+instance.name,keywords:item.fileName,kind:"instance" as const,
         run:()=>{openInstancePage(instance);setFindMod({id:instance.id,name:item.name});setInstanceDestination("mods");setInstanceNavigationKey(n=>n+1)}}))
     ]),
+    ...(!clientPage ? [{
+      id: "client:open", label: "Client mode", detail: "Download or switch to Client mode",
+      keywords: "install client UI interface", kind: "page" as const,
+      run: () => interfaceSwitch.select("Client"),
+    }] : []),
     ...(import.meta.env.DEV ? [
       { id: "dev:mock-update", label: "/mock update", detail: "Preview a launcher update", kind: "page" as const,
         run: () => { if (!updateInFlight.current) setMockUpdateActive(true); } },
       { id: "dev:mock-redeem", label: "/mock redeem", detail: "Preview a cosmetic unlock", kind: "page" as const, run: previewCosmeticUnlock },
     ] : []),
   ];
-  useEffect(() => { if (socialDock === "closed") setSocialDestination(undefined); }, [socialDock]);
+  useEffect(() => { if (socialDock === "closed" && page !== "social") setSocialDestination(undefined); }, [socialDock, page]);
   const activeNavPage = page === "instance" || page === "new-instance" ? "instances" : page;
-  const [lockerSection, setLockerSection] = useState<LockerSection>("Equipped look");
   const [cosmeticUnlock, setCosmeticUnlock] = useState<DesktopCosmeticUnlock>();
   const [cloakSelection, setCloakSelection] = useState<DesktopCosmeticUnlock>();
   const cosmeticSequence = useRef(0);
@@ -4834,10 +5277,8 @@ export function App() {
     setCosmeticUnlock(current => current?.accountId === cosmeticAccountId ? current : undefined);
     setCloakSelection(current => current?.accountId === profile?.id ? current : undefined);
   }, [profile?.id, cosmeticAccountId]);
-  const [portalSection, setPortalSection] = useState<"All" | "Servers" | "Worlds">("All");
-  const [shotLibrary, setShotLibrary] = useState("");
   const shotFilter = instances.some(item => item.id === shotLibrary) ? shotLibrary : "";
-  const wideWorkspace = page === "home" || page === "extension";
+  const wideWorkspace = !!clientPage || page === "home" || page === "extension";
   const sidebarBody = useRef<HTMLDivElement>(null); useEffect(() => { if (page === "settings") document.querySelector(".settings-nav-group button[aria-current=page]")?.scrollIntoView({block:"nearest"}); }, [page, settingsTarget]);
   const orefallActive = page === "games" && playingOrefall;
   useEffect(() => {
@@ -4854,23 +5295,12 @@ export function App() {
     : page === "extension" ? selectedPage?.plan.id
     : page === "screenshots" ? shotFilter
     : null;
-  usePageEntrance(workspace, JSON.stringify([navigationPage, section]), motionEnabled, "page");
+  usePageEntrance(workspace, JSON.stringify([navigationPage, section]), motionEnabled && !clientPage, "page");
   usePageEntrance(sidebarBody, navigationPage, motionEnabled && !wideWorkspace, "sidebar");
   const chatContextPage = page === "alula" ? alulaOrigin : page;
   const canCollapseContext = page !== "games" && page !== "alula" && activeNavPage !== "instances" && page !== "settings" && page !== "downloads" && page !== "screenshots" && page !== "portal" && page !== "locker" && page !== "social" && !wideWorkspace;
   const contextCollapsed = sidebarCollapsed && canCollapseContext;
-  const showWorkspacePanel = workspacePanelOpen && settings.rightSidebar !== "Hidden";
-  const primaryNavigation = [
-    [House, "Home", "home", () => setPage("home")],
-    [Layers3, "Instances", "instances", () => setPage("instances")],
-    [GameControllerIcon, "Games", "games", () => setPage("games")],
-    [Download, "Downloads", "downloads", () => setPage("downloads")],
-    [Shirt, "Locker", "locker", () => { setLockerSection("Equipped look"); setPage("locker"); }],
-    [Orbit, "Portal", "portal", () => setPage("portal")],
-    [BotMessageSquare, "Alula", "alula", () => setPage("alula")],
-    [ImagePlus, "Screenshots", "screenshots", () => setPage("screenshots")],
-    [SettingsIcon, "Settings", "settings", () => openSettings()],
-  ] as const;
+  const showWorkspacePanel = !clientPage && workspacePanelOpen && settings.rightSidebar !== "Hidden";
   const downloadSummary = [
     { title: "Downloading", Icon: Download, count: contentDownloads.tasks.filter(task => task.state === "installing" || task.state === "cancelling").length + Number(!gameDownload.launch && gameDownload.active && gameDownload.state !== "error") },
     { title: "Queued", Icon: ListOrdered, count: contentDownloads.tasks.filter(task => task.state === "queued").length },
@@ -4881,7 +5311,7 @@ export function App() {
     { label: "File", items: [
       { label: "New instance", run: () => setPage("new-instance") },
       { label: "Import modpack", run: importModpack },
-      { label: "Import from GitHub", run: () => showPacks("Import") },
+      { label: "Import from GitHub", run: () => settings.interfaceMode === "Client" ? setPage("new-instance", "github") : showPacks("Import") },
       { label: "Open invite link", run: () => setPage("new-instance", "invite") },
       { label: "Open game folder", run: openGameFolder },
     ] },
@@ -4890,15 +5320,13 @@ export function App() {
       { label: "Profile & accounts", run: () => openSettings("My Profile") },
     ] },
     { label: "View", items: [
-      ...primaryNavigation.map(([, label, , run]) => ({ label, run })),
-      ...nav.slice(2).filter(([, , destination]) => destination !== "screenshots" && destination !== "portal" && destination !== "locker").map(([, label, destination]) => ({ label, run: () => setPage(destination) })),
-      { label: "Logs", run: () => setPage("logs") },
+      ...viewActions,
       { label: "Notifications", run: () => setNotificationRequest(request => request + 1) },
       ...(canCollapseContext && !contextCollapsed ? [{ label: "Collapse sidebar", run: () => {
         setSidebarCollapsed(true);
         localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, "true");
       } }] : []),
-      ...(settings.rightSidebar !== "Hidden" ? [{ label: showWorkspacePanel ? "Hide workspace panel" : "Open workspace panel", run: () => setWorkspacePanelOpen(value => !value) }] : []),
+      ...(!clientPage && settings.rightSidebar !== "Hidden" ? [{ label: showWorkspacePanel ? "Hide workspace panel" : "Open workspace panel", run: () => setWorkspacePanelOpen(value => !value) }] : []),
     ] },
     { label: "Window", items: [
       { label: "Minimize", run: () => void getCurrentWindow().minimize() },
@@ -4938,6 +5366,143 @@ export function App() {
   const extensionNotice=useCallback((message:string)=>{
     if(profile?.id)showToolMessage(message,"notification",5000,0,profile.id);
   },[profile?.id,showToolMessage]);
+  const settingsHelp = () => void openUrl("mailto:support@bloomclient.org").catch(error => showToolMessage(String(error), "error"));
+  const renderInstance = (client?: ClientEditor) => selectedInstance && (
+    <>
+      {client && workspaceInstance && <div className="ch-page-bar">
+        <button className="ch-back" onClick={() => setWorkspaceInstanceId(null)}><ChevronLeft size={16}/>Back to instance</button>
+      </div>}
+      {workspaceInstance && <WorkspaceFrame key={workspaceInstance.id} instance={github.display(workspaceInstance)} label="Pack updates">
+        <FollowedPackReleases instance={workspaceInstance} />
+      </WorkspaceFrame>}
+      <InstancePage client={client} findMod={findMod?.id===selectedInstance.id?findMod.name:undefined} refreshLibrary={()=>void refreshInstances()} displayIcon={github.display(selectedInstance).icon} pickPersonalIcon={github.picker(selectedInstance.id)} motionEnabled={motionEnabled} reportLocation={reportLocation} maintenance={modMaintenance} checkingLaunch={checkingLaunch===selectedInstance.id} healthLanding={healthLanding?.id===selectedInstance.id?healthLanding:undefined} playAnyway={(target,reviewed)=>void launch(selectedInstance,target,reviewed,undefined,true)} workspaceOpen={Boolean(workspaceInstance)} contentTasks={contentDownloads.tasks} floating={floatingInstanceId === selectedInstance.id} onPopOut={() => setFloatingInstanceId(current => current === selectedInstance.id ? null : selectedInstance.id)} onMessage={showToolMessage} key={`${selectedInstance.id}:${instanceDestination}:${instanceNavigationKey}`} instance={selectedInstance} groupRole={packMemberships.get(selectedInstance.id)} busy={launchBusy || playerInstalling || Boolean(modMaintenance.active)} initialTab={instanceDestination === "view" || instanceDestination === "add-mods" ? "mods" : instanceDestination} initialCatalog={instanceDestination === "add-mods"} onPlay={target => void launch(selectedInstance, target)} onRename={name => renameClientInstance(selectedInstance, name)} onExport={() => exportClientInstance(selectedInstance)} onDuplicate={() => duplicateClientInstance(selectedInstance)} onDelete={() => deleteClientInstance(selectedInstance)} onInstallContent={(item, category, replaceFile) => installContent(selectedInstance, item, category, replaceFile)} onChanged={changed => setInstances(current => current.some(instance => instance.id === changed.id) ? current.map(instance => instance.id === changed.id ? changed : instance) : [...current, changed])} />
+    </>
+  );
+  const renderSettings = (clientPreview?: ClientPreview) => (
+    <SettingsPage clientPreview={clientPreview} openingClient={interfaceSwitch.opening} onInterfaceChange={interfaceSwitch.select}
+      automations={profile && <Suspense fallback={<p>Loading routines…</p>}><InlineAutomations key={profile.id} session={automationSession} profile={profile.id} motion={motionEnabled} theme={resolvedTheme}/></Suspense>} onPacksHost={setPacksHost} onAssistantHost={setAssistantHost} myReports={profile && <MyReports key={profile.id+":"+settingsNavigationKey} player={profile.id}
+      fromNotification={reportTarget===profile.id} alerts={reportAlerts}/>} unresolvedPurge={unresolvedPurge} resolvedTheme={resolvedTheme} settings={settings} setSettings={setSettings} applyTheme={applyTheme} onSignOut={signOut} onStudio={openStudio} profile={profile} sidebarImage={sidebarImage} wallpaper={wallpaper} initialTab={settingsTarget} query={settingsQuery} onNavigate={openSettings} addAccount={addAccount} navigationKey={settingsNavigationKey} currentVersion={currentVersion} availableVersion={displayedUpdateVersion || null} updateChecking={updateChecking} onCheckUpdates={() => void checkForUpdates(true)} onOpenUpdate={openUpdateConfirmation} modMaintenance={<ModMaintenanceSettings maintenance={modMaintenance}
+      instances={displayInstances} libraryReady={libraryState === "ready"} followUpdates={followChecks.reviews} onOpenInstance={(id, release) => {
+        const instance = instances.find(item => item.id === id);
+        if (instance) {
+          if (release) openFollowReleases(instance);
+          else {
+            openInstancePage(instance);
+            setInstanceDestination("mods");
+          }
+        }
+      }} />} accounts={accounts} switchingAccount={switchingAccount} onSwitchAccount={switchAccount} onAccountAdded={(next) => { setProfile(next); refreshAfterLogin(); }} onPreviewOnboarding={import.meta.env.DEV || import.meta.env.VITE_ONBOARDING_PREVIEW === "1" ? () => setPreviewOnboarding(true) : undefined} onRestartOnboarding={() => { setProfileMenuOpen(false); setSignInOpen(false); setOnboardingOpen(true); }} />
+  );
+  const retryLibrary = () => { setLibraryState("loading"); void refreshInstances(); };
+  const renderLibrary = (views?: ClientLibraryPages) => {
+    const home = () => setPage("home");
+    if (page === "screenshots") return (
+      <ScreenshotShelf client={views && { Gallery: views.ClientGallery, home, instances: displayInstances, select: setShotLibrary }}
+        filter={shotFilter} libraryName={instances.find(item => item.id === shotFilter)?.name || "All screenshots"} onMessage={showToolMessage} />
+    );
+    if (page === "downloads") return (
+      <DownloadsPage client={views && { Panel: views.ClientDownloads, Time: views.CompletedTime, home, summary: downloadSummary, select: setDownloadSection }}
+        adjust={(id,action)=>void contentDownloads.adjust(id,action).catch(e=>showToolMessage(userError(e),"error"))} section={downloadSection} motion={motionEnabled} download={gameDownload}
+        launchBusy={playBlocked} onPlay={instance => void launch(instance)}
+        contentTasks={contentDownloads.tasks} onCancelContent={id => void contentDownloads.cancel(id).catch(error => showToolMessage(String(error), "error"))} onDismissContent={id => void contentDownloads.dismiss(id).catch(error => showToolMessage(String(error), "error"))} instances={displayInstances} completed={completedDownloads} missingMods={sharedPackMissingMods} onClear={ids => {
+        const removed = new Set(ids);
+        const remaining = completedDownloads.filter(item => !removed.has(item.id));
+        localStorage.setItem("bloom-completed-downloads", JSON.stringify(remaining));
+        setCompletedDownloads(remaining);
+      }} onCancel={() => void invoke("cancel_minecraft_launch")} onDismissMissing={() => setSharedPackMissingMods([])} />
+    );
+    if (creationEntry.step === "player-link" || creationEntry.step === "invite") {
+      const content = creationEntry.step === "player-link" ? <PlayerLinkPage key={creationEntry.revision} initialLink={creationEntry.link} instances={instances}
+        otherInstallActive={playerInstalling} onInstallLinkChange={setInstallingPlayerLink}
+        onInviteLink={link => setPage("new-instance", "invite", link)}
+        onBack={() => creationEntry.sidebar ? leaveSidebarSource(true, sourceDraft) : setPage("new-instance")} onOpen={async (id, stillHere, showUpdate) => {
+          const library = await refreshInstances();
+          const followed = library?.find(item => item.id === id);
+          if (!followed) throw new Error("Couldn’t open the followed instance. Refresh your library and try again.");
+          if (stillHere()) {
+            if (showUpdate) openFollowReleases(followed);
+            else openInstancePage(followed);
+          }
+        }} /> : (
+          <section className="library-load-state" role="status">
+            <p>Pack collaboration is currently unavailable. Ask the owner for a player link instead.</p>
+            <button type="button" onClick={() => setPage("new-instance")}>Back to new instance</button>
+          </section>
+        );
+      return views ? <views.ClientCreation source="link" home={home} busy={playerInstalling}>{content}</views.ClientCreation> : content;
+    }
+    return (
+      <NewInstancePage client={views} github={views && (profile ? <div ref={setPacksHost}/> : <PackSignIn openAccounts={() => openSettings("My Profile")}/>)}
+        key={creationEntry.sidebar ? "sidebar" : creationEntry.revision} initialStep={creationEntry.step}
+        savedDraft={creationEntry.sidebar ? sourceDraft : undefined}
+        onSources={creationEntry.sidebar ? draft => leaveSidebarSource(true, draft) : undefined}
+        defaults={settings}
+        featuredLibrary={{ instances, ready: libraryState === "ready", activity: gameDownload,
+          busy: playerInstalling || gameRunning || (gameDownload.active && gameDownload.state !== "complete"),
+          onOpen: id => { const match = instances.find(item => item.id === id); if (match) openInstancePage(match); } }}
+        onCancel={views ? home : () => setPage(instances.length ? "instances" : "home")}
+        onCreated={(destination, id) => {
+          if (views && id) choosePlayInstance(id);
+          void refreshInstances();
+          if (destination === "downloads") setDownloadSection("Downloading");
+          setPage(destination);
+        }}
+      />
+    );
+  };
+  const extensionView = page === "extension" && selectedPage && (
+    <ExtensionPage key={JSON.stringify([profile?.id, selectedPage.plan])} id={selectedPage.plan.id} rule={selectedPage.rule}
+      manage={() => openSettings("Extensions")}
+      onDisabled={() => showToolMessage("Extension disabled after repeated failures. Review it in Extensions.", "error")} />
+  );
+  const portalView = page === "portal" && (
+    <PortalPage filter={portalSection} instances={instances}
+      busy={playBlocked}
+      client={clientPage ? { selected: spotlightInstanceId, instances: displayInstances } : undefined}
+      SelectControl={Select} onCreate={() => setPage("new-instance")}
+      onOpenInstance={id => {
+        const instance = instances.find(item => item.id === id);
+        if (instance) openInstancePage(instance);
+        else showToolMessage("That instance is no longer available. Refresh Portal.", "error");
+      }}
+      onPlay={(id, target) => {
+        const instance = instances.find(item => item.id === id);
+        if (instance) void launch(instance, target);
+        else showToolMessage("That instance is no longer available. Refresh Portal.", "error");
+      }} />
+  );
+  const lockerView = page === "locker" && (
+    <Suspense fallback={<CatalogLoadingState label="Loading locker…" />}>
+      <CharacterPreviewSession scope={`${profile?.id ?? "guest"}/${lockerSection}`}>
+        <Locker onBackToPlay={clientPage ? () => setPage("home") : undefined}
+          section={lockerSection} onSection={setLockerSection} profile={profile} motion={motionEnabled}
+          partnerTarget={partnerTarget} onPartnerTarget={setPartnerTarget} onSignIn={() => setSignInOpen(true)}
+          onCosmeticUnlock={celebrateCosmeticUnlock} cloakSelection={cloakSelection}
+          onNotify={(message, kind) => showToolMessage(message, kind === "error" ? "error" : "notification")} />
+      </CharacterPreviewSession>
+    </Suspense>
+  );
+  const socialDrafts = useMemo(() => profile?.id ? new Map<string, string>() : null, [profile?.id]);
+  const socialView = (
+    <SocialDrafts.Provider key={profile?.id} value={socialDrafts}>
+      <SocialPage clientSignIn={clientPage ? () => setSignInOpen(true) : undefined}
+        instances={instances.filter(item => item.visible)} launchBusy={playBlocked} destination={socialDestination}
+        onJoinServer={(id, address) => {
+          const instance = instances.find(item => item.visible && item.id === id);
+          if (instance) void launch(instance, {kind:"server", target:address});
+        }}
+        onNotify={(message, kind) => showToolMessage(message, kind === "error" ? "error" : "notification")}
+        onInstanceImported={result => {
+          setSocialDock("closed");
+          setSharedPackMissingMods(result.missingMods);
+          setDownload({ active: true, progress: 1, state: "installing", message: "Importing shared instance", instanceId: result.instanceId, taskKind: "game" });
+          refreshPackMemberships();
+          setDownloadSection("Downloading");
+          setPage("downloads");
+          void refreshInstances();
+        }} />
+    </SocialDrafts.Provider>
+  );
   return <ExtensionAccount.Provider value={profile?.id??""}><LauncherIconProvider value={iconPreferences} onLoadError={restoreIconSet}>
     {profile?.id&&accountHydrated&&!onboardingOpen&&!previewOnboarding&&<ExtensionRunner key={profile.id} running={gameRunning} notify={extensionNotice}/>}
     {!accountHydrated ? <OnboardingSplash /> : onboardingOpen || previewOnboarding ? (
@@ -4967,6 +5532,8 @@ export function App() {
       }}}>
     <div
       className="app-shell desktop-redesign"
+      data-client-frame={clientPage || undefined}
+      data-client-home={clientHome || undefined}
       data-wallpaper={showWallpaper || undefined}
       style={showWallpaper ? {
         "--wallpaper-image": `url("${wallpaper.source}")`,
@@ -4977,7 +5544,7 @@ export function App() {
         "--wallpaper-element-blur": settings.ultraPerformance || !settings.backdrop.elementBlur ? "none" : `blur(${settings.backdrop.elementBlur}px)`,
         "--wallpaper-blur": settings.ultraPerformance || !settings.backdrop.blur ? "none" : `blur(${settings.backdrop.blur}px)`,
       } as CSSProperties : undefined}
-      data-settings-workspace={page === "settings" || undefined}
+      data-settings-workspace={page === "settings" && !clientPage || undefined}
       data-wide-workspace={wideWorkspace || undefined}
       data-desktop-context-collapsed={contextCollapsed ? "true" : "false"}
       data-workspace-rail={showWorkspacePanel ? "on" : "off"}
@@ -4987,6 +5554,9 @@ export function App() {
       {tools.ui(page==="home")}
       <PeekHost />
       <QuickSwitcher targets={switchTargets} indexMods={indexMods} />
+      {ClientDownloadPreview && <ClientDownloadPreview inClient={!!clientPage}
+        onClose={() => setClientDownloadPreview(undefined)}
+        onSwitch={() => { setClientDownloadPreview(undefined); interfaceSwitch.select("Client"); }} />}
       <DesktopTitleBar reportContext={{ player: profile?.id, version: currentVersion,
         page:navigationPage,theme:resolvedTheme,performanceMode:settings.ultraPerformance?"ultra":"standard",
         instanceId:page==="instance"?selectedInstance?.id:undefined,
@@ -4995,12 +5565,10 @@ export function App() {
         page === "instance" ? reportLocation.current : { area: page === "social" ? "friends" :
           page === "new-instance" ? "instances" : page === "logs" || page === "games" ? "other" :
           page === "settings" && settingsTarget === "My Profile" ? "account" : page } }}
+        clientSlots={clientPage ? { start: setClientStart, tools: setClientTools } : undefined}
         menus={applicationMenus} onHome={() => setPage("home")} onExpand={contextCollapsed ? () => { setSidebarCollapsed(false); localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, "false"); } : undefined}
         launchProgress={titleBarLaunch.progress} motion={motionEnabled}
-        onCancelLaunch={cancellableLaunchId ? () => {
-          void invoke("cancel_titlebar_launch", { launchId: cancellableLaunchId })
-            .catch(error => showToolMessage(String(error), "error"));
-        } : undefined}
+        onCancelLaunch={cancellableLaunchId ? () => cancelLaunch(cancellableLaunchId) : undefined}
         nowPlaying={nowPlaying.displayed} nowPlayingVolume={nowPlaying.volume}
         onNowPlayingControl={(sessionId, action) => void nowPlaying.control(sessionId, action)}
         onNowPlayingDetailsChange={nowPlaying.setDetails} onNowPlayingVolumeChange={nowPlaying.changeVolume}
@@ -5013,7 +5581,7 @@ export function App() {
           onAction: updateNeedsCheck ? () => { void checkForUpdates(true, true); } : installUpdate } : undefined}
         notificationCenter={{ partyInvite, feedback, dismissFeedback, shareCrash: feedback?.kind === "error" && failure && userError(failure.message) === feedback.message ? previewFailure : undefined, items: [...reportAlerts.items,...notifications.items], loadError: notifications.loadError, onShow: ()=>{void notifications.refresh();void reportAlerts.refresh();}, onRetry: notifications.refresh,
           onOpenItem: openNotification, onMarkAllRead: async () => {await Promise.all([notifications.markRead(),reportAlerts.markRead()]);} }} />
-      <div className="desktop-rail"><div className="rail-scroll"><nav className="rail-destinations" aria-label="Main navigation">
+      {!clientPage && <div className="desktop-rail"><div className="rail-scroll"><nav className="rail-destinations" aria-label="Main navigation">
         {primaryNavigation.map(([Icon, label, destination, action]) => (
           <button key={destination} title={label} aria-label={label}
             aria-current={activeNavPage === destination ? "page" : undefined} onClick={action}>
@@ -5040,7 +5608,7 @@ export function App() {
           </button>)}
         </nav>}
         </div>
-      </div>
+      </div>}
       <div ref={accountIsland} className="rail-account account-island">
           {profile ? (
             <>
@@ -5087,6 +5655,7 @@ export function App() {
                 <UndoLogoutButton key={profile.id} accountId={profile.id} open={profileMenuOpen}
                   disabled={switchingAccount} animations={motionEnabled} onConfirm={signOut} />
               </div>
+              {profileMenuOpen && <DropdownPointer />}
             </>
           ) : (
             <>
@@ -5106,10 +5675,11 @@ export function App() {
                   refreshAfterLogin();
                 }}
               />
+              {signInOpen && <DropdownPointer />}
             </>
           )}
       </div>
-      <aside ref={contextSidebar} className="sidebar desktop-context" aria-label="Page navigation">
+      {!clientPage && <aside ref={contextSidebar} className="sidebar desktop-context" aria-label="Page navigation">
       {page === "settings" && <header className="settings-workspace-bar"><h1>Settings</h1>
         <label><Search size={16} aria-hidden="true" /><input type="search" aria-label="Search settings" placeholder="Search…" value={settingsQuery} onChange={event => setSettingsQuery(event.target.value)} /></label>
       </header>}
@@ -5149,122 +5719,102 @@ export function App() {
             <CatalogArtwork source={github.display(item).icon} fallback={<Cuboid size={29} aria-hidden="true" />} /><span className="segment-label">{item.name}{instances.some(other => other.id !== item.id && other.name === item.name) ? ` · ${item.id}` : ""}</span>
           </button>)}
         </nav> : !wideWorkspace && <InstanceSidebar play={(id,target)=>{const match=instances.find(i=>i.id===id);if(match)void launch(match,target)}} choosing={choosingSource} onChoosing={toggleSources} folderCache={folderCache} instances={displayInstances} selectedId={page === "instance" ? selectedInstance?.id : undefined}
-          activity={gameDownload} onCancelLaunch={() => void invoke("cancel_minecraft_launch").catch(error => showToolMessage(String(error), "error"))} transferring={!!contentTransfer.dragging} onCreate={source => setPage("new-instance", source, "", true)}
+          activity={gameDownload} onCancelLaunch={() => cancelLaunch(gameDownload.launchId)} transferring={!!contentTransfer.dragging} onCreate={source => setPage("new-instance", source, "", true)}
           onOpen={openInstancePage} />}
         </div>
         {page === "settings" && <nav className="desktop-context-links" aria-label="Settings help">
             <button aria-current={currentSettingsPage("About Delight")} onClick={() => openSettings("About Delight")}><Info size={17} aria-hidden="true"/><span className="segment-label">About Delight</span></button>
-            <button onClick={() => void openUrl("mailto:support@bloomclient.org").catch(error => showToolMessage(String(error), "error"))}><CircleHelp size={17} aria-hidden="true"/><span className="segment-label">Help &amp; feedback</span><ExternalLink size={12} aria-hidden="true"/></button>
+            <button onClick={settingsHelp}><CircleHelp size={17} aria-hidden="true"/><span className="segment-label">Help &amp; feedback</span><ExternalLink size={12} aria-hidden="true"/></button>
           </nav>}
-      </aside>
-      <GitHubPacks library={github} openSource={id=>{const row=instances.find(i=>i.id===id && i.visible);if(row) openInstancePage(row);}} playerName={profile?.name??""} motionEnabled={motionEnabled} host={packsHost} navigate={()=>openSettings("GitHub Packs")} key={"packs-"+profile?.id} player={profile?.id??""} instances={instances} notice={showPackNotice}
+      </aside>}
+      <GitHubPacks library={github} openSource={id=>{const row=instances.find(i=>i.id===id && i.visible);if(row) openInstancePage(row);}} playerName={profile?.name??""} motionEnabled={motionEnabled} host={packsHost} inlineImport={clientPage === "new-instance"} navigate={()=>openSettings("GitHub Packs")} key={"packs-"+profile?.id} player={profile?.id??""} instances={instances} notice={showPackNotice}
         onInstall={(instanceId, updating)=>{setDownload(current => current.instanceId === instanceId && (current.state === "installing" || current.state === "complete" && current.message.startsWith("GitHub pack updated")) ? current : {active:true,progress:1,state:"installing",message:updating ? "Updating GitHub pack" : "Installing GitHub pack",instanceId,taskKind:"game"});setDownloadSection("Downloading");setPage("downloads");}} />
       <AiAssistants key={profile?.id ?? "offline"} profile={profile?.id ?? ""} host={assistantHost}
         instances={instances} settings={settings} setSettings={setSettings}
         blocked={gameRunning || download.active || playerInstalling || switchingAccount || Boolean(modMaintenance.active)}
         refresh={() => void invoke<InstanceDraft[]>("list_instances").then(setInstances).catch(() => showToolMessage("Refresh the instance library to see changes."))}/>
-      <main ref={workspace} data-desktop-page={navigationPage} className={`content ${page === "social" ? "social-content" : ""}`}>
-        {page==="extension" ? selectedPage&&<ExtensionPage key={JSON.stringify([profile?.id,selectedPage.plan])}
-          id={selectedPage.plan.id} rule={selectedPage.rule} manage={()=>openSettings("Extensions")} onDisabled={()=>showToolMessage("Extension disabled after repeated failures. Review it in Extensions.","error")}/> : page === "games" ? (
+      <main ref={workspace} tabIndex={-1} data-desktop-page={navigationPage} className={`content ${page === "social" ? "social-content" : ""}`}>
+        {clientPage ? (
+          <Suspense fallback={<CatalogLoadingState label="Opening Client…" />}>
+            {!ClientFrame ? <CatalogLoadingState label="Opening Client…" /> : <ClientFrame renderLibrary={renderLibrary} page={clientPage} portalSection={portalSection} onHome={() => setPage("home")}
+              titleStart={clientStart} titleTools={clientTools} menus={applicationMenus}
+              settings={clientPage === "settings" ? {
+                section: settingsTarget, query: settingsQuery, setQuery: setSettingsQuery, navigate: openSettings,
+                tabs: settingTabs, groups: settingsGroups, label: settingsLabel, help: settingsHelp,
+                wallpaper: showWallpaper, renderSection: renderSettings,
+              } : undefined}
+              instanceBackground={instanceBackground} motionEnabled={motionEnabled}
+              chatHost={setClientChat}
+              games={{ player: profile?.id, playing: playingOrefall, select: setPlayingOrefall }}
+              logs={{ entries: logs, running: gameRunning || download.state === "launching", onClear: () => setLogs([]),
+                onShare: failure ? previewFailure : undefined }}
+              libraryError={libraryError}
+              editor={editedId ? {
+                render: renderInstance, folders: folderCache, transferring: contentTransfer.dragging,
+                launching: instanceLaunchProgress(gameDownload, editedId),
+                cancelLaunch: () => void invoke("cancel_minecraft_launch").catch(error => showToolMessage(String(error), "error")),
+              } : undefined}
+              instances={displayInstances} selectedId={editedId ?? spotlightInstanceId} onSelect={choosePlayInstance}
+              libraryState={libraryState} retry={retryLibrary}
+              busy={playBlocked} checking={checkingLaunch}
+              running={gameRunning} activity={gameDownload} news={settings.recommendations}
+              doubleClickToPlay={settings.doubleClickToPlay}
+              onPlay={instance => void launch(instance)} onManage={openInstancePage}
+              onCreate={() => setPage("new-instance")} onImport={importModpack}
+              onSettings={() => openSettings()} onSocial={() => setPage("social")}
+              onPortal={openPortal} onScreenshots={openScreenshots} onLocker={openLocker}
+              onDownloads={openDownloads} downloading={!download.launch && download.active}
+              more={[
+                ...primaryNavigation.filter(([, , id]) => id === "games" || id === "alula" || id === "portal")
+                  .map(([Icon, label, id, run]) => ({ Icon, label,
+                    active: id === "portal" ? page === "portal" && portalSection === "All" : page === id,
+                    run })),
+                { Icon: TerminalSquare, label: "Logs", active: page === "logs", run: () => setPage("logs") },
+                ...(profile ? extensions.map(({plan, rule}) => ({
+                  Icon: pageIcons[rule.icon], label: plan.name, extensionId: plan.id,
+                  active: page === "extension" && selectedPage?.plan.id === plan.id, run: () => {
+                    setPluginRoute({player: profile.id, id: plan.id});
+                    setPage("extension");
+                  },
+                })) : []),
+              ]}
+            >
+              {portalView || lockerView || extensionView || (clientPage === "social" && socialView)}
+            </ClientFrame>}
+          </Suspense>
+        ) : page==="extension" ? extensionView : page === "games" ? (
           <GamesPage key={profile?.id} player={profile?.id} playing={playingOrefall} select={setPlayingOrefall} />
         ) : page === "alula" ? null : page === "instance" && selectedInstance ? (
-          <>
-            {workspaceInstance && <WorkspaceFrame key={workspaceInstance.id} instance={github.display(workspaceInstance)} label="Pack updates">
-              <FollowedPackReleases instance={workspaceInstance} />
-            </WorkspaceFrame>}
-            <InstancePage findMod={findMod?.id===selectedInstance.id?findMod.name:undefined} refreshLibrary={()=>void refreshInstances()} displayIcon={github.display(selectedInstance).icon} pickPersonalIcon={github.picker(selectedInstance.id)} motionEnabled={motionEnabled} reportLocation={reportLocation} maintenance={modMaintenance} checkingLaunch={checkingLaunch===selectedInstance.id} healthLanding={healthLanding?.id===selectedInstance.id?healthLanding:undefined} playAnyway={(target,reviewed)=>void launch(selectedInstance,target,reviewed,undefined,true)} workspaceOpen={Boolean(workspaceInstance)} contentTasks={contentDownloads.tasks} floating={floatingInstanceId === selectedInstance.id} onPopOut={() => setFloatingInstanceId(current => current === selectedInstance.id ? null : selectedInstance.id)} onMessage={showToolMessage} key={`${selectedInstance.id}:${instanceDestination}:${instanceNavigationKey}`} instance={selectedInstance} groupRole={packMemberships.get(selectedInstance.id)} busy={launchBusy || playerInstalling || Boolean(modMaintenance.active)} initialTab={instanceDestination === "view" || instanceDestination === "add-mods" ? "mods" : instanceDestination} initialCatalog={instanceDestination === "add-mods"} onPlay={target => void launch(selectedInstance, target)} onRename={name => renameClientInstance(selectedInstance, name)} onExport={() => exportClientInstance(selectedInstance)} onDuplicate={() => duplicateClientInstance(selectedInstance)} onDelete={() => deleteClientInstance(selectedInstance)} onInstallContent={(item, category, replaceFile) => installContent(selectedInstance, item, category, replaceFile)} onChanged={changed => setInstances(current => current.some(instance => instance.id === changed.id) ? current.map(instance => instance.id === changed.id ? changed : instance) : [...current, changed])} />
-          </>
+          renderInstance()
         ) : page === "logs" ? (
           <LogsPage onShare={failure ? previewFailure : undefined} entries={logs} running={gameRunning || download.state === "launching"} onClear={() => setLogs([])} />
-        ) : page === "screenshots" ? (
-          <ScreenshotShelf filter={shotFilter} libraryName={instances.find(item => item.id === shotFilter)?.name || "All screenshots"} onMessage={showToolMessage} />
-        ) : page === "portal" ? (
-          <PortalPage filter={portalSection} instances={instances} busy={launchBusy} SelectControl={Select} onCreate={() => setPage("new-instance")} onOpenInstance={id => { const instance = instances.find(item => item.id === id); if (instance) openInstancePage(instance); }} onPlay={(id, target) => { const instance = instances.find(item => item.id === id); if (instance) void launch(instance, target); else showToolMessage("That instance is no longer available. Refresh Portal.", "error"); }} />
-        ) : page === "instances" ? (
+        ) : page === "screenshots" || page === "downloads" || page === "new-instance" ? (
+          renderLibrary()
+        ) : page === "portal" ? portalView : page === "instances" || (page === "home" && !instances.length && libraryState !== "ready") ? (
           <section className="library-load-state" aria-live="polite">
-            {libraryState === "error" ? <><h1>Couldn’t load your instances</h1><p>{libraryError}</p><button onClick={() => { setLibraryState("loading"); void refreshInstances(); }}><RefreshCw size={16} />Retry</button></>
+            {libraryState === "error" ? <><h1>Couldn’t load your instances</h1><p>{libraryError}</p><button onClick={retryLibrary}><RefreshCw size={16} />Retry</button></>
               : <p>Loading instances…</p>}
           </section>
-        ) : page === "downloads" ? (
-          <DownloadsPage adjust={(id,action)=>void contentDownloads.adjust(id,action).catch(e=>showToolMessage(userError(e),"error"))} section={downloadSection} motion={motionEnabled} download={gameDownload}
-            launchBusy={launchBusy || playerInstalling || Boolean(modMaintenance.active)} onPlay={instance => void launch(instance)}
-            contentTasks={contentDownloads.tasks} onCancelContent={id => void contentDownloads.cancel(id).catch(error => showToolMessage(String(error), "error"))} onDismissContent={id => void contentDownloads.dismiss(id).catch(error => showToolMessage(String(error), "error"))} instances={displayInstances} completed={completedDownloads} missingMods={sharedPackMissingMods} onClear={ids => {
-            const removed = new Set(ids);
-            const remaining = completedDownloads.filter(item => !removed.has(item.id));
-            localStorage.setItem("bloom-completed-downloads", JSON.stringify(remaining));
-            setCompletedDownloads(remaining);
-          }} onCancel={() => void invoke("cancel_minecraft_launch")} onDismissMissing={() => setSharedPackMissingMods([])} />
-        ) : page === "locker" ? (
-          <Suspense fallback={<CatalogLoadingState label="Loading locker…" />}>
-            <CharacterPreviewSession scope={`${profile?.id ?? "guest"}/${lockerSection}`}>
-            <Locker section={lockerSection} onSection={setLockerSection} profile={profile} motion={motionEnabled}
-              partnerTarget={partnerTarget} onPartnerTarget={setPartnerTarget} onSignIn={() => setSignInOpen(true)}
-              onCosmeticUnlock={celebrateCosmeticUnlock} cloakSelection={cloakSelection}
-              onNotify={(message, kind) => showToolMessage(message, kind === "error" ? "error" : "notification")} />
-            </CharacterPreviewSession>
-          </Suspense>
-        ) : page === "settings" ? (
-          <SettingsPage automations={profile && <Suspense fallback={<p>Loading routines…</p>}><InlineAutomations key={profile.id} session={automationSession} profile={profile.id} motion={motionEnabled} theme={resolvedTheme}/></Suspense>} onPacksHost={setPacksHost} onAssistantHost={setAssistantHost} myReports={profile && <MyReports key={profile.id+":"+settingsNavigationKey} player={profile.id}
-            fromNotification={reportTarget===profile.id} alerts={reportAlerts}/>} unresolvedPurge={unresolvedPurge} resolvedTheme={resolvedTheme} settings={settings} setSettings={setSettings} applyTheme={applyTheme} onSignOut={signOut} onStudio={openStudio} profile={profile} sidebarImage={sidebarImage} wallpaper={wallpaper} initialTab={settingsTarget} query={settingsQuery} onNavigate={openSettings} addAccount={addAccount} navigationKey={settingsNavigationKey} currentVersion={currentVersion} availableVersion={displayedUpdateVersion || null} updateChecking={updateChecking} onCheckUpdates={() => void checkForUpdates(true)} onOpenUpdate={openUpdateConfirmation} modMaintenance={<ModMaintenanceSettings maintenance={modMaintenance}
-            instances={displayInstances} libraryReady={libraryState === "ready"} followUpdates={followChecks.reviews} onOpenInstance={(id, release) => {
-              const instance = instances.find(item => item.id === id);
-              if (instance) {
-                if (release) openFollowReleases(instance);
-                else {
-                  openInstancePage(instance);
-                  setInstanceDestination("mods");
-                }
-              }
-            }} />} accounts={accounts} switchingAccount={switchingAccount} onSwitchAccount={switchAccount} onAccountAdded={(next) => { setProfile(next); refreshAfterLogin(); }} onPreviewOnboarding={import.meta.env.DEV || import.meta.env.VITE_ONBOARDING_PREVIEW === "1" ? () => setPreviewOnboarding(true) : undefined} onRestartOnboarding={() => { setProfileMenuOpen(false); setSignInOpen(false); setOnboardingOpen(true); }} />
-        ) : page === "new-instance" ? (
-          creationEntry.step === "player-link" ? <PlayerLinkPage key={creationEntry.revision} initialLink={creationEntry.link} instances={instances}
-            otherInstallActive={playerInstalling} onInstallLinkChange={setInstallingPlayerLink}
-            onInviteLink={link => setPage("new-instance", "invite", link)}
-            onBack={() => creationEntry.sidebar ? leaveSidebarSource(true, sourceDraft) : setPage("new-instance")} onOpen={async (id, stillHere, showUpdate) => {
-              const library = await refreshInstances();
-              const followed = library?.find(item => item.id === id);
-              if (!followed) throw new Error("Couldn’t open the followed instance. Refresh your library and try again.");
-              if (stillHere()) {
-                if (showUpdate) openFollowReleases(followed);
-                else openInstancePage(followed);
-              }
-            }} /> : creationEntry.step === "invite" ? (
-              <section className="library-load-state" role="status">
-                <p>Pack collaboration is currently unavailable. Ask the owner for a player link instead.</p>
-                <button type="button" onClick={() => setPage("new-instance")}>Back to new instance</button>
-              </section>
-            ) : <NewInstancePage key={creationEntry.sidebar ? "sidebar" : creationEntry.revision} initialStep={creationEntry.step}
-            savedDraft={creationEntry.sidebar ? sourceDraft : undefined}
-            onSources={creationEntry.sidebar ? draft => leaveSidebarSource(true, draft) : undefined}
-            defaults={settings}
-            featuredLibrary={{ instances, ready: libraryState === "ready", activity: gameDownload,
-              busy: playerInstalling || gameRunning || (gameDownload.active && gameDownload.state !== "complete"),
-              onOpen: id => { const match = instances.find(item => item.id === id); if (match) openInstancePage(match); } }}
-            onCancel={() => setPage(instances.length ? "instances" : "home")}
-            onCreated={(destination) => {
-              void refreshInstances();
-              if (destination === "downloads") setDownloadSection("Downloading");
-              setPage(destination);
-            }}
-          />
+        ) : page === "locker" ? lockerView : page === "settings" ? (
+          renderSettings()
         ) : settings.homeLayout === "Spotlight" ? (
           <SpotlightHome activity={gameDownload} running={gameRunning}
             instances={displayInstances}
             selectedId={spotlightInstanceId}
             onMods={openInstancePage}
-            busy={launchBusy}
-            onSelect={setSpotlightInstanceId}
+            busy={playBlocked}
+            onSelect={choosePlayInstance}
             onPlay={(instance) => void launch(instance)}
             onCreate={() => setPage("new-instance")}
           />
         ) : (
           <section className="desktop-dashboard">
             <header><h1>Your instances</h1><button onClick={() => setPage("new-instance")}><Plus size={16} />New instance</button></header>
-            {displayInstances.slice(0, 4).map(item => <div key={item.id} className="dashboard-instance"><LaunchFill activity={gameDownload} instanceId={item.id} />
+            {dashboardInstances.map(item => <div key={item.id} className="dashboard-instance"><LaunchFill activity={gameDownload} instanceId={item.id} />
               <button onClick={event => handleInstanceClick(event, item)} onDoubleClick={event => handleInstanceDoubleClick(event, item)}>
                 {item.icon ? <img src={item.icon} alt="" /> : <Cuboid size={20} />}<span><strong>{item.name}</strong><small>{item.version} · {item.loader}</small></span>
               </button>
-              <button disabled={launchBusy} aria-label={`Play ${item.name}`} onClick={() => void launch(item)}><LaunchFill activity={gameDownload} instanceId={item.id}/><Play size={16} />{instanceLaunchProgress(gameDownload, item.id) !== null ? "Launching…" : gameRunning && gameDownload.instanceId === item.id ? "Running…" : "Play"}</button>
+              <button disabled={playBlocked} aria-label={`Play ${item.name}`} onClick={() => void launch(item)}><LaunchFill activity={gameDownload} instanceId={item.id}/><Play size={16} />{instanceLaunchProgress(gameDownload, item.id) !== null ? "Launching…" : gameRunning && gameDownload.instanceId === item.id ? "Running…" : "Play"}</button>
             </div>)}
             {instances.length > 4 && <button onClick={() => setPage("instances")}>View all instances<ChevronRight size={15} /></button>}
             <h2>Launcher tools</h2>
@@ -5272,13 +5822,13 @@ export function App() {
               { Icon: PackageOpen, title: "Import modpack", action: importModpack },
               { Icon: FolderOpen, title: "Open game folder", action: () => invoke("open_game_folder").catch(error => showToolMessage(String(error), "error")) },
               { Icon: TerminalSquare, title: "Check Java", action: showJavaStatus },
-              { Icon: Shield, title: "Instance health", action: () => mostRecentInstance ? openHealth(mostRecentInstance,null) : showToolMessage("Choose an instance first.") },
+              { Icon: Shield, title: "Instance health", action: () => dashboardInstance ? openHealth(dashboardInstance,null) : showToolMessage("Choose an instance first.") },
             ].map(({ Icon, title, action }) => <button key={title} onClick={() => void action()}><Icon size={17} />{title}</button>)}</div>
           </section>
         )}
-        {page === "home" && settings.recommendations && <HomeStories />}
-      {(page === "alula" || alulaOpened) && <Suspense fallback={page === "alula" ? <CatalogLoadingState label="Loading Alula…" /> : null}>
-      <AskDelight sidebar={alulaSidebar} instances={instances} instanceId={chatContextPage === "instance" ? selectedInstance?.id : undefined} openDownloads={() => setPage("downloads")} createPack={async (pack, draftId, onQueued) => {
+        {page === "home" && !clientHome && settings.recommendations && <HomeStories />}
+      {(page === "alula" || alulaOpened) && <Suspense fallback={page === "alula" && !clientPage ? <CatalogLoadingState label="Loading Alula…" /> : null}>
+      <AskDelight clientHost={clientChat} sidebar={alulaSidebar} instances={clientPage ? displayInstances : instances} instanceId={chatContextPage === "instance" ? selectedInstance?.id : undefined} openDownloads={() => setPage("downloads")} createPack={async (pack, draftId, onQueued) => {
         if (gameRunning) throw new Error("Close Minecraft before installing the pack.");
         const instance = await invoke<InstanceDraft>("create_alula_instance", { packDraft: draftId, config: {
           id: "", name: pack.name, loader: "Fabric", version: pack.minecraft, directory: settings.gameDirectory,
@@ -5292,7 +5842,7 @@ export function App() {
           await contentDownloads.enqueue({instanceId: instance.id, projectId: mod.id, category: "mods", title: mod.title, version: pack.minecraft, iconUrl: null});
           onQueued(index + 1);
         }
-      }} active={page === "alula"} profileId={profile?.id ?? null} motion={motionEnabled}
+      }} active={clientPage ? !!clientChat : page === "alula"} profileId={profile?.id ?? null} motion={motionEnabled}
         context={{
           build: currentVersion.split(/[+-]/)[0],
           platform: /Mac/i.test(navigator.platform) ? "macos" : /Win/i.test(navigator.platform) ? "windows" : "linux",
@@ -5320,7 +5870,14 @@ export function App() {
             return null;
           }
           if (action === "memory") { openSettings("Performance"); return '[data-ask-target="memory"] h2'; }
-          if (action === "instances") { setPage("instances"); return '[data-ask-target="instances"]'; }
+          if (action === "instances") {
+            if (clientPage && displayInstances.length) {
+              setPage("home");
+              return "#ch-instances";
+            }
+            setPage("instances");
+            return clientPage ? ".client-page" : '[data-ask-target="instances"]';
+          }
           if (chatContextPage !== "instance" || !selectedInstance || (action !== "mods" && action !== "resourcepacks" && action !== "shaderpacks")) return null;
           setInstanceDestination(action);
           setInstanceNavigationKey(value => value + 1);
@@ -5348,12 +5905,11 @@ export function App() {
         setSocialDestination({ friendId });
         setPage("social");
       }} />}
-      <SocialDock mode={socialDock} setMode={setSocialDock}>
-        <SocialPage instances={instances.filter(item => item.visible)} launchBusy={launchBusy || playerInstalling} onJoinServer={(id, address) => { const instance = instances.find(item => item.visible && item.id === id); if (instance) void launch(instance, {kind:"server", target:address}); }} key={profile?.id ?? "signed-out"} destination={socialDestination} onNotify={(message, kind) => showToolMessage(message, kind === "error" ? "error" : "notification")} onInstanceImported={(result) => { setSocialDock("closed"); setSharedPackMissingMods(result.missingMods); setDownload({ active: true, progress: 1, state: "installing", message: "Importing shared instance", instanceId: result.instanceId, taskKind: "game" }); refreshPackMemberships(); setDownloadSection("Downloading"); setPage("downloads"); void refreshInstances(); }} />
-      </SocialDock>
-      {floatingInstance && <FloatingInstancePlayer instance={github.display(floatingInstance)} busy={launchBusy} onPlay={() => void launch(floatingInstance)} onClose={() => { setFloatingInstanceId(null); document.querySelector<HTMLButtonElement>(".instance-more")?.focus(); }} />}
+      {!clientPage && <SocialDock mode={socialDock} setMode={setSocialDock}>{socialView}</SocialDock>}
+      {floatingInstance && <FloatingInstancePlayer instance={github.display(floatingInstance)} busy={playBlocked} onPlay={() => void launch(floatingInstance)} onClose={() => { setFloatingInstanceId(null); document.querySelector<HTMLButtonElement>(".instance-more")?.focus(); }} />}
       {crashPreview && <CrashDetails {...crashPreview} close={() => setCrashPreview(undefined)} />}
       <PlayerInstallBar link={installingPlayerLink} />
+      <InstanceFileChoice />
       {settings.snowfall === true && motionEnabled && <LauncherSnowfall light={resolvedTheme === "light"} settings={settings.snowfallOptions} />}
     </div>
     {contentTransfer.overlay}

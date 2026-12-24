@@ -13,11 +13,13 @@ const mochi = process.argv.find(arg => ['--mochi-cat-ears', '--mochi-tail'].incl
 const back = mochi === 'mochi-tail' || process.argv.includes('--back');
 const helmet = process.argv.includes('--helmet');
 const mushroom = helmet || process.argv.includes('--mushroom');
-const buddy = process.argv.includes('--buddy');
+const flip = process.argv.includes('--flip-waffle');
+const nimbus = process.argv.includes('--nimbus');
+const buddy = nimbus || flip || process.argv.includes('--buddy');
 const category = buddy ? 'Buddies' : mushroom || mochi === 'mochi-cat-ears' ? 'Hats' : back ? 'Back' : 'Wings';
 const entries = JSON.parse(await readFile(new URL('../public/delight-wings/catalog.json', import.meta.url), 'utf8')).entries;
 const secondHat = mushroom && entries.find(item => item.id === 'bunny-ears');
-const offer = entries.find(item => mochi ? item.id === mochi : buddy ? item.id === 'pip-penguin' : mushroom ? item.id === 'mushroom-cap' : back ? item.id === 'green-syringe' : !item.slot);
+const offer = entries.find(item => mochi ? item.id === mochi : buddy ? item.id === (nimbus ? 'nimbus' : flip ? 'flip-waffle' : 'pip-penguin') : mushroom ? item.id === 'mushroom-cap' : back ? item.id === 'green-syringe' : !item.slot);
 await page.addInitScript(({offer,secondHat}) => {
   const profile = {id:'wing-ui-account',name:'Wing Check'};
   localStorage.setItem('bloom-profile',JSON.stringify(profile));
@@ -180,6 +182,11 @@ try {
   const detail = page.locator('.wing-detail canvas');
   const writeCount = () => page.evaluate(() => window.wingUi.calls.filter(call =>
     call.command === 'cosmetics_request' && call.args.method !== 'GET').length);
+  if (nimbus) {
+    assert.deepEqual(offer.defaults,{left:'#80deff',right:'#fffbef',trim:'#598fe8'});
+    await mkdir('logs/wings-ui',{recursive:true});
+    await page.locator('.locker-workspace').screenshot({path:'logs/wings-ui/nimbus.png'});
+  }
   const initialWrites = await writeCount();
   const stillCard = await card.first().evaluate(canvas => canvas.toDataURL());
   await page.getByRole('button', {name:'Pause preview', exact:true}).click();
@@ -250,7 +257,12 @@ try {
     assert.deepEqual(offer.defaults,{left:'#9b2a22',right:'#f3dcb5',trim:'#b43929',rightOuter:'#a17d59'});
     for (const color of Object.values(offer.defaults)) assert.ok((await page.locator('.wing-colors').innerText()).toLowerCase().includes(color));
   }
-  const labels = buddy ? ['scarf','wool','feet'] : mushroom ? ['crown','spores','brim','stem'] : back ? ['needle tip','nozzle','casing','liquid','plunger'] : ['left wing'];
+  const labels = nimbus ? ['sky','belly','fins'] : flip ? ['golden waffle','maple syrup','butter'] : buddy ? ['scarf','wool','feet'] : mushroom ? ['crown','spores','brim','stem'] : back ? ['needle tip','nozzle','casing','liquid','plunger'] : ['left wing'];
+  if (flip) {
+    assert.deepEqual(offer.defaults,{left:'#ffbc4e',right:'#d65c1b',trim:'#fff182'});
+    await mkdir('logs/wings-ui',{recursive:true});
+    await page.locator('.locker-workspace').screenshot({path:'logs/wings-ui/flip-waffle.png'});
+  }
   const picker = page.getByRole('button',{name:'Choose '+labels[0]+' color',exact:true});
   await picker.click();
   const field = page.getByRole('slider',{name:'Saturation and brightness'});
