@@ -39,6 +39,16 @@ try{
       scene.update(0,anchors,true);
       const vertices=model.batches.reduce((n,b)=>n+b.vertices.length/8,0);
       check(scene.meshes.reduce((n,m)=>n+m.geometry.vertices.length/8,0)===vertices,item.id+" lost source geometry");
+      if(item.id==="mochi-tail" && item.revision==="081c4bac3210f3bf13d81e3d258ae2b5af1ec4d8ba9cda5b033f08f54b2f0bde"){
+        for(const index of [0,1,0]){
+          const frame=model.frames[index];
+          scene.update(frame.time,anchors,true);
+          const root=frame.matrices[model.batches[0].matrix];
+          const back=anchors.back;
+          const y=back[1]*root[12]+back[5]*(root[13]-2.25)+back[9]*root[14]+back[13];
+          check(Math.abs(scene.meshes[0].matrix[13]-y)<.001,"Mochi waist offset changed");
+        }
+      }
       const held=scene.meshes.map(m=>Array.from(m.matrix));
       if(item.id==="eclipse-angel-wings"){
         scene.update(model.duration*.35,anchors,true);

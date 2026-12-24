@@ -37,19 +37,24 @@ export function partnerReviewLedger(store) {
         SELECT meta FROM partner_submissions WHERE account_id=? OR (account_id IS NULL AND player_id=?)
       ), hashes AS (
         SELECT json_extract(meta,'$.sha256') AS hash FROM manifests
+        UNION SELECT json_extract(meta,'$.animation.detailHash') FROM manifests
+        UNION SELECT json_extract(meta,'$.animation.sha256') FROM manifests
         UNION SELECT json_extract(meta,'$.elytraSha256') FROM manifests
       )
       SELECT coalesce(sum(length(bytes)),0) AS stored,
         EXISTS(SELECT 1 FROM hashes WHERE hash=?) AS has_texture,
-        EXISTS(SELECT 1 FROM hashes WHERE hash=?) AS has_elytra
+        EXISTS(SELECT 1 FROM hashes WHERE hash=?) AS has_elytra, EXISTS(SELECT 1 FROM hashes WHERE hash=?) AS has_atlas, EXISTS(SELECT 1 FROM hashes WHERE hash=?) AS has_detail
         FROM partner_submission_assets WHERE hash IN (SELECT hash FROM hashes)`)
-        .get(row.account_id,row.partner_uuid,meta.sha256,meta.elytraSha256);
+        .get(row.account_id,row.partner_uuid,meta.sha256,meta.elytraSha256,meta.animation?.sha256??null,meta.animation?.detailHash??null);
       const extraTexture=usage.has_texture?0:row.texture.length;
       const extraElytra=usage.has_elytra || meta.sha256===meta.elytraSha256 ? 0 : row.elytra?.length??0;
-      if (usage.stored+extraTexture+extraElytra>256*1024*1024) throw new ApiError(409,'Partner review artwork storage limit reached');
+      const extraAtlas=usage.has_atlas ? 0 : row.atlas?.length??0;
+      if (usage.stored+(usage.has_detail?0:row.detail?.length??0)+extraAtlas+extraTexture+extraElytra>256*1024*1024) throw new ApiError(409,'Partner review artwork storage limit reached');
     }
     const addAsset = db.prepare('INSERT OR IGNORE INTO partner_submission_assets(hash,bytes) VALUES(?,?)');
     addAsset.run(meta.sha256, row.texture);
+    if (row.detail) addAsset.run(meta.animation.detailHash,row.detail);
+    if (row.atlas) addAsset.run(meta.animation.sha256,row.atlas);
     if (row.elytra) addAsset.run(meta.elytraSha256, row.elytra);
     const manifest = JSON.stringify([row.id, version, row.account_id, row.partner_uuid, row.name,
       row.base_revision, availability, meta]);
@@ -75,7 +80,7 @@ export function partnerReviewLedger(store) {
     const read = path => path ? Buffer.from(db.prepare('SELECT bytes FROM objects WHERE path=?').get(path).bytes).toString('base64') : null;
     return {id:r.cape_id, revision, name:r.name, width:r.width, height:r.height,
       availability:getApproved.get(revision)?.availability ?? 'code_only', sha256:r.texture_sha256,
-      elytraSha256:r.elytra_sha256, texture:read(r.texture_path), elytra:read(r.elytra_path)};
+      elytraSha256:r.elytra_sha256, animation:r.animation??null,detail:read(r.detail_path),atlas:read(r.atlas_path),texture:read(r.texture_path), elytra:read(r.elytra_path)};
   }
   return {snapshot, latest:id => latest.get(id), approved:revision => getApproved.get(revision),
     live, asset, approve(revision, submission) {

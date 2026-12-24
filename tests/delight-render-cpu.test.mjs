@@ -138,7 +138,9 @@ test("base opacity, outer cutout/blend, legacy flat imports and explicit model s
   const idx=(x,y)=>4*(y*64+x);
   raw.set([42,15,88,21],idx(8,8));
   raw.set([20,44,74,127],idx(40,8));
+  raw[idx(20,36)+3]=255;
   const modern=normalizeSkinPixels(raw,64,64,"classic");
+  assert.deepEqual([...modern.blended],["head"]);
   assert.equal(modern.variant,"classic");assert.equal(raw[idx(8,8)+3],255);
   assert.equal(raw[idx(40,8)+3],127);assert.ok(modern.hasOverlay && modern.translucent);
   const blank=new Uint8ClampedArray(64*64*4);

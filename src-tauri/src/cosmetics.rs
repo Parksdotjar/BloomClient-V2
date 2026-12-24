@@ -28,10 +28,12 @@ pub fn live() -> bool {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Preferences {
     pub enabled: bool,
+    #[serde(default)]
+    unload_hidden_self: bool,
 }
 impl Default for Preferences {
     fn default() -> Self {
-        Self { enabled: true }
+        Self { enabled: true, unload_hidden_self: false }
     }
 }
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -170,7 +172,7 @@ fn mod_id(path: &Path) -> Option<String> {
 }
 // PAL 1.3 rejects jar-in-jar distribution. Fabric can load a verified top-level
 // library without leaving extra mods behind on disable or a Minecraft downgrade.
-// A featured pack owns its files, so reconcile() must leave it alone. An
+// Featured packs keep their own pins alongside our managed renderer. An
 // enabled, verified renderer still needs PAL, even on a pack or before
 // an upgrade. Health and launch must make the same read-only decision.
 pub(super) fn animation_bundle(config: &InstanceConfig, renderer: &Path) -> Result<Option<&'static [u8]>, String> {
@@ -233,17 +235,35 @@ fn cache_animation(root: &Path) -> Result<std::path::PathBuf, String> {
 
 pub fn supported(config: &InstanceConfig) -> bool {
     config.visible
-        && config.featured_pack.is_none()
         && config.loader.eq_ignore_ascii_case("fabric")
         && VERSIONS.contains(&config.version.as_str())
 }
-fn skip_install(config: &InstanceConfig) -> bool {
+pub(super) fn skip_install(config: &InstanceConfig) -> bool {
     // A real-library developer test can keep the installed cosmetics bundle.
     #[cfg(debug_assertions)]
     if std::env::var_os("BLOOM_DEV_KEEP_COSMETICS").is_some_and(|value| value == "1") {
         return true;
     }
-    !live() || !supported(config) || workspace_install::uses_published_files(config)
+    if !live() || !supported(config) { return true; }
+    // Pack-owned dependencies cannot be silently replaced. Only add a renderer
+    // when the pack supplies a compatible loader and an active Fabric API.
+    if config.featured_pack.is_some() || workspace_install::updates::is_follow(&config.id) {
+        if !compatible_loader(config) { return true; }
+        let mods = Path::new(&config.directory).join("mods");
+        if !mods.join(MANIFEST).is_file() && !active_fabric_api(&mods) { return true; }
+    }
+    false
+}
+
+fn active_fabric_api(mods: &Path) -> bool {
+    fs::read_dir(mods).is_ok_and(|entries| entries.flatten().any(|entry| {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return false; };
+        name.ends_with(".jar")
+            && fs::symlink_metadata(&path).is_ok_and(|m|
+                !crate::instance_actions::linked(&m) && crate::pack_compatibility::fabric_discovers_file(name, &m))
+            && mod_id(&path).as_deref() == Some("fabric-api")
+    }))
 }
 
 pub fn reconcile(config: &InstanceConfig) -> Result<(), String> {
@@ -261,7 +281,7 @@ pub(super) fn reconcile_for_task(app: &tauri::AppHandle, config: &InstanceConfig
 }
 
 #[cfg(test)]
-fn reconcile_with_preference(config: &InstanceConfig, enabled: bool) -> Result<(), String> {
+pub(super) fn reconcile_with_preference(config: &InstanceConfig, enabled: bool) -> Result<(), String> {
     conflict::run(config, enabled, Some(&mut |_| Err("File review required.".into())))
 }
 
@@ -388,18 +408,26 @@ fn reconcile_locked(config: &InstanceConfig, enabled: bool) -> Result<(), String
     finish_install(ownership, installed, manifest_path, file, sha, bundled_jar)
 }
 
-fn verify_bundle(config: &InstanceConfig, bundled_jar: &[u8], bundled_sha: &str) -> Result<(), String> {
-    if let Some(version) = config.loader_version.as_deref() {
+fn minimum_loader(config: &InstanceConfig) -> [u32; 3] {
+    match config.version.as_str() {
+        "26.4" => [0, 20, 1],
+        "26.3" => [0, 19, 5],
+        "26.2" => [0, 19, 3],
+        _ => [0, 19, 2],
+    }
+}
+
+fn compatible_loader(config: &InstanceConfig) -> bool {
+    config.loader_version.as_deref().is_none_or(|version| {
         let numbers: Vec<u32> = version.split('.').map(|v| v.parse().unwrap_or(0)).collect();
-        let minimum = match config.version.as_str() {
-            "26.4" => [0, 20, 1],
-            "26.3" => [0, 19, 5],
-            "26.2" => [0, 19, 3],
-            _ => [0, 19, 2],
-        };
-        if numbers.as_slice() < minimum.as_slice() {
-            return Err(format!("Delight cosmetics for Minecraft {} need Fabric Loader {}.{}.{} or newer. Update the instance loader or disable Delight cosmetics.", config.version, minimum[0], minimum[1], minimum[2]));
-        }
+        numbers.as_slice() >= minimum_loader(config).as_slice()
+    })
+}
+
+fn verify_bundle(config: &InstanceConfig, bundled_jar: &[u8], bundled_sha: &str) -> Result<(), String> {
+    if !compatible_loader(config) {
+        let minimum = minimum_loader(config);
+        return Err(format!("Delight cosmetics for Minecraft {} need Fabric Loader {}.{}.{} or newer. Update the instance loader or disable Delight cosmetics.", config.version, minimum[0], minimum[1], minimum[2]));
     }
     if bundled_jar.is_empty() {
         return Err("This development build has no cloak renderer. Build cosmetics first or disable the integration.".into());
@@ -526,21 +554,26 @@ fn game_hat_file(account_id: &str) -> Result<std::path::PathBuf, String> {
 
 #[tauri::command]
 pub fn get_cosmetics_preferences() -> Result<serde_json::Value, String> {
-    Ok(serde_json::json!({"enabled":preferences()?.enabled,"available":live()}))
+    let prefs = preferences()?;
+    Ok(serde_json::json!({"enabled":prefs.enabled,"available":live(),"unloadHiddenSelf":prefs.unload_hidden_self}))
 }
 #[tauri::command]
 pub fn set_cosmetics_preferences(
-    enabled: bool,
+    enabled: Option<bool>,
+    unload_hidden_self: Option<bool>,
     state: tauri::State<'_, LauncherState>,
 ) -> Result<(), String> {
     let active = state.launch_active.lock().map_err(|_| "Launcher busy")?;
-    if *active {
+    if *active && enabled.is_some() {
         return Err("Close Minecraft before changing its cosmetics integration.".into());
     }
     let _guard = INSTALL_LOCK.lock().map_err(|_| "Cloak installer busy")?;
+    let mut prefs = preferences()?;
+    if let Some(value) = enabled { prefs.enabled = value; }
+    if let Some(value) = unload_hidden_self { prefs.unload_hidden_self = value; }
     atomic(
         &bloom_data_dir()?.join("cosmetics-preferences.json"),
-        &serde_json::to_vec(&Preferences { enabled }).map_err(|e| e.to_string())?,
+        &serde_json::to_vec(&prefs).map_err(|e| e.to_string())?,
     )
 }
 #[tauri::command]
@@ -849,7 +882,7 @@ pub fn attach_session(
     token: &Option<String>,
 ) {
     // Clear any inherited values even if a prepared token is no longer usable.
-    for key in ["DELIGHT_HAT_VISIBILITY", "BLOOM_COSMETICS_SESSION", "BLOOM_COSMETICS_UUID",
+    for key in ["DELIGHT_UNLOAD_HIDDEN_SELF", "DELIGHT_HAT_VISIBILITY", "BLOOM_COSMETICS_SESSION", "BLOOM_COSMETICS_UUID",
         "DELIGHT_PARTY_CONNECTION", WINGS_GAME_PREVIEW] {
         process.env_remove(key);
     }
@@ -859,6 +892,9 @@ pub fn attach_session(
         process.env("DELIGHT_PARTY_CONNECTION", path);
     }
     if !supported(config) || !renderer_active(config) { return; }
+    if preferences().is_ok_and(|p| p.unload_hidden_self) {
+        process.env("DELIGHT_UNLOAD_HIDDEN_SELF", "1");
+    }
     if let Ok(path) = game_hat_file(&session.uuid) {
         process.env("DELIGHT_HAT_VISIBILITY", path);
     }
@@ -959,6 +995,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hidden_self_unloading_is_opt_in() {
+        assert!(!Preferences::default().unload_hidden_self);
+        let mut old: Preferences = serde_json::from_str(r#"{"enabled":false}"#).unwrap();
+        assert!(!old.unload_hidden_self);
+        old.unload_hidden_self = true;
+        let saved: Preferences = serde_json::from_slice(&serde_json::to_vec(&old).unwrap()).unwrap();
+        assert!(!saved.enabled && saved.unload_hidden_self);
+    }
+
+    #[test]
     fn local_helmet_choices_survive_reload() {
         let path = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let mut hats = read_hidden(&path).unwrap();
@@ -1016,6 +1062,7 @@ mod tests {
         assert!(session_if_requested(&config, true, || panic!("unexpected request")).is_none());
         let mut child = std::process::Command::new("unused");
         child.env("BLOOM_COSMETICS_SESSION", "stale");
+        child.env("DELIGHT_UNLOAD_HIDDEN_SELF", "1");
         attach_session(&mut child, &config, &session, &prepared);
         assert!(child.get_envs().all(|(key, value)| key == "DELIGHT_PARTY_CONNECTION" || value.is_none()));
         fs::remove_file(mods.join(format!("{name}.disabled"))).unwrap();

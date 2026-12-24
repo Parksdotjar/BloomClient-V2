@@ -681,7 +681,11 @@ fn install(
     publish_progress(app, &url, 55, "Preparing Minecraft and Fabric…");
     let runtime = RuntimeOperation::begin(app, &id, &url)?;
     let result = (|| {
-        install_instance_files(app, &id, &config, &root.join("minecraft"), cancel, 55, 98)
+        // Install the optional renderer inside the transaction, never into the
+        // final directory before commit_record promotes the verified stage.
+        let mut staged = config.clone();
+        staged.directory = stage.to_string_lossy().into_owned();
+        install_instance_files(app, &id, &staged, &root.join("minecraft"), cancel, 55, 98)
             .map_err(|e| {
                 if e == "__cancelled__" {
                     "Pack installation cancelled.".to_owned()

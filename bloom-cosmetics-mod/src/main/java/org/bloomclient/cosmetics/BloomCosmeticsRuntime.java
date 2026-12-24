@@ -56,10 +56,29 @@ final class BloomCosmeticsRuntime {
             lastSeen == null || now - lastSeen >= 1_000L ? now : lastSeen);
     }
 
+    // Publish only the stable identity to the refresh worker. Never retain an entity or a world.
+    private static volatile UUID residentPlayer;
+
+    static void trackLocalPlayer() {
+        if ("1".equals(System.getenv("DELIGHT_UNLOAD_HIDDEN_SELF"))
+                || "1".equals(System.getenv("DELIGHT_WINGS_GAME_PREVIEW"))) return;
+        net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            residentPlayer = client.world == null || client.player == null ? null : stableIdentity(client, client.player);
+        });
+    }
+
     static List<UUID> activePlayers(ConcurrentHashMap<UUID, Long> observedPlayers) {
+        return activePlayers(observedPlayers, residentPlayer);
+    }
+
+    static List<UUID> activePlayers(ConcurrentHashMap<UUID, Long> observedPlayers, UUID resident) {
         long cutoff = System.currentTimeMillis() - ACTIVE_PLAYER_WINDOW_MS;
         observedPlayers.entrySet().removeIf(entry -> entry.getValue() < cutoff);
-        return observedPlayers.keySet().stream().limit(100).toList();
+        var recent = observedPlayers.keySet().stream();
+        if (resident == null) return recent.limit(100).toList();
+        // Reserve one place even in crowded lobbies. Do not extend anyone's observation timestamp.
+        return java.util.stream.Stream.concat(java.util.stream.Stream.of(resident),
+            recent.filter(id -> !resident.equals(id))).limit(100).toList();
     }
 
     static UUID stableIdentity(MinecraftClient minecraft, AbstractClientPlayerEntity player) {

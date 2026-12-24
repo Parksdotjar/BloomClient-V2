@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CharacterMotionClock, PreviewScheduler } from "../src/services/character-motion.ts";
+import { CharacterMotionClock, PreviewScheduler, readLockerFps } from "../src/services/character-motion.ts";
 
 const deg = Math.PI / 180;
 function near(a, b, tolerance = 1e-7) { assert(Math.abs(a - b) <= tolerance, `${a} differs from ${b}`); }
@@ -265,5 +265,67 @@ test("one scheduler caps animated draws, invalidates a static viewer, and suspen
     for(let i=0;i<40;i++){run.setActive(false);run.setActive(true);run.invalidate();env.advance(18);}
     run.dispose(); const terminal = frames; run.setActive(true);run.invalidate();env.advance(60000);
     assert.equal(frames,terminal); assert.equal(env.pending,0); assert.equal(env.maxPending,1);
+  }
+});
+
+test("inspection turns sample the camera before drawing and release the idle scheduler", () => {
+  for (const hz of [60, 120, 144]) {
+    const env = environment(hz), clock = new CharacterMotionClock("off", false, 20);
+    let angle = 0, sampled = 0, steps = 0, draws = 0;
+    const run = new PreviewScheduler(clock, env.driver, () => sampled = angle, () => {
+      assert.equal(sampled, angle);
+      draws++;
+    });
+    run.setActive(true);
+    run.setTransition(time => {
+      steps++;
+      angle = Math.min(1, time / 320);
+      return angle < 1;
+    });
+    env.advance(500);
+    assert.equal(angle, 1);
+    assert.ok(steps >= 19 && steps <= 21);
+    assert.equal(draws, steps);
+    assert.equal(env.pending, 0);
+    run.setTransition(() => { angle++; return true; });
+    env.advance(60);
+    run.setTransition();
+    const held = angle;
+    env.advance(500);
+    assert.equal(angle, held);
+    assert.equal(env.pending, 0);
+    assert.equal(env.maxPending, 1);
+    run.dispose();
+  }
+});
+
+test("Locker frame limits persist across input and zero only redraws on demand", () => {
+  for (const invalid of [undefined, null, NaN, Infinity, "30"]) assert.equal(readLockerFps(invalid), 60);
+  assert.equal(readLockerFps(121), 120);
+  assert.equal(readLockerFps(-1), 0);
+  for (const hz of [60, 120, 144]) {
+    const env = environment(hz);
+    let frames = 0;
+    const run = new PreviewScheduler(new CharacterMotionClock(), env.driver, () => 0, () => frames++);
+    run.setActive(true);
+    for (const fps of [60, 1, 30, 75, 120]) {
+      run.setFrameRate(fps);
+      frames = 0;
+      for (let i = 0; i < 100; i++) {
+        if (i >= 50) run.input();
+        env.advance(10);
+      }
+      assert.ok(Math.abs(frames - Math.min(fps, hz)) <= 1, `${fps} at ${hz} Hz drew ${frames}`);
+    }
+    run.setFrameRate(0);
+    env.advance(100);
+    const still = frames;
+    env.advance(5000);
+    assert.equal(frames, still);
+    run.input();
+    env.advance(500);
+    assert.equal(frames, still + 1);
+    assert.equal(env.pending, 0);
+    run.dispose();
   }
 });

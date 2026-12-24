@@ -52,6 +52,8 @@ export function purgeCosmetics(store,{website,players}) {
     db.prepare('UPDATE partner_review_events SET reviewer_id=NULL WHERE reviewer_id=?').run(website);
     if (owned.size) db.exec(`DELETE FROM partner_submission_assets WHERE hash NOT IN (
       SELECT json_extract(meta,'$.sha256') FROM partner_submissions WHERE json_extract(meta,'$.sha256') IS NOT NULL
+      UNION SELECT json_extract(meta,'$.animation.detailHash') FROM partner_submissions WHERE json_extract(meta,'$.animation.detailHash') IS NOT NULL
+      UNION SELECT json_extract(meta,'$.animation.sha256') FROM partner_submissions WHERE json_extract(meta,'$.animation.sha256') IS NOT NULL
       UNION SELECT json_extract(meta,'$.elytraSha256') FROM partner_submissions WHERE json_extract(meta,'$.elytraSha256') IS NOT NULL)`);
   });
   db.exec('PRAGMA main.wal_checkpoint(TRUNCATE)');

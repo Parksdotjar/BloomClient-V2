@@ -42,7 +42,7 @@ function ModelArtwork({ item, motion }: { item: Exclude<ShopOffer, ShopCloak>; m
 }
 
 function Artwork({ item, motion }: { item: ShopOffer; motion: boolean }) {
-  if (item.category === "Cloaks") return <CloakThumbnail texture={item.textureUrl}/>;
+  if (item.category === "Cloaks") return <CloakThumbnail texture={item.textureUrl} animation={item.animation} motion={motion}/>;
   return <ModelArtwork item={item} motion={motion}/>;
 }
 

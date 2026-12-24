@@ -60,6 +60,7 @@ fn plan(
         return Ok(Plan::Leave);
     }
     let mut candidates = Vec::new();
+    let mut disabled_copy = false;
     for entry in fs::read_dir(mods).map_err(|e| e.to_string())? {
         let path = entry.map_err(|e| e.to_string())?.path();
         let Some(file) = path.file_name().and_then(|n| n.to_str()) else {
@@ -71,17 +72,21 @@ fn plan(
                 .as_ref()
                 .is_some_and(|r| base.eq_ignore_ascii_case(&r.file));
         if !reserved {
-            if !file.ends_with(".jar") {
+            if !base.ends_with(".jar") {
                 continue;
             }
             let meta = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
-            if !crate::pack_compatibility::fabric_discovers_file(file, &meta) {
+            if !crate::pack_compatibility::fabric_discovers_file(base, &meta) {
                 continue;
             }
             if crate::instance_actions::linked(&meta) {
                 continue;
             }
             if mod_id(&path).as_deref() != Some("bloom_cosmetics") {
+                continue;
+            }
+            if base != file {
+                disabled_copy = true;
                 continue;
             }
         }
@@ -91,7 +96,13 @@ fn plan(
         });
     }
     if candidates.is_empty() {
+        if disabled_copy && record.is_none() { return Ok(Plan::Leave); }
         return Ok(Plan::Managed);
+    }
+    // Published copies belong to the followed release. Never rename an
+    // existing pack renderer or take ownership of a publisher's pinned file.
+    if record.is_none() && workspace_install::updates::is_follow(&config.id) {
+        return Ok(Plan::Leave);
     }
     candidates.sort_by_key(|c| (c.file != name, c.file.clone()));
     let first = &candidates[0];
@@ -410,6 +421,25 @@ mod tests {
             "Verified {} mod files unchanged after import and repeat setup",
             originals.len()
         );
+    }
+
+    #[test]
+    fn followed_packs_install_missing_renderers_without_claiming_pinned_copies() {
+        let (mut instance, mods, path) = fixture();
+        instance.0.id = format!("-follow-{}", "a".repeat(64));
+        let pinned = mods.join("publisher.jar");
+        fs::write(&pinned, bundle("26.3")).unwrap();
+        run(&instance.0, true, None).unwrap();
+        assert!(pinned.exists() && !path.exists() && !mods.join(MANIFEST).exists());
+        fs::rename(&pinned, mods.join("publisher.jar.disabled")).unwrap();
+        run(&instance.0, true, None).unwrap();
+        assert!(!path.exists());
+        fs::remove_file(mods.join("publisher.jar.disabled")).unwrap();
+        run(&instance.0, true, None).unwrap();
+        assert!(verified_renderer(&instance.0));
+        fs::remove_file(&path).unwrap();
+        run(&instance.0, true, None).unwrap();
+        assert!(verified_renderer(&instance.0));
     }
 
     #[test]

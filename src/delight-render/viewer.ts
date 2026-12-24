@@ -35,7 +35,7 @@ function sameAsset(a: CosmeticSelection, b: CosmeticSelection) {
     !!(
       x &&
       y &&
-      x.atlasUrl === y.atlasUrl &&
+      x.atlasUrl === y.atlasUrl && x.detailUrl === y.detailUrl && x.detail === y.detail &&
       x.fps === y.fps &&
       x.loop === y.loop &&
       x.frameCount === y.frameCount &&
@@ -102,7 +102,7 @@ export function createDelightViewer(canvas: HTMLCanvasElement, options: Options 
           matrix: rig.matrices[body.part],
           texture: skin.image,
           layer: body.layer === "base" ? "opaque" : "outer",
-          translucent: skin.translucent,
+          translucent: skin.blended.has(body.part),
           doubleSided: body.layer === "outer",
         });
       }
@@ -321,6 +321,7 @@ export function createDelightViewer(canvas: HTMLCanvasElement, options: Options 
       motion.invalidate();
     },
     setMotion: motion.setMode,
+    setFrameRate: motion.setFrameRate,
     setPaused: motion.setPaused,
     setVisible(active: boolean) {
       explicitVisible = active;
@@ -331,6 +332,7 @@ export function createDelightViewer(canvas: HTMLCanvasElement, options: Options 
       motion.invalidate();
     },
     setView: orbit.modify,
+    setTransition: motion.setTransition,
     getView: (): View => ({ ...view }),
     setFraming(next: Framing) {
       if (next !== framing) {

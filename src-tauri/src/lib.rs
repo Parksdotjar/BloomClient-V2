@@ -4904,7 +4904,7 @@ fn install_instance_files_internal(
         )?;
         extract_natives_cached(&merged.libraries, minecraft_dir, &version_id, repair)
         .map_err(|error| error.to_string())?;
-        if config.featured_pack.is_none() && !workspace_install::uses_published_files(config) {
+        if config.featured_pack.is_none() && !workspace_install::updates::is_follow(&config.id) {
             emit_launch(
                 app,
                 instance_id,
@@ -5632,7 +5632,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(social::partner::restrict_commands(tauri::generate_handler![
-            client_mode::client_mode_ready, client_mode::client_mode_install, client_mode::client_mode_control,
+            client_mode::client_mode_update, client_mode::client_mode_ready, client_mode::client_mode_install, client_mode::client_mode_control,
             automations::automation,
             automations::bridge::automation_signal,
             developer_api::developer_api,

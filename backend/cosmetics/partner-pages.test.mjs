@@ -1,3 +1,4 @@
+import {PNG} from 'pngjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -85,7 +86,14 @@ test('published partner pages, private media, live grants, website actions and r
   assert.equal((await call(path,'PUT',{expectedVersion:0,profile:{...profile,bio:'stale'}},actor)).status,409);
   assert.equal((await call(path,'PUT',{expectedVersion:1,profile:{...profile,socials:[{label:'X',url:'javascript:void(0)'}]}},actor)).status,400);
   assert.deepEqual((await get('/v1/partners')).data.items,[]);
-  const body={expectedVersion:0,name:'Test cloak',requiresCode:true,featured:false,shopListed:false,texture,elytra:null};
+  const face=PNG.sync.write(new PNG({width:1280,height:2048,fill:true}));
+  const header=Buffer.from([68,67,72,49,5,0,8,0,0,2,0,0,0,0]);
+  header.writeUInt32BE(face.length,10);
+  const detail=Buffer.concat([header,face,Buffer.alloc(4)]).toString('base64');
+  const body={expectedVersion:0,name:'Test cloak',detail,
+    atlas:'iVBORw0KGgoAAAANSUhEUgAAAIAAAAAgCAYAAADaInAlAAAAcklEQVR4nO3SsQ0AMAzDMP//tHtCxgQoB+0amCb9uQMLu+0fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAANCxBzSW4dLrvIhlAAAAAElFTkSuQmCC',animation:{frameWidth:64,frameHeight:32,columns:2,rows:1,frameCount:2,fps:12,loop:true},
+    requiresCode:true,featured:false,shopListed:false,texture,elytra:null};
+  assert.equal((await call(cosmetic,'PUT',{...body,detail:detail.slice(0,-8)},actor)).status,400);
   assert.equal((await call(cosmetic,'PUT',body,actor)).status,200);
   assert.equal((await call(cosmetic+'/submit','POST',{expectedVersion:1,availability:'public_catalog'},actor)).data.status,'pending');
   assert.equal((await get(review,'player')).status,403);
@@ -134,6 +142,8 @@ test('published partner pages, private media, live grants, website actions and r
   assert.equal((await get('/v1/partners')).data.spotlight.partnerId,page.partnerId);
   assert.equal((await get('/v1/partners?q=test')).data.spotlight,null);
   const offer=(await get('/v1/capes/shop')).data.items.find(entry=>entry.id===artifact);
+  assert.equal(offer.animation.frameCount,2);
+  assert.equal((await get(new URL(offer.animation.detailUrl).pathname)).data.toString('base64'),detail);
   assert.equal(offer.partner.verifiedPartner,true);
   assert.deepEqual(offer.partner.brand,brand);
   const saved='/v1/capes/saved';
@@ -167,12 +177,17 @@ test('published partner pages, private media, live grants, website actions and r
   assert.deepEqual((await Promise.all([equip('player',artifact),equip('player',artifact)])).map(x=>x.status),[200,200]);
   assert.equal(store.db.prepare('SELECT count(*) n FROM partner_account_entitlements').get().n,1);
   assert.equal((await inventory()).data.items[0].textureRevision,item.revision);
+  assert.equal((await get(new URL(item.animation.atlasUrl).pathname)).data.toString('base64'),body.atlas);
   const game=await get('/v1/capes/equipped?uuids='+consumer);
+  assert.equal((await get(new URL(game.data.items[0].animation.atlasUrl).pathname)).data.toString('base64'),body.atlas);
   assert.equal(game.data.items[0].textureRevision,item.revision);
+  assert.equal((await get(new URL(game.data.items[0].animation.detailUrl).pathname)).data.toString('base64'),detail);
   assert.equal((await get(new URL(game.data.items[0].textureUrl).pathname)).data.toString('base64'),texture);
   store.now=()=>endsAt;
   assert.deepEqual((await get(feed)).data.drops,[]);
   assert.equal((await get(new URL(item.textureUrl).pathname)).status,404);
+  assert.equal((await get(new URL(item.animation.detailUrl).pathname)).status,404);
+  assert.equal((await get(new URL(item.animation.atlasUrl).pathname)).status,404);
   assert.equal((await equip('late',artifact)).status,404);
   assert.equal((await equip('player',null)).status,200);
   assert.equal((await equip('player',artifact)).status,200);

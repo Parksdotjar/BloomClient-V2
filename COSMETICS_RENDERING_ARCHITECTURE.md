@@ -102,7 +102,25 @@ The Fabric response includes a short-lived `atlasUrl`. The renderer downloads th
 
 The established safety limits are 120 frames, a 4096 by 4096 atlas, 32 MB atlas bytes, 1–30 FPS, and 2:1 frame dimensions with widths from 64–2048. The preferred authoring range is a 512 by 256 source, 12–16 FPS, and a 2–4 second loop. See `BLOOM_ANIMATED_CAPES_GUIDE.md` for the publishing workflow.
 
+## Animated cape detail and Mochi placement
+
+The 10 × 16 visible cape face can reach 1280 × 2048. Keep the PNG atlas for cards, distance and older players. The reviewed revision binds the optional DCH1 track by SHA-256. Its big-endian header contains width, height and frame count as unsigned 16-bit values. Each frame is a 32-bit byte length and a JPEG or PNG, with zero repeating the preceding frame. Cap the track at 32 MiB. Decode one requested frame at a time. Minecraft enters near detail at 10 blocks, retains it through 11, and uses up to 320 × 512 at medium distance (12 blocks on approach, 14 on departure). The 128 MiB retained budget excludes graphics allocations, temporary decode buffers and transport overhead.
+
+Mochi tail Draft 3 lowers the original 081c4bac revision by 2.25 model pixels in the torso's local space in both packed-model.ts and DelightWingLayer. A future authored revision should use its own offset directly. Do not move the shared socket or apply this adjustment twice.
+
+## Local equipment and pack installation
+
+The Performance option to unload hidden cosmetics is off by default. A game launched with the option off keeps the local account in the bounded refresh list while in a world. With the option on, the normal 20-second observation window applies to self as well. The switch does not change remote player expiry or purge reusable model textures.
+
+On startup, installation and Play, compatible Fabric packs use the bundled renderer for their Minecraft version. Featured and followed packs supply their own Fabric API and loader. Their pinned files remain separate from the launcher-owned renderer receipt. Followed installs stage additions before promotion. Keep per-instance disabled choices, global opt-out and explicit conflict choices. Verify current first-party archives with the native test current_optimized_packs_receive_the_matching_renderer_and_keep_their_pins.
+
 ## Launcher previews versus in-game rendering
+
+### Client Locker full-player preview
+
+The launcher schedules inspection turns on the same clock as the pose. A turn lasts 320 ms and yields to manual rotation. Performance settings control the Locker player from 0 to 120 FPS with a default of 60. Zero pauses automatic motion and retains on-demand updates for rotation, zoom and selection. Other previews retain their adaptive cadence. Skin decoding records partial alpha per body part so only affected outer meshes enter the sorted blend pass. Keep the original outer geometry for edge coverage. Reuse WebGL bindings and uniform values only within a frame because joint matrices and palettes can change in place between frames.
+
+### Earlier preview paths
 
 These are deliberately different pipelines:
 

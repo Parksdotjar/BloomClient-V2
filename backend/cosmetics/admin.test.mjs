@@ -80,12 +80,17 @@ test('Partner drafts stay scoped and private until the owner approves the submit
  const pending=await call(queue+'/'+id,'GET',null,'owner');assert.equal(pending.data.texture,body.texture);
  assert.equal(await store.cape(id),undefined);
  assert.equal((await call(queue+'/'+id+'/request-changes','POST',{expectedVersion:2,feedback:'New hem'},'owner')).data.status,'changes_requested');
- const change={...body,name:'Revised',expectedVersion:3};
+ const change={...body,name:'Revised',expectedVersion:3,atlas:png(128,32).toString('base64'),
+   animation:{frameCount:2,columns:2,rows:1,frameWidth:64,frameHeight:32,fps:10,loop:true}};
+ assert.equal((await call(route,'PUT',{...change,atlas:body.texture})).status,400);
  assert.equal((await call(route,'PUT',change)).data.version,4);
  assert.equal((await call(route+'/submit','POST',{expectedVersion:4})).data.version,5);
+ const proof=(await call(queue+'/'+id,'GET',null,'owner')).data;
+ assert.equal(proof.atlas,change.atlas);
  const approve=()=>call(queue+'/'+id+'/approve','POST',{expectedVersion:5},'owner');
  const approved=await approve();assert.equal(approved.data.status,'approved');
  const revision=approved.data.revision;assert.ok(revision);
+ assert.equal((await store.revision(revision)).animation.sha256,proof.animation.sha256);
  assert.equal((await approve()).data.revision,revision);
  assert.equal((await store.cape(id)).current_revision,revision);
  assert.equal(store.db.prepare('SELECT COUNT(*) n FROM revisions WHERE cape_id=?').get(id).n,1);
@@ -164,7 +169,7 @@ test('admin publishes into the existing live catalog and equipped-player flow',a
  t.after(()=>{server.close();store.close();rmSync(directory,{recursive:true,force:true});});
  const call=async(path,method='GET',body,authorization='fixture-owner')=>{const r=await fetch(`http://127.0.0.1:${server.address().port}${path}`,{method,headers:{'content-type':'application/json',...(authorization?{authorization:`Bearer ${authorization}`}:{})},body:body===undefined?undefined:JSON.stringify(body)});return {status:r.status,data:await r.json()};};
  const playerAccess=await cosmeticsAccess(call,player,'Player');
- const prefix='/v1/owner/content/capes',input={name:'First cape',texture:png().toString('base64'),elytra:png().toString('base64')};
+ const prefix='/v1/owner/content/capes',input={name:'First cape',atlas:png(128,32).toString('base64'),animation:{frameCount:2,columns:2,rows:1,frameWidth:64,frameHeight:32,fps:12,loop:true},texture:png().toString('base64'),elytra:png().toString('base64')};
  assert.equal((await call(prefix,'GET',undefined,null)).status,401);
  assert.equal((await call(prefix+'/publish','POST',null)).status,400);
  assert.equal((await call(prefix+'/publish','POST',{...input,texture:'broken'})).status,400);
@@ -174,6 +179,9 @@ test('admin publishes into the existing live catalog and equipped-player flow',a
  await call('/v1/capes/equipped','PUT',{capeId:id},playerAccess);
  const equipped=async()=>(await call('/v1/capes/equipped?uuids='+player)).data.items[0];
  const before=await equipped();assert.equal(before.textureRevision,revision);
+ assert.equal(before.animation.fps,12);
+ assert.deepEqual(await store.leasedAsset(before.animation.atlasUrl.split('/').pop()),png(128,32));
+ assert.equal((await call(prefix+'/'+id)).data.atlas,input.atlas);
  assert.deepEqual(await store.leasedAsset(before.textureUrl.split('/').pop()),png());
  const update=await call(prefix+'/publish','POST',{...input,capeId:id,expectedRevision:revision,name:'Updated cape'});assert.equal(update.status,201);
  assert.equal((await equipped()).textureRevision,update.data.revision);
@@ -202,7 +210,7 @@ test('partner upload reservations cover the request body and release after failu
     method:'PUT', headers:{'content-type':'application/json',...(limit ? {'content-length':String(limit)} : {})},
     async *[Symbol.asyncIterator]() { await pending; yield Buffer.from('{}'); }
   },path,{uuid:'a'.repeat(32),accountId},()=>{});
-  await assert.rejects(put('a',12*1024*1024+1),e=>e.status===413);
+  await assert.rejects(put('a',56*1024*1024+1),e=>e.status===413);
   const a=put('a'), b=put('b');
   await assert.rejects(put('a'),e=>e.status===429);
   await assert.rejects(put('c'),e=>e.status===429);

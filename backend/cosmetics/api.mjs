@@ -97,7 +97,7 @@ export function createCosmeticsApi({ store, owners = [], verifyJoin = verifyMine
       textureSha256:r.texture_sha256, width:r.width,height:r.height,
       elytraUrl:r.elytra_path ? await store.lease(r.elytra_path) : null, elytraSha256:r.elytra_sha256 || null,
       elytraWidth:r.elytra_width || null, elytraHeight:r.elytra_height || null,
-      animation:r.animation ? {...r.animation,revision:r.id,atlasUrl:await store.lease(r.atlas_path)} : null };
+      animation:r.animation ? {...r.animation,revision:r.id,atlasUrl:await store.lease(r.atlas_path),...(r.detail_path?{detailUrl:await store.lease(r.detail_path)}:{})} : null };
   };
   const describePublic=async cape=>{
     if (!store.partnerPages || !store.db.prepare('SELECT 1 FROM listed_partner_capes WHERE cape_id=?').get(cape.id))return describe(cape);
@@ -137,9 +137,9 @@ export function createCosmeticsApi({ store, owners = [], verifyJoin = verifyMine
         const parts=pathname.split('/').slice(3);
         if (parts[0]==='media' || parts[0]==='assets') {
           const bytes=parts[0]==='media' && parts.length===2 ? pages.publicMedia(parts[1]) :
-            parts[0]==='assets' && parts.length===4 && ['cape','elytra'].includes(parts[3]) ? pages.asset(...parts.slice(1)) : null;
+            parts[0]==='assets' && parts.length===4 && ['cape','elytra','atlas','detail'].includes(parts[3]) ? pages.asset(...parts.slice(1)) : null;
           if(!bytes) throw new ApiError(404,'asset_unavailable');
-          response.writeHead(200,{'content-type':'image/png','content-length':bytes.length,'cache-control':'no-store','x-content-type-options':'nosniff','access-control-allow-origin':'*'});response.end(bytes);
+          response.writeHead(200,{'content-type':bytes[0]===68?'application/octet-stream':'image/png','content-length':bytes.length,'cache-control':'no-store','x-content-type-options':'nosniff','access-control-allow-origin':'*'});response.end(bytes);
         } else {
           const result=store.transaction(()=>{
             if (!parts.length && url.searchParams.get('drops')==='1') return pages.drops();
@@ -252,7 +252,7 @@ export function createCosmeticsApi({ store, owners = [], verifyJoin = verifyMine
         await wingRequest(pathname,method,{store,request,url,json,response,owner:wingOwner,identity,readBody,limit});
       } else if (/^\/v1\/capes\/assets\/[^/]+$/.test(pathname) && method === 'GET' && store.leasedAsset) {
         const bytes = await store.leasedAsset(pathname.split('/')[4]);
-        response.writeHead(200,{'content-type':'image/png','content-length':bytes.length,'cache-control':'private, no-store','x-content-type-options':'nosniff','access-control-allow-origin':'*','referrer-policy':'no-referrer'});
+        response.writeHead(200,{'content-type':bytes[0]===68?'application/octet-stream':'image/png','content-length':bytes.length,'cache-control':'private, no-store','x-content-type-options':'nosniff','access-control-allow-origin':'*','referrer-policy':'no-referrer'});
         response.end(bytes);
       } else if (pathname === '/v1/capes' && method === 'GET') {
         const capes = await store.catalog();
@@ -357,6 +357,7 @@ export function createCosmeticsApi({ store, owners = [], verifyJoin = verifyMine
       } else if (pathname === '/v1/admin/capes/drafts' && method === 'POST') {
         const player = await owner(request), body = await readBody(request,128*1024*1024);
         const capeId = body.capeId ? assetId(body.capeId) : randomUUID();
+        requireValue(body.detail==null,'use_cape_studio_for_hd');
         const cape = validateCape(body), id = randomUUID(), texturePath = `${capeId}/${id}/cape.png`;
         const elytraPath = cape.elytra ? `${capeId}/${id}/elytra.png` : null;
         const atlasPath = cape.atlas ? `${capeId}/${id}/atlas.png` : null;

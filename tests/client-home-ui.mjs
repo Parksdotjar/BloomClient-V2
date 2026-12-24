@@ -147,6 +147,15 @@ function fixture({ empty, version, libraryNames, models, testSkin, testIcons, ed
     transformCallback: fn => { const id = ++next; window.pageEvents?.callbacks.set(id, fn); return id; },
     unregisterCallback(id) { window.pageEvents?.callbacks.delete(id); }, convertFileSrc: path => path,
     async invoke(cmd, args) {
+      if (cmd === "client_mode_update") {
+        if (localStorage.getItem("installed-client") === "prior") {
+          window.autoUpdates = (window.autoUpdates ?? 0) + 1;
+          if (sessionStorage.getItem("offline-upgrade")) throw Error("Offline");
+          await new Promise(resolve => setTimeout(resolve, 80));
+          localStorage.setItem("installed-client", "1");
+        }
+        return;
+      }
       if (cmd === "client_mode_ready") return !window.installFixture || !!localStorage.getItem("installed-client");
       if (cmd === "client_mode_control") {
         if (window.transfer?.id !== args.id) return false;
@@ -205,6 +214,11 @@ function fixture({ empty, version, libraryNames, models, testSkin, testIcons, ed
           window.fixtureEquipment.push(args.capeId);
           return null;
         case "published_partners": return { items: [], nextCursor: null };
+        case "get_cosmetics_preferences":
+          return { enabled: true, available: true, unloadHiddenSelf: window.unloadHiddenSelf ?? false };
+        case "set_cosmetics_preferences":
+          if ("unloadHiddenSelf" in args) window.unloadHiddenSelf = args.unloadHiddenSelf;
+          return null;
         case "cosmetics_request": {
           if (args.method === "PUT" && /^\/v1\/(wings|hats|buddies)\/equipped$/.test(args.path)) {
             window.fixtureEquipment.push(args.body.id);
@@ -767,6 +781,20 @@ async function check(browser, empty, editorOnly = false, libraryOnly = false, pa
       await preview.locator('img[src$="/wilderness-bound.webp"]').waitFor();
     }
     await button("Performance", tabs).click();
+    const fps = settings.getByRole("slider", {name:"Locker preview FPS"});
+    assert.equal(await fps.inputValue(), "60");
+    for (const [key, value] of [["Home",0], ["End",120], ["ArrowLeft",119]]) {
+      await fps.press(key);
+      await page.waitForFunction(n => JSON.parse(localStorage.getItem("bloom-settings")).lockerPreviewFps === n, value);
+    }
+    await fps.fill("60");
+    const unload = button("Unload my hidden cosmetics", settings);
+    assert.equal(await unload.getAttribute("aria-pressed"), "false");
+    for (const next of [true, false]) {
+      await unload.click();
+      await page.waitForFunction(value => window.unloadHiddenSelf === value, next);
+      await settings.locator('button[aria-label="Unload my hidden cosmetics"][aria-pressed="'+next+'"]').waitFor();
+    }
     if (!empty) await capture("settings-performance");
     await page.keyboard.press("Control+f");
     assert.ok(await focused(field));

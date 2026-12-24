@@ -257,6 +257,8 @@ export async function loadPackedModel(
       shineStep = row;
     }
     recolor(-100);
+    // Draft 3 seats this published tail at the waist, in torso-local coordinates.
+    const lowerTail = item.id === "mochi-tail" && item.revision === "081c4bac3210f3bf13d81e3d258ae2b5af1ec4d8ba9cda5b033f08f54b2f0bde";
     const anchor = item.slot === "hat" ? "hat" : "back";
     return {
       meshes,
@@ -279,6 +281,7 @@ export async function loadPackedModel(
               end = (hi * joints.length + j) * 16;
             for (let k = 0; k < 16; k++)
               joints[j][k] = model.frames[start + k] + ratio * (model.frames[end + k] - model.frames[start + k]);
+            if (lowerTail) joints[j][13] -= 2.25;
           }
           jointTime = time;
         }

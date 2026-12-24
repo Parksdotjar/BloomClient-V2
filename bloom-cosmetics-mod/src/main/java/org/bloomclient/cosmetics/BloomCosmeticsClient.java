@@ -6,6 +6,7 @@ public final class BloomCosmeticsClient implements ClientModInitializer {
     public static String apiBase() { return BloomCosmeticsRuntime.API_BASE; }
     @Override
     public void onInitializeClient() {
+        BloomCosmeticsRuntime.trackLocalPlayer();
         BloomCapeService.get().start();
         DelightWings.get().start();
         DelightWings.hats().start();

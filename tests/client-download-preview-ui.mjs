@@ -117,5 +117,27 @@ export async function checkClientDownload({page, button, saved, clientHome, laun
   await page.reload();
   await clientHome.waitFor();
   assert.equal(await page.evaluate(()=>window.installCalls),0);
-  console.log("PASS opt-in, retry, explicit switch and offline reuse",name);
+  assert.equal(await page.evaluate(()=>window.autoUpdates ?? 0),0);
+  await page.evaluate(launcherMode => {
+    localStorage.setItem("installed-client","prior");
+    if (launcherMode) {
+      const settings = JSON.parse(localStorage.getItem("bloom-settings"));
+      localStorage.setItem("bloom-settings", JSON.stringify({...settings, interfaceMode:"Launcher"}));
+    } else sessionStorage.setItem("offline-upgrade","1");
+  },light);
+  await page.reload();
+  if (!light) {
+    await page.getByText(/Client mode couldn’t update/).first().waitFor();
+    await mode("Client");
+    assert.equal(await dialog.count(),0);
+    await page.evaluate(()=>sessionStorage.removeItem("offline-upgrade"));
+    await page.reload();
+    await clientHome.waitFor();
+  }
+  await page.waitForFunction(()=>localStorage.getItem("installed-client")==="1");
+  await mode(light?"Launcher":"Client");
+  assert.equal(await page.evaluate(()=>window.autoUpdates),1);
+  assert.equal(await page.evaluate(()=>window.installCalls),0);
+  assert.equal(await dialog.count(),0);
+  console.log("PASS opt-in, retry, explicit switch, offline reuse and automatic upgrade",name);
 }
