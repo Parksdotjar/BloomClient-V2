@@ -43,7 +43,8 @@ function PlayerCanvas(props: PlayerPreviewProps) {
     texture,
     animation,
   } = props;
-  const { mode, paused, togglePause } = useCharacterPreviewControls();
+  const { mode, fps, paused: userPaused, togglePause } = useCharacterPreviewControls();
+  const paused = fps === 0 || userPaused;
   const canvas = useRef<HTMLCanvasElement>(null);
   const target = useRef<ReturnType<typeof createDelightViewer> | null>(null);
   const loads = useRef<{ skin?: Promise<void>; gear?: Promise<void> }>({});
@@ -90,27 +91,25 @@ function PlayerCanvas(props: PlayerPreviewProps) {
     const start = viewer.getView().yaw;
     const delta = Math.atan2(Math.sin(goal - start), Math.cos(goal - start));
     const began = performance.now();
-    let frame = 0;
     const stop = () => {
       facing.current.turning = false;
-      cancelAnimationFrame(frame);
+      viewer.setTransition();
       live.removeEventListener("pointerdown", stop);
-    };
-    const turn = (time: number) => {
-      const t = Math.max(0, Math.min(1, (time - began) / 320));
-      viewer.setView({ yaw: start + delta * t * t * (3 - 2 * t) });
-      if (t < 1) frame = requestAnimationFrame(turn);
-      else stop();
     };
     if (motion && !paused && !graphicsFailed) {
       live.addEventListener("pointerdown", stop);
-      frame = requestAnimationFrame(turn);
+      viewer.setTransition(time => {
+        const t = Math.max(0, Math.min(1, (time - began) / 320));
+        viewer.setView({ yaw: start + delta * t * t * (3 - 2 * t) });
+        if (t === 1) stop();
+        return t < 1;
+      });
     } else {
       viewer.setView({ yaw: goal });
       stop();
     }
     return () => {
-      cancelAnimationFrame(frame);
+      viewer.setTransition();
       live.removeEventListener("pointerdown", stop);
     };
   }, [inspecting, front, motion, paused, graphicsFailed]);
@@ -146,6 +145,9 @@ function PlayerCanvas(props: PlayerPreviewProps) {
   useEffect(() => {
     target.current?.setMotion(mode);
   }, [mode]);
+  useEffect(() => {
+    target.current?.setFrameRate(fps);
+  }, [fps]);
   useEffect(() => {
     target.current?.setPaused(paused);
   }, [paused]);
@@ -210,6 +212,8 @@ function PlayerCanvas(props: PlayerPreviewProps) {
     additional?.item.revision,
     texture,
     animation?.atlasUrl,
+    animation?.detailUrl,
+    animation?.detailHash,
     animation?.columns,
     animation?.rows,
     animation?.frameCount,
@@ -286,7 +290,7 @@ function PlayerCanvas(props: PlayerPreviewProps) {
         </small>
       )}
       {!failed && skinState === "fallback" && skinUuid && <small role="status">Account skin unavailable</small>}
-      {!graphicsFailed && (!model || assetState === "ready" || (inspecting && !failed)) && (
+      {fps !== 0 && !graphicsFailed && (!model || assetState === "ready" || (inspecting && !failed)) && (
         <PreviewPauseButton paused={paused} onToggle={togglePause} />
       )}
     </div>

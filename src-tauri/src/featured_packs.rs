@@ -903,6 +903,47 @@ mod tests {
     }
 
     #[test]
+    fn current_optimized_packs_receive_the_matching_renderer_and_keep_their_pins() {
+        use crate::cosmetics;
+        use std::io::Write;
+        if !cosmetics::live() { return; }
+        for bundle in CURRENT {
+            let source = Archive::current(bundle.game).unwrap();
+            let (mut index, _, game, _) = crate::read_fabric_pack_index(&source).unwrap();
+            assert!(index["files"].as_array().unwrap().iter().any(|entry|
+                entry["path"].as_str().is_some_and(|path| path.starts_with("mods/fabric-api-"))));
+            // Use the embedded overrides and stand in for the downloaded Fabric API.
+            index["files"] = serde_json::json!([]);
+            let release = Release::from_archive(Edition::DelightfullyOptimized, &index).unwrap();
+            let fixture = Fixture::new();
+            crate::extract_pack_overrides(&source, &fixture.0).unwrap();
+            let mut config = example_config(&fixture.0, &release);
+            config.version = game.clone();
+            let mods = fixture.0.join("mods");
+            let name = format!("bloom-cosmetics-{game}.jar");
+            let renderer = mods.join(&name);
+            assert!(cosmetics::skip_install(&config));
+            let mut api = zip::ZipWriter::new(fs::File::create(mods.join("fabric-api.jar")).unwrap());
+            api.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default()).unwrap();
+            api.write_all(br#"{"id":"fabric-api"}"#).unwrap();
+            drop(api.finish().unwrap());
+            assert!(!cosmetics::skip_install(&config));
+            cosmetics::reconcile_with_preference(&config, false).unwrap();
+            assert!(!renderer.exists());
+            let expected = cosmetics::published_bundle(&game, &name).unwrap();
+            for _ in 0..2 {
+                cosmetics::reconcile_with_preference(&config, true).unwrap();
+                assert!(fs::read(&renderer).unwrap() == expected);
+                release.verify_install(&fixture.0).unwrap();
+            }
+            assert_eq!(cosmetics::animation_bundle(&config, &renderer).unwrap().is_some(), game == "26.4");
+            assert!(cosmetics::set_file_enabled(&config, &name, false).unwrap());
+            cosmetics::reconcile_with_preference(&config, true).unwrap();
+            assert!(!renderer.exists() && mods.join(format!("{name}.disabled")).exists());
+        }
+    }
+
+    #[test]
     fn catalog_installs_use_current_releases_and_repairs_use_exact_pins() {
         let edition = Edition::DelightfullyOptimized;
         let cancel = AtomicBool::new(false);
@@ -1089,7 +1130,7 @@ mod tests {
         let release = Release::from_archive(Edition::DelightfullyOptimized, &index).unwrap();
         release.verify_install(&staged).unwrap();
         let config = example_config(&old, &release);
-        assert!(!crate::cosmetics::supported(&config));
+        assert!(crate::cosmetics::supported(&config));
         assert!(crate::save_instance_with_id(config.clone(), None).is_err());
         assert_eq!(
             crate::workspace_install::updates::mod_maintenance_pins(&config)

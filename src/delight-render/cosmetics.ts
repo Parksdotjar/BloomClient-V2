@@ -5,7 +5,8 @@ import { mat4, multiply, transform } from "./math";
 import { loadPackedModel } from "./packed-model";
 import type { RigMatrices } from "./rig";
 
-export type CloakClip = {
+import {detailPlayback,type DetailClip} from "../services/cape-detail";
+export type CloakClip = DetailClip & {
   atlasUrl: string;
   frameWidth: number;
   frameHeight: number;
@@ -42,6 +43,14 @@ export type CosmeticScene = {
 };
 
 const cloak = boxMesh([0, -8, 0.5], [10, 16, 1], [0, 0], [10, 16, 1], 64, 32);
+// Front and back share a single full-resolution image. Clamp the thin edges.
+const detailFace=boxMesh([0,-8,.5],[10,16,1],[0,0],[10,16,1],1,1);
+for(let i=0;i<24;i++){
+  const v=detailFace.vertices, offset=i*8+6;
+  const x=v[offset],y=v[offset+1];
+  v[offset]=i<4?(x-1)/10:i<8?(x-12)/10:i<12?0:i<16?1:(x-(i<20?1:11))/10;
+  v[offset+1]=i<16?(y-1)/16:i<20?0:1;
+}
 const fin = boxMesh([-5, -10, -1], [12, 22, 4], [22, 0], [10, 20, 2], 64, 32);
 const mirrorFin = boxMesh([5, -10, -1], [12, 22, 4], [22, 0], [10, 20, 2], 64, 32, true);
 function finBind(side: 1 | -1) {
@@ -116,6 +125,22 @@ async function loadCloak(selection: CloakSelection, signal: AbortSignal): Promis
     ? stillMeshes.map((mesh) => ({ ...mesh, texture: tiled ?? atlas!, uvTransform: uv, visible: false }))
     : [];
   const meshes = [...stillMeshes, ...animated];
+  const hd=clip&&atlas&&selection.kind==="cloak"&&(clip.detailUrl||clip.detail)&&
+    clip.detailWidth&&clip.detailWidth<=1280&&clip.detailHeight===clip.detailWidth*8/5
+    ? surface(clip.detailWidth,clip.detailHeight):undefined;
+  const high:CosmeticMesh|undefined=hd?{geometry:detailFace,matrix:stillMeshes[0].matrix,
+    texture:hd,layer:"outer",doubleSided:true,visible:false,textureVersion:0}:undefined;
+  if(high)meshes.push(high);
+  const bitmap=hd?.getContext("bitmaprenderer");
+  const playback=hd&&high&&clip?detailPlayback(clip,frame=>{
+    if(bitmap) bitmap.transferFromImageBitmap(frame);
+    else {
+      const ctx=hd.getContext("2d")!;
+      ctx.clearRect(0,0,hd.width,hd.height);
+      ctx.drawImage(frame,0,0);
+    }
+    high.textureVersion=(high.textureVersion??0)+1;
+  }):undefined;
   let previous = -2,
     started: number | undefined,
     version = 0;
@@ -151,10 +176,15 @@ async function loadCloak(selection: CloakSelection, signal: AbortSignal): Promis
           }
         }
       }
+      if(playback&&high){
+        if(motion)playback.show(index);
+        high.visible=motion&&playback.ready;
+        animated[0].visible=motion&&!high.visible;
+      }
       return motion && (clip.loop || tick < clip.frameCount - 1);
     },
     dispose() {
-      /* The caller owns incoming HTML sources. This scene owns no persistent native handles. */
+      playback?.dispose();
     },
   };
 }

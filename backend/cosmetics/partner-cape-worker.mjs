@@ -3,8 +3,8 @@ import {ApiError, validateCape} from './assets.mjs';
 
 try {
   const data = JSON.parse(Buffer.from(workerData.buffer,workerData.byteOffset,workerData.byteLength).toString('utf8'));
-  if (!data || Array.isArray(data) || typeof data !== 'object' || data.animation != null || data.atlas != null)
-    throw new ApiError(400,'Expected a static partner cape');
+  if (!data || Array.isArray(data) || typeof data !== 'object')
+    throw new ApiError(400,'Expected a partner cape');
   const {expectedAccountId,expectedVersion,requiresCode,shopListed,featured} = data;
   if (expectedAccountId !== undefined && typeof expectedAccountId !== 'string')
     throw new ApiError(400,'Invalid account');

@@ -6,11 +6,11 @@ import { Worker } from 'node:worker_threads';
 
 // Bound both body collection and decoding across all partner routes.
 const partnerUploads = new Set();
-const uploadLimit = 12 * 1024 * 1024;
+const uploadLimit = 56 * 1024 * 1024;
 async function decodePartnerCape(bytes) {
   const worker = new Worker(new URL('./partner-cape-worker.mjs',import.meta.url), {
     workerData:bytes, transferList:[bytes.buffer],
-    resourceLimits:{maxOldGenerationSizeMb:96},
+    resourceLimits:{maxOldGenerationSizeMb:256},
   });
   try {
     const result = await new Promise((resolve,rejectWork)=>{
@@ -21,6 +21,8 @@ async function decodePartnerCape(bytes) {
     if (result.error) reject(400,result.error);
     const cape=result.cape;
     cape.texture=Buffer.from(cape.texture);
+    if(cape.detail) cape.detail=Buffer.from(cape.detail);
+    if(cape.atlas) cape.atlas=Buffer.from(cape.atlas);
     if(cape.elytra) cape.elytra=Buffer.from(cape.elytra);
     return {cape,input:result.input};
   } finally {
@@ -90,6 +92,10 @@ export function createPartnerCapes(store) {
         AND json_extract(d.asset_meta,'$.elytraSha256') IS json_extract(r.record,'$.elytra_sha256')`);
     db.prepare('INSERT INTO cape_migrations(id) VALUES(?)').run(migration);
   });
+  if (!db.prepare('PRAGMA table_info(partner_cape_drafts)').all().some(c=>c.name==='atlas'))
+    db.exec('ALTER TABLE partner_cape_drafts ADD COLUMN atlas BLOB');
+  if (!db.prepare('PRAGMA table_info(partner_cape_drafts)').all().some(c=>c.name==='detail'))
+    db.exec('ALTER TABLE partner_cape_drafts ADD COLUMN detail BLOB');
   const ledger=partnerReviewLedger(store);
   const columns = `SELECT d.id,d.name,d.account_id AS accountId,d.partner_uuid AS partnerUuid,d.partner_name AS partnerName,d.version,d.status,d.feedback,
     d.updated_at AS updatedAt,c.current_revision AS revision,d.settings,d.base_revision AS baseRevision
@@ -97,7 +103,7 @@ export function createPartnerCapes(store) {
   const lookup=db.prepare(columns+' WHERE d.id=?');
   const listPlayer=db.prepare(columns+' WHERE d.account_id=? OR (d.account_id IS NULL AND d.partner_uuid=?) ORDER BY d.updated_at DESC,d.id');
   const listReview=db.prepare(columns+" WHERE d.status!='draft' ORDER BY (d.status='pending') DESC,d.updated_at DESC,d.id");
-  const assets=db.prepare('SELECT texture,elytra,asset_meta FROM partner_cape_drafts WHERE id=?');
+  const assets=db.prepare('SELECT texture,elytra,atlas,detail,asset_meta FROM partner_cape_drafts WHERE id=?');
   const ownerLimit=fixedWindowLimit({max:30,duration:60_000});
   function summary(row) {
     const {settings,baseRevision,accountId,...rest}=row;
@@ -112,6 +118,8 @@ export function createPartnerCapes(store) {
     const submission=row.status==='draft'?null:ledger.latest(row.id);
     const draft=submission?null:assets.get(row.id);
     const metadata=JSON.parse(submission?.meta??draft.asset_meta);
+    const hd=submission?ledger.asset(metadata.animation?.detailHash):draft.detail;
+    const atlas=submission?ledger.asset(metadata.animation?.sha256):draft.atlas;
     const texture=submission?ledger.asset(metadata.sha256):draft.texture;
     const elytra=submission?ledger.asset(metadata.elytraSha256):draft.elytra;
     const history=db.prepare(`SELECT e.version,e.status,e.feedback,e.created_at AS createdAt,e.reviewer_id AS reviewerId,
@@ -119,7 +127,7 @@ export function createPartnerCapes(store) {
       LEFT JOIN partner_submissions s ON s.cape_id=e.cape_id AND s.version=e.submitted_version
       WHERE e.cape_id=? ORDER BY e.id DESC LIMIT 100`).all(row.id);
     const {width,height,sha256,elytraSha256}=metadata;
-    return {...summary(row),name:submission?.name??row.name,width,height,sha256,elytraSha256,live:ledger.live(row.revision),texture:Buffer.from(texture).toString('base64'),
+    return {...summary(row),name:submission?.name??row.name,width,height,sha256,elytraSha256,detail:hd?Buffer.from(hd).toString('base64'):null,animation:metadata.animation??null,atlas:atlas?Buffer.from(atlas).toString('base64'):null,live:ledger.live(row.revision),texture:Buffer.from(texture).toString('base64'),
       elytra:elytra ? Buffer.from(elytra).toString('base64') : null,history};
   }
   function transition(row,status,feedback,submittedVersion,reviewerId=null) {
@@ -137,10 +145,9 @@ export function createPartnerCapes(store) {
   }
   function save(id,player,input,cape) {
     checkVersion(input.expectedVersion);
-    if (input.animation || input.atlas) reject(400,'Partner studio supports static capes');
     for (const key of ['requiresCode','shopListed','featured']) if (typeof input[key]!=='boolean') reject(400,'Invalid cape settings');
     if (input.featured && (input.requiresCode || !input.shopListed)) reject(400,'Only a public Shop cape can be featured');
-    const {texture,elytra,atlas,...metadata}=cape;
+    const {texture,elytra,atlas,detail,...metadata}=cape;
     const settings=JSON.stringify({requiresCode:input.requiresCode,shopListed:input.shopListed,featured:input.featured});
     return store.transaction(()=>{
       const row=lookup.get(id);
@@ -153,16 +160,16 @@ export function createPartnerCapes(store) {
         reject(409,'Cape changed. Refresh and try again.');
       }
       if (row?.status==='pending') reject(409,'This cape is awaiting review');
-      const usage=db.prepare(`SELECT count(*) n,coalesce(sum(length(texture)+coalesce(length(elytra),0)),0) bytes
+      const usage=db.prepare(`SELECT count(*) n,coalesce(sum(length(texture)+coalesce(length(detail),0)+coalesce(length(atlas),0)+coalesce(length(elytra),0)),0) bytes
         FROM partner_cape_drafts WHERE (account_id=? OR (account_id IS NULL AND partner_uuid=?)) AND id!=?`)
         .get(player.accountId??null,player.uuid,id);
-      if (usage.n>=100 || usage.bytes+texture.length+(elytra?.length??0)>256*1024*1024) reject(409,'Partner storage limit reached');
+      if (usage.n>=100 || usage.bytes+texture.length+(detail?.length??0)+(atlas?.length??0)+(elytra?.length??0)>256*1024*1024) reject(409,'Partner storage limit reached');
       const base=row?.status==='draft' ? row.baseRevision : row?.revision ?? null;
-      db.prepare(`INSERT INTO partner_cape_drafts(id,partner_uuid,partner_name,name,version,status,updated_at,base_revision,texture,elytra,settings,asset_meta,account_id)
-        VALUES(?,?,?,?,1,'draft',?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,partner_name=excluded.partner_name,
+      db.prepare(`INSERT INTO partner_cape_drafts(id,partner_uuid,partner_name,name,version,status,updated_at,base_revision,texture,elytra,atlas,detail,settings,asset_meta,account_id)
+        VALUES(?,?,?,?,1,'draft',?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,partner_name=excluded.partner_name,
         version=version+1,status='draft',updated_at=excluded.updated_at,base_revision=excluded.base_revision,texture=excluded.texture,
-        elytra=excluded.elytra,settings=excluded.settings,asset_meta=excluded.asset_meta`)
-        .run(id,player.uuid,player.name,cape.name,store.now(),base,texture,elytra,settings,JSON.stringify(metadata),player.accountId ?? null);
+        detail=excluded.detail,atlas=excluded.atlas,elytra=excluded.elytra,settings=excluded.settings,asset_meta=excluded.asset_meta`)
+        .run(id,player.uuid,player.name,cape.name,store.now(),base,texture,elytra,atlas??null,detail,settings,JSON.stringify(metadata),player.accountId ?? null);
       return summary(lookup.get(id));
     });
   }
@@ -173,8 +180,8 @@ export function createPartnerCapes(store) {
     const id=randomUUID(), root=`${row.id}/${id}/`;
     const record={id,cape_id:row.id,name:submission.name,owner_uuid:owner,texture_path:root+'cape.png',texture_sha256:meta.sha256,
       width:meta.width,height:meta.height,elytra_path:elytra ? root+'elytra.png' : null,elytra_sha256:meta.elytraSha256,
-      elytra_width:meta.elytraWidth,elytra_height:meta.elytraHeight,atlas_path:null,animation:null};
-    store.writeRevision(record,texture,null,elytra);
+      elytra_width:meta.elytraWidth,elytra_height:meta.elytraHeight,atlas_path:meta.animation?root+'atlas.png':null,animation:meta.animation??null};
+    store.writeRevision(record,texture,ledger.asset(meta.animation?.sha256),elytra,ledger.asset(meta.animation?.detailHash));
     db.prepare('INSERT INTO cape_partner_credits(revision_id,partner_id,partner_name) VALUES(?,?,?)')
       .run(id,row.partnerUuid.replaceAll('-',''),row.partnerName);
     ledger.approve(id,submission);

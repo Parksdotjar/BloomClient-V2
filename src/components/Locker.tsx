@@ -116,7 +116,7 @@ function CloakCollection({ profile, motion, onNotify, catalogRevision, claimedId
               const isEquipped = equipped === item.id;
               return <article data-collection-id={item.id} className={`locker-cape ${isEquipped ? "selected" : ""}`} key={item.id}>
                 <button className="locker-art cosmetic-preview-surface" type="button" data-owned-cloak={item.id} aria-label={`Preview ${item.name}`}
-                  onClick={event => { restore.current = rememberGalleryPosition(event.currentTarget); setDetailId(item.id); }}><CloakThumbnail texture={item.textureUrl}/></button>
+                  onClick={event => { restore.current = rememberGalleryPosition(event.currentTarget); setDetailId(item.id); }}><CloakThumbnail texture={item.textureUrl} animation={item.animation} motion={motion}/></button>
                 <div className="locker-cape-name">
                   <div className="locker-cape-identity"><strong>{item.name}</strong></div>
                   <button type="button" className="cloak-quick-wear" aria-label={`Wear ${item.name}`} aria-description={isEquipped ? "Equipped" : undefined}

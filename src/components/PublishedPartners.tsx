@@ -70,7 +70,7 @@ function featuredCloak(partner: PublishedPartner) {
   return partner.items.find(item => item.id === partner.featuredId);
 }
 
-function CreatorSpotlight({partner, open}: {
+function CreatorSpotlight({motion,partner, open}: {motion:boolean;
   partner: PublishedPartner;
   open: (button: HTMLButtonElement, itemId?: string) => void;
 }) {
@@ -89,7 +89,7 @@ function CreatorSpotlight({partner, open}: {
     </div>
     <button type="button" className="spotlight-pick" data-spotlight="pick" aria-label={"Preview " + pick.name}
       onClick={e=>open(e.currentTarget,pick.id)}>
-      <CloakThumbnail texture={pick.textureUrl}/><span>{pick.name}<CaretRightIcon size={14}/></span>
+      <CloakThumbnail texture={pick.textureUrl} animation={pick.animation} motion={motion}/><span>{pick.name}<CaretRightIcon size={14}/></span>
     </button>
   </section>;
 }
@@ -107,7 +107,7 @@ function SaveButton({ saves, partnerId, itemId }: { saves: PartnerSaves; partner
   </button>;
 }
 
-function SavedGallery({ saves, favorites, onOpen }: {
+function SavedGallery({ motion, saves, favorites, onOpen }: {motion:boolean;
   saves: PartnerSaves; favorites: boolean; onOpen: (target: PartnerDestination, element: HTMLElement) => void;
 }) {
   if (saves.guest) return <div className="published-state">Sign in to save creators and cloaks.
@@ -129,7 +129,7 @@ function SavedGallery({ saves, favorites, onOpen }: {
       if (!partner || !item) return null;
       return <button key={itemId} type="button" data-saved-key={itemId} aria-label={item.name + " by " + partner.displayName}
         onClick={event => onOpen({ lookup: "id", value: partnerId, itemId }, event.currentTarget)}>
-        <span className="gallery-art cosmetic-preview-surface"><CloakThumbnail texture={item.textureUrl}/></span>
+        <span className="gallery-art cosmetic-preview-surface"><CloakThumbnail texture={item.textureUrl} animation={item.animation} motion={motion}/></span>
         <div className="marketplace-caption"><StarIcon size={16}/><span><b>{item.name}</b><small>{partner.displayName}</small></span><CaretRightIcon size={15}/></div>
       </button>;
     })}</div> : <div className="saved-creators">{library.profiles.filter(p => saves.has(p.partnerId)).map(partner => {
@@ -141,7 +141,7 @@ function SavedGallery({ saves, favorites, onOpen }: {
           <span><b>{partner.displayName}<VerifiedMark creator={partner}/></b><small>@{partner.handle} · {cosmeticCount(partner)}</small></span>
         </button>
         {pick && <button type="button" data-saved-key={pick.id} onClick={event => onOpen({ ...target, itemId: pick.id }, event.currentTarget)}>
-          <CloakThumbnail texture={pick.textureUrl}/><span><small>Creator’s pick</small><b>{pick.name}</b></span><CaretRightIcon size={15}/>
+          <CloakThumbnail texture={pick.textureUrl} animation={pick.animation} motion={motion}/><span><small>Creator’s pick</small><b>{pick.name}</b></span><CaretRightIcon size={15}/>
         </button>}
       </article>;
     })}</div>}
@@ -152,7 +152,7 @@ function SavedGallery({ saves, favorites, onOpen }: {
   </>;
 }
 
-function Directory({ accountId, saves, view, onView, query, cursor, history, onQuery, onNext, onPrevious, onOpen }: {
+function Directory({ motion, accountId, saves, view, onView, query, cursor, history, onQuery, onNext, onPrevious, onOpen }: {motion:boolean;
   accountId?: string; saves: PartnerSaves; view: BrowseView; onView: (view: BrowseView) => void;
   query: string; cursor: string | null; onQuery: (text: string) => void; onNext: (value: string) => void;
   history: DirectoryHistory; onPrevious?: () => void; onOpen: (target: PartnerDestination) => void;
@@ -213,14 +213,14 @@ function Directory({ accountId, saves, view, onView, query, cursor, history, onQ
       onOpen({ lookup: "id", value, itemId });
     }}/> : personal ? <>
       {saves.error && <PageState message={saves.error} retry={saves.refresh}/>}
-      <SavedGallery saves={saves} favorites={view === "favorites"} onOpen={(target, element) => {
+      <SavedGallery motion={motion} saves={saves} favorites={view === "favorites"} onOpen={(target, element) => {
         history.selection = { handle: target.itemId || target.value, restoreScroll: rememberGalleryPosition(element) };
         onOpen(target);
       }}/>
     </> : <>
     {page.error && normalized === search && <PageState message={page.error} retry={page.retry}/>}
     {view === "creators" && !page.error && !search && !cursor && visible?.spotlight &&
-      <CreatorSpotlight partner={visible.spotlight} open={(button,itemId)=>{
+      <CreatorSpotlight motion={motion} partner={visible.spotlight} open={(button,itemId)=>{
         const partner=visible.spotlight!;
         history.selection = { handle: partner.handle, spotlight:button.dataset.spotlight, restoreScroll:rememberGalleryPosition(button) };
         onOpen({ lookup:"id", value:partner.partnerId, itemId });
@@ -232,7 +232,7 @@ function Directory({ accountId, saves, view, onView, query, cursor, history, onQ
             history.selection = { handle: partner.handle, restoreScroll: rememberGalleryPosition(event.currentTarget) };
             onOpen({ lookup: "handle", value: partner.handle, itemId: item.id });
           }}>
-          <span className="gallery-art cosmetic-preview-surface"><CloakThumbnail texture={item.textureUrl}/></span>
+          <span className="gallery-art cosmetic-preview-surface"><CloakThumbnail texture={item.textureUrl} animation={item.animation} motion={motion}/></span>
           <div className="marketplace-caption">
             <Portrait skin={partner.defaultSkinUrl} url={partner.avatarUrl} crop={partner.avatarCrop} name={partner.displayName}/>
             <span><b>{item.name}</b><small>{partner.displayName}</small></span>
@@ -422,7 +422,7 @@ function Profile({ destination, saves, ...props }: Props & { saves: PartnerSaves
         <button type="button" key={item.id} data-partner-item={item.id} aria-label={item.name} onClick={event => {
           restore.current = rememberGalleryPosition(event.currentTarget);
           props.onDestination({ ...destination, itemId: item.id });
-        }}><span className="gallery-art cosmetic-preview-surface"><CloakThumbnail texture={item.textureUrl}/></span><strong>{item.name}{item.id === partner.featuredId && <small className="marketplace-featured">Creator’s pick</small>}</strong></button>)}</div>
+        }}><span className="gallery-art cosmetic-preview-surface"><CloakThumbnail texture={item.textureUrl} animation={item.animation} motion={props.motion}/></span><strong>{item.name}{item.id === partner.featuredId && <small className="marketplace-featured">Creator’s pick</small>}</strong></button>)}</div>
         : <PageState message="This partner hasn’t published any cosmetics yet."/>}
       {browsing && section !== "cloaks" && <section className="published-directory-grid storefront-sets" aria-label="Collections">
         {sets.map(set => <button type="button" className="published-entry" key={set.id} data-creator-set={set.id} onClick={event => {
@@ -462,6 +462,6 @@ function Marketplace({ view, setView, query, setQuery, pages, setPages, history,
     if (props.destination && event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); props.onBack(); }
   }}>{props.destination
     ? <Profile saves={saves} {...props} destination={props.destination} key={props.destination.lookup + "/" + props.destination.value}/>
-    : <Directory accountId={props.accountId} saves={saves} view={view} onView={setView} query={query} cursor={pages[pages.length - 1]} history={history} onQuery={q => { setQuery(q); setPages([null]); }} onOpen={props.onDestination}
+    : <Directory motion={props.motion} accountId={props.accountId} saves={saves} view={view} onView={setView} query={query} cursor={pages[pages.length - 1]} history={history} onQuery={q => { setQuery(q); setPages([null]); }} onOpen={props.onDestination}
         onNext={c => setPages(old => [...old, c])} onPrevious={pages.length > 1 ? () => setPages(old => old.slice(0, -1)) : undefined}/>}</div>;
 }

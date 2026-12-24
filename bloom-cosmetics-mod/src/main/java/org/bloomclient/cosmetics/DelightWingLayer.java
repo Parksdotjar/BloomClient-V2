@@ -62,7 +62,7 @@ final class DelightWingLayer extends FeatureRenderer<PlayerEntityRenderState, Pl
             (hat ? getContextModel().head : getContextModel().body).applyTransform(matrices);
             matrices.scale(.0625f, -.0625f, -.0625f);
             if (hat) matrices.translate(0, 7.375f, 0);
-            else matrices.translate(0, -5, -2);
+            else matrices.translate(0, asset.backY(), -2);
             long milliseconds = System.nanoTime() / 1_000_000L;
             var animated = pose(asset.model(), state.id, state.age, milliseconds);
             var bounce = asset.reactive() ? bounce(motion, state.id, state.age) : HatBounce.Motion.REST;
@@ -110,7 +110,7 @@ final class DelightWingLayer extends FeatureRenderer<PlayerEntityRenderState, Pl
             (hat ? getParentModel().head : getParentModel().body).translateAndRotate(matrices);
             matrices.scale(.0625f, -.0625f, -.0625f);
             if (hat) matrices.translate(0, 7.375f, 0);
-            else matrices.translate(0, -5, -2);
+            else matrices.translate(0, asset.backY(), -2);
             long milliseconds = System.nanoTime() / 1_000_000L;
             var animated = pose(asset.model(), state.id, state.ageInTicks, milliseconds);
             var bounce = asset.reactive() ? bounce(motion, state.id, state.ageInTicks) : HatBounce.Motion.REST;

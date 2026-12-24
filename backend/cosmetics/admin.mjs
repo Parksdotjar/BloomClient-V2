@@ -39,7 +39,7 @@ export function createCapeAdmin({authorize,store,ownerUuid}) {
       if(req.method==='GET'&&match&&!match[2]) {
         const c=await store.cape(match[1]);if(!c)throw new ApiError(404,'Cape not found');const r=await store.revision(c.current_revision);
         const bytes=p=>p?Buffer.from(store.db.prepare('SELECT bytes FROM objects WHERE path=?').get(p).bytes).toString('base64'):null;
-        json(res,200,{...await summary(c),texture:bytes(r.texture_path),elytra:bytes(r.elytra_path)});return true;
+        json(res,200,{...await summary(c),animation:r.animation??null,detail:bytes(r.detail_path),atlas:bytes(r.atlas_path),texture:bytes(r.texture_path),elytra:bytes(r.elytra_path)});return true;
       }
       if(Date.now()-windowStart>60000){windowStart=Date.now();mutations=0;}
       if(++mutations>20)throw new ApiError(429,'Too many changes. Try again shortly.');
@@ -61,17 +61,16 @@ export function createCapeAdmin({authorize,store,ownerUuid}) {
           else {const r=await store.revision(c.current_revision);await store.publish(c.id,r.id,r.owner_uuid);}
           json(res,200,{ok:true});return;
         }
-        if(body.capeId){if(!/^[a-f0-9-]{36}$/.test(body.capeId))throw new ApiError(400,'Invalid cape');const c=await check(body.capeId,body.expectedRevision);const r=await store.revision(c.current_revision);if(r.animation)throw new ApiError(400,'Animated capes require the animation editor; publish a separate static cape.');}
-        if(body.animation)throw new ApiError(400,'This workspace publishes static capes');
+        if(body.capeId){if(!/^[a-f0-9-]{36}$/.test(body.capeId))throw new ApiError(400,'Invalid cape');const c=await check(body.capeId,body.expectedRevision);const r=await store.revision(c.current_revision);if(r.animation&&!body.animation)throw new ApiError(400,'Animated capes require the animation editor; publish a separate static cape.');}
         if(body.requiresCode!==undefined&&typeof body.requiresCode!=='boolean')throw new ApiError(400,'Invalid code-only setting');
         for(const key of ['shopListed','featured'])if(body[key]!==undefined&&typeof body[key]!=='boolean')throw new ApiError(400,'Invalid Shop setting');
         if(body.featured && (body.requiresCode || body.shopListed===false))throw new ApiError(400,'Only a public Shop cape can be featured.');
         const cape=validateCape(body),id=randomUUID(),capeId=body.capeId||randomUUID();
-        const record={id,cape_id:capeId,name:cape.name,owner_uuid:ownerUuid,texture_path:`${capeId}/${id}/cape.png`,texture_sha256:cape.sha256,width:cape.width,height:cape.height,elytra_path:cape.elytra?`${capeId}/${id}/elytra.png`:null,elytra_sha256:cape.elytraSha256,elytra_width:cape.elytraWidth,elytra_height:cape.elytraHeight,atlas_path:null,animation:null};
+        const record={id,cape_id:capeId,name:cape.name,owner_uuid:ownerUuid,texture_path:`${capeId}/${id}/cape.png`,texture_sha256:cape.sha256,width:cape.width,height:cape.height,elytra_path:cape.elytra?`${capeId}/${id}/elytra.png`:null,elytra_sha256:cape.elytraSha256,elytra_width:cape.elytraWidth,elytra_height:cape.elytraHeight,atlas_path:cape.animation?`${capeId}/${id}/atlas.png`:null,animation:cape.animation};
         store.transaction(()=>{
           if(body.capeId && store.db.prepare('SELECT current_revision FROM capes WHERE id=?').get(capeId)?.current_revision!==body.expectedRevision)
             throw new ApiError(409,'This cape changed. Refresh before publishing.');
-          store.writeRevision(record,cape.texture,null,cape.elytra);
+          store.writeRevision(record,cape.texture,cape.atlas,cape.elytra,cape.detail);
           store.publishRevision(capeId,id,ownerUuid,body.requiresCode,{shopListed:body.shopListed,featured:body.featured});
         });
         json(res,201,{id:capeId,revision:id,published:true});

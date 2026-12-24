@@ -17,8 +17,10 @@ export function useStudioPreviewMotion() {
       renderer.current=viewer;
       return {
         ready: viewer.setSkin(skin,"auto"),
-        cloak(image: HTMLImageElement, elytra: boolean) {
-          return viewer.setCosmetics([{kind:elytra?"elytra":"cloak",texture:image}]);
+        cloak(image: HTMLImageElement, elytra: boolean, movie?:{detail?:string|null;animation?:Omit<import("./CapePreview").CapeAnimation,"atlasUrl">|null;atlas?:string|null}) {
+          const animation=!elytra&&movie?.animation&&movie.atlas
+            ? {...movie.animation,detail:movie.detail??undefined,atlasUrl:"data:image/png;base64,"+movie.atlas} : undefined;
+          return viewer.setCosmetics([{kind:elytra?"elytra":"cloak",texture:image,animation}]);
         },
         dispose(){renderer.current=null;viewer.dispose();}
       };

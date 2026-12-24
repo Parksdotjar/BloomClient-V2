@@ -1,4 +1,4 @@
-import { boxAtlas, skinLayout, type AtlasRect, type BoxFace, type SkinVariant } from "./geometry";
+import { boxAtlas, skinLayout, type AtlasRect, type BoxFace, type BodyPart, type SkinVariant } from "./geometry";
 
 export type SkinHint = SkinVariant | "auto";
 type Pixels = Uint8ClampedArray<ArrayBufferLike>;
@@ -75,29 +75,32 @@ export function normalizeSkinPixels(source: Pixels, width: number, height: numbe
     mirrorLegacyLimb(pixels, width, boxAtlas([0, 16], leg), boxAtlas([16, 48], leg));
     mirrorLegacyLimb(pixels, width, boxAtlas([40, 16], arm), boxAtlas([32, 48], arm));
   }
-  let hasOverlay = false,
-    translucent = false;
+  let hasOverlay = false;
+  const blended = new Set<BodyPart>();
   for (const part of skinLayout(variant)) {
     for (const rect of Object.values(boxAtlas(part.base, part.size)))
       eachPixel(rect, width, (i) => {
         pixels[i + 3] = 255;
       });
+    let partial = false;
     for (const rect of Object.values(boxAtlas(part.outer, part.size)))
       eachPixel(rect, width, (i) => {
         // A sheet painted edge-to-edge was historically imported as a flat legacy-style skin.
         if (paintedBackground) pixels[i + 3] = 0;
         const a = pixels[i + 3];
         hasOverlay ||= a > 0;
-        translucent ||= a > 0 && a < 255;
+        partial ||= a > 0 && a < 255;
       });
+    if (partial) blended.add(part.part);
   }
-  return { pixels, variant, hasOverlay, translucent };
+  return { pixels, variant, blended, hasOverlay, translucent: blended.size > 0 };
 }
 
 type SkinSource = string | CanvasImageSource | ImageData;
 export type LoadedSkin = {
   image: HTMLCanvasElement;
   variant: SkinVariant;
+  blended: ReadonlySet<BodyPart>;
   hasOverlay: boolean;
   translucent: boolean;
 };
@@ -156,9 +159,9 @@ export async function loadSkin(
     ctx.drawImage(source, 0, 0, width, height);
     raw = ctx.getImageData(0, 0, width, height);
   }
-  const { pixels, variant, hasOverlay, translucent } = normalizeSkinPixels(raw.data, raw.width, raw.height, hint);
+  const { pixels, ...metadata } = normalizeSkinPixels(raw.data, raw.width, raw.height, hint);
   if (canvas.width !== raw.width) canvas.width = raw.width;
   if (canvas.height !== raw.width) canvas.height = raw.width;
   ctx.putImageData(pixels === raw.data ? raw : new ImageData(pixels, raw.width, raw.width), 0, 0);
-  return { image: canvas, variant, hasOverlay, translucent };
+  return { image: canvas, ...metadata };
 }

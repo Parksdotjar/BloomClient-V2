@@ -1,6 +1,6 @@
 import { DelightPlayerPreview, type PlayerPreviewProps } from "./DelightPlayerPreview";
 
-export type CapeAnimation = { atlasUrl: string; frameCount: number; columns: number; rows: number; frameWidth: number; frameHeight: number; fps: number; loop: boolean };
+export type CapeAnimation = import("../services/cape-detail").DetailClip & { atlasUrl: string; frameCount: number; columns: number; rows: number; frameWidth: number; frameHeight: number; fps: number; loop: boolean };
 
 export function CapePreview(props: PlayerPreviewProps) {
   return <DelightPlayerPreview {...props}/>;

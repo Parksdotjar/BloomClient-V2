@@ -50,8 +50,8 @@ public final class DelightWings {
 
     private record Selection(String uuid, String id, String revision, DelightWingData.Colors colors) {}
     private record Response(List<Selection> items) {}
-    private record Renderable(DelightWingData.Model model, Map<String, Identifier> textures, boolean reactive) {}
-    record Equipped(DelightWingData.Model model, Map<String, Identifier> textures, DelightWingData.Colors colors, boolean reactive) {}
+    private record Renderable(DelightWingData.Model model, Map<String, Identifier> textures, boolean reactive, float backY) {}
+    record Equipped(DelightWingData.Model model, Map<String, Identifier> textures, DelightWingData.Colors colors, boolean reactive, float backY) {}
 
     public static DelightWings get() { return INSTANCE; }
     static DelightWings hats() { return HATS; }
@@ -95,7 +95,7 @@ public final class DelightWings {
         CompletableFuture<Renderable> future = selected == null ? null : loaded.get(selected.revision);
         if (future == null || !future.isDone() || future.isCompletedExceptionally()) return null;
         Renderable asset = future.getNow(null);
-        return asset == null ? null : new Equipped(asset.model, asset.textures, selected.colors, asset.reactive);
+        return asset == null ? null : new Equipped(asset.model, asset.textures, selected.colors, asset.reactive, asset.backY);
     }
 
     private void refresh() {
@@ -162,8 +162,11 @@ public final class DelightWings {
             return all.thenApply(unused -> {
                 Map<String, Identifier> result = new HashMap<>();
                 textures.forEach((name, future) -> result.put(name, future.join()));
+                // Draft 3 moves only the original Mochi revision down 2.25 model pixels.
+                float backY = "mochi-tail".equals(item.id()) &&
+                    "081c4bac3210f3bf13d81e3d258ae2b5af1ec4d8ba9cda5b033f08f54b2f0bde".equals(item.revision()) ? -7.25f : -5f;
                 return new Renderable(asset.model(), Map.copyOf(result),
-                    asset.model().batches().stream().anyMatch(batch -> batch.bounce() > 0));
+                    asset.model().batches().stream().anyMatch(batch -> batch.bounce() > 0), backY);
             });
         } catch (IOException | RuntimeException error) {
             LOG.warn("Could not load a validated wing revision");

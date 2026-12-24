@@ -230,21 +230,28 @@ export function createGpu(gl: WebGL2RenderingContext) {
         textures.delete(key);
       }
   }
+  // Only reuse bindings inside one render. Textures and matrices may mutate between frames.
+  let previous: Draw | undefined, previousPass = -1;
   function drawPart(d: Draw, kind: number, first: number, count: number) {
     const { mesh, buffers: b, image } = d;
-    gl.bindVertexArray(b.vao);
-    gl.bindTexture(gl.TEXTURE_2D, image.handle);
+    const last = previous?.mesh;
+    if (previous?.buffers !== b) gl.bindVertexArray(b.vao);
+    if (previous?.image !== image) gl.bindTexture(gl.TEXTURE_2D, image.handle);
     if (mesh.textureVersion !== undefined && image.version !== mesh.textureVersion) {
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, mesh.texture);
       image.version = mesh.textureVersion;
     }
-    if (mesh.doubleSided) gl.disable(gl.CULL_FACE);
-    else gl.enable(gl.CULL_FACE);
-    gl.uniformMatrix4fv(model, false, mesh.matrix);
-    gl.uniform4fv(atlas, mesh.uvTransform ?? full);
-    gl.uniform3fv(tint, mesh.tint ?? white);
-    gl.uniform1i(pass, kind);
-    gl.uniform1i(packed, mesh.packed ? 1 : 0);
+    if (!last || last.doubleSided !== mesh.doubleSided) {
+      if (mesh.doubleSided) gl.disable(gl.CULL_FACE);
+      else gl.enable(gl.CULL_FACE);
+    }
+    if (last?.matrix !== mesh.matrix) gl.uniformMatrix4fv(model, false, mesh.matrix);
+    if (!last || last.uvTransform !== mesh.uvTransform) gl.uniform4fv(atlas, mesh.uvTransform ?? full);
+    if (!last || last.tint !== mesh.tint) gl.uniform3fv(tint, mesh.tint ?? white);
+    if (!last || previousPass !== kind) gl.uniform1i(pass, kind);
+    if (!last || last.packed !== mesh.packed) gl.uniform1i(packed, mesh.packed ? 1 : 0);
+    previous = d;
+    previousPass = kind;
     if (b.index)
       gl.drawElements(
         gl.TRIANGLES,
@@ -261,6 +268,7 @@ export function createGpu(gl: WebGL2RenderingContext) {
     ambient: number,
     directional: number,
   ) {
+    previous = undefined;
     gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
     gl.useProgram(program);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -286,6 +294,7 @@ export function createGpu(gl: WebGL2RenderingContext) {
       gl.depthMask(true);
       gl.disable(gl.BLEND);
     }
+    previous = undefined;
     gl.bindVertexArray(null);
   }
   function dispose() {

@@ -3,7 +3,7 @@ use std::{
     borrow::Cow,
     collections::HashMap,
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU8, Ordering},
         Arc, LazyLock, Mutex, OnceLock,
@@ -204,14 +204,77 @@ async fn fetch(
     Ok(bytes)
 }
 
+// v1.5.0 and v1.5.1 stored complete packages without a separate install flag.
+// An old digest proves only that a transfer finished. Never serve those bytes.
+fn previous_install(dir: &Path, spec: &Manifest) -> Option<PathBuf> {
+    const LIMIT: u64 = 32 * 1024 * 1024;
+    std::fs::read_dir(dir).ok()?.flatten().find_map(|entry| {
+        let name = entry.file_name();
+        let digest = name
+            .to_str()?
+            .strip_prefix("Delight.Client.Mode-")?
+            .strip_suffix(".bin")?;
+        if digest == spec.digest
+            || digest.len() != 64
+            || !digest.bytes().all(|c| c.is_ascii_hexdigit())
+            || !entry.file_type().ok()?.is_file()
+        {
+            return None;
+        }
+        let file = std::fs::File::open(entry.path()).ok()?;
+        let size = file.metadata().ok()?.len();
+        if !(1..=LIMIT).contains(&size) {
+            return None;
+        }
+        let mut hash = Sha256::new();
+        let n = std::io::copy(&mut file.take(LIMIT + 1), &mut hash).ok()?;
+        (n == size && format!("{:x}", hash.finalize()) == digest).then(|| entry.path())
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn client_mode_update(app: tauri::AppHandle) -> Result<(), String> {
+    if READY.get().is_some() {
+        return Ok(());
+    }
+    let Some(spec) = SPEC.as_ref() else {
+        return Ok(());
+    };
+    let dir = directory(&app)?;
+    let previous = tauri::async_runtime::spawn_blocking(move || {
+        if let Some(bytes) = spec.read(&dir) {
+            let _ = READY.set(bytes);
+            None
+        } else {
+            previous_install(&dir, spec)
+        }
+    })
+    .await
+    .map_err(|_| STORAGE)?;
+    if let Some(old) = previous {
+        install(&app, "automatic".into(), None).await?;
+        // Only retire the verified predecessor after the new file is committed.
+        let _ = std::fs::remove_file(old);
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub(crate) async fn client_mode_install(
     app: tauri::AppHandle,
     id: String,
     progress: tauri::ipc::Channel<u32>,
 ) -> Result<(), String> {
+    install(&app, id, Some(progress)).await
+}
+
+async fn install(
+    app: &tauri::AppHandle,
+    id: String,
+    progress: Option<tauri::ipc::Channel<u32>>,
+) -> Result<(), String> {
     let spec = SPEC.as_ref().ok_or(FAILED)?;
-    let dir = directory(&app)?;
+    let dir = directory(app)?;
     let state = Arc::new(AtomicU8::new(0));
     {
         let mut task = TASK.lock().unwrap();
@@ -230,15 +293,21 @@ pub(crate) async fn client_mode_install(
     );
     let result = async {
         let transfer = fetch(spec, &url, &state, |n| {
-            let _ = progress.send(n);
+            if let Some(channel) = &progress {
+                let _ = channel.send(n);
+            }
         });
         let bytes = tokio::select! {
             result = transfer => result?,
             _ = async {
+                if progress.is_none() {
+                    tokio::time::sleep(Duration::from_secs(45)).await;
+                    return;
+                }
                 while state.load(Ordering::SeqCst) != CANCEL {
                     tokio::time::sleep(Duration::from_millis(60)).await;
                 }
-            } => return Err("Cancelled"),
+            } => return Err(if progress.is_none() { FAILED } else { "Cancelled" }),
         };
         loop {
             gate(&state).await?;
@@ -265,6 +334,35 @@ pub(crate) async fn client_mode_install(
 mod tests {
     use super::*;
     use std::net::TcpListener;
+    #[test]
+    fn upgrade_requires_completed_package() {
+        let dir = std::env::temp_dir().join(format!("client-upgrade-{}", std::process::id()));
+        let manifest = |data: &[u8]| Manifest {
+            size: data.len(),
+            digest: format!("{:x}", Sha256::digest(data)),
+            files: HashMap::new(),
+        };
+        let old = manifest(b"previous");
+        let new = manifest(b"replacement");
+        assert!(previous_install(&dir, &new).is_none());
+        std::fs::create_dir(&dir).unwrap();
+        let part = dir.join(format!("{}.1.part", old.asset()));
+        std::fs::write(&part, b"previous").unwrap();
+        let path = dir.join(old.asset());
+        std::fs::write(&path, b"damaged").unwrap();
+        assert!(previous_install(&dir, &new).is_none());
+        old.store(&dir, b"previous").unwrap();
+        assert!(previous_install(&dir, &old).is_none());
+        assert_eq!(previous_install(&dir, &new), Some(path.clone()));
+        assert!(new.store(&dir, b"damaged").is_err());
+        assert!(old.read(&dir).is_some());
+        new.store(&dir, b"replacement").unwrap();
+        assert!(new.read(&dir).is_some());
+        for f in [path, part, dir.join(new.asset())] {
+            std::fs::remove_file(f).unwrap();
+        }
+        std::fs::remove_dir(dir).unwrap();
+    }
     #[tokio::test]
     async fn local_transfer_and_verified_reopen() {
         let Some(spec) = SPEC.as_ref() else { return };

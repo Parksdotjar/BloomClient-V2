@@ -236,11 +236,13 @@ export class SqliteCosmeticsStore {
   async commitDraft(record, texture, atlas, elytra) {
     this.transaction(() => this.writeRevision(record, texture, atlas, elytra));
   }
-  writeRevision(record, texture, atlas, elytra) {
+  writeRevision(record, texture, atlas, elytra, detail=null) {
     if (!objectPath.test(record.texture_path) || (record.atlas_path && !objectPath.test(record.atlas_path)) || (record.elytra_path && !objectPath.test(record.elytra_path))) throw new ApiError(400,'invalid_asset_path');
+      if(detail)record.detail_path=record.texture_path.replace(/cape[.]png$/,'detail.bin');
       this.db.prepare('INSERT INTO revisions VALUES(?,?,?)').run(record.id,record.cape_id,JSON.stringify(record));
       const insert = this.db.prepare('INSERT INTO objects VALUES(?,?,?)');
       insert.run(record.texture_path,record.id,texture);
+      if(detail)insert.run(record.detail_path,record.id,detail);
       if (record.elytra_path) insert.run(record.elytra_path,record.id,elytra);
       if (record.atlas_path) insert.run(record.atlas_path,record.id,atlas);
   }

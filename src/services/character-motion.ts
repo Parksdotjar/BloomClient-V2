@@ -1,6 +1,9 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { applyCharacterGesture, characterGestures } from "./character-gestures.ts";
 
+export const readLockerFps = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.min(120, Math.round(value))) : 60;
+
 export type CharacterMotionMode = "normal" | "reduced" | "off";
 export type CharacterPose = {
   headYaw: number; headPitch: number; headRoll: number;
@@ -280,6 +283,8 @@ export class PreviewScheduler {
   private lastDraw = -Infinity;
   private nextDue = -Infinity;
   private lastPeriod = 0;
+  private fps?: number;
+  private transition?: (time: number) => boolean;
   private inputUntil = -Infinity;
 
   constructor(clock: CharacterMotionClock, driver: FrameDriver, getAzimuth: () => number,
@@ -287,14 +292,26 @@ export class PreviewScheduler {
     this.clock = clock; this.driver = driver; this.yaw = getAzimuth; this.draw = draw; this.measure = measure;
   }
 
+  setFrameRate = (value?: number) => {
+    const fps = value === undefined ? undefined : readLockerFps(value);
+    if (this.fps === fps) return;
+    this.fps = fps;
+    this.cancel();
+    this.lastDraw = this.nextDue = -Infinity;
+    this.invalidate();
+  };
+
   private period(now: number) {
+    // Zero only draws on invalidation. Other surfaces retain their adaptive cadence.
+    if (this.fps !== undefined) return this.fps === 0 ? 0 : 1000 / this.fps;
     const f = this.clock.frame;
-    return f.dragging || (!f.paused && f.settling) || now < this.inputUntil ? 1000 / 60 : 1000 / 30;
+    return this.transition || f.dragging || (!f.paused && f.settling) || now < this.inputUntil ? 1000 / 60 : 1000 / 30;
   }
 
   private continuous() {
+    if (this.fps === 0) return false;
     const f = this.clock.frame;
-    return !f.paused && (this.animatedCosmetic || f.mode !== "off");
+    return !!this.transition || !f.paused && (this.animatedCosmetic || f.mode !== "off");
   }
 
   private deadline(now: number, period: number) {
@@ -333,6 +350,7 @@ export class PreviewScheduler {
     try {
       const measure = this.measure();
       const start = measure ? this.driver.now() : 0;
+      if (this.transition && !this.transition(time)) this.transition = undefined;
       const sample = this.clock.update(time, this.yaw());
       this.draw(sample, measure ? this.driver.now() - start : 0);
     } finally {
@@ -347,6 +365,11 @@ export class PreviewScheduler {
     this.alarmId = this.frameId = undefined;
   }
 
+  // Step the camera on the same frame as the pose, before sampling its azimuth.
+  setTransition = (next?: (time: number) => boolean) => {
+    this.transition = next;
+    if (next) this.input();
+  };
   invalidate = () => { this.dirty = true; this.queue(); };
   setMode(mode: CharacterMotionMode) {
     if (this.clock.frame.mode === mode) return;
@@ -535,6 +558,8 @@ export function createCharacterPreview({canvas, getAzimuth, draw, mode, paused, 
     setPaused: (next: boolean) => scheduler.setPaused(next),
     setActive: (next: boolean) => { enabled = next; sync(); },
     setCosmeticAnimated: (next: boolean) => scheduler.setCosmeticAnimated(next),
+    setFrameRate: scheduler.setFrameRate,
+    setTransition: scheduler.setTransition,
     invalidate: scheduler.invalidate,
     dispose() {
       if (disposed) return;

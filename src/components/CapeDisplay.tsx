@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import {detailPlayback} from "../services/cape-detail";
 import type { CapeAnimation } from "./CapePreview";
 import { startVisibleInterval } from "../services/foreground-work";
 import { loadCloakImage } from "../services/cloak-artwork";
@@ -18,9 +19,15 @@ export function CapeDisplay({ texture, animation, motion = true, size = "card" }
     if (!output || !texture) return;
     const request = new AbortController();
     let stopAnimation: (() => void) | undefined;
+    const hd=motion&&animation?.detailUrl&&size==="detail"?detailPlayback(animation,frame=>{
+      context.clearRect(0,0,output.width,output.height);
+      context.imageSmoothingEnabled=true;
+      context.imageSmoothingQuality="high";
+      context.drawImage(frame,0,0,output.width,output.height);
+    }):undefined;
     const context = output.getContext("2d")!;
     const draw = (source: CanvasImageSource, frameX: number, frameY: number, frameWidth: number, frameHeight: number) => {
-      if (request.signal.aborted) return;
+      if (request.signal.aborted||hd?.ready) return;
       const unitX = frameWidth / 64;
       const unitY = frameHeight / 32;
       context.clearRect(0, 0, output.width, output.height);
@@ -39,12 +46,13 @@ export function CapeDisplay({ texture, animation, motion = true, size = "card" }
           const index = animation.loop ? elapsed % animation.frameCount : Math.min(elapsed, animation.frameCount - 1);
           if (index === previous) return;
           previous = index;
+          hd?.show(index);
           draw(atlas, (index % animation.columns) * animation.frameWidth, Math.floor(index / animation.columns) * animation.frameHeight, animation.frameWidth, animation.frameHeight);
         }, 1000 / Math.min(animation.fps, 30));
       }).catch(() => undefined);
     }
-    return () => { request.abort(); stopAnimation?.(); };
-  }, [texture, animation, motion]);
+    return () => { request.abort(); hd?.dispose(); stopAnimation?.(); };
+  }, [texture, animation, motion, size]);
 
   return <div className={`cape-display ${size}`} aria-hidden="true">
     <div className="cape-display-shadow" />

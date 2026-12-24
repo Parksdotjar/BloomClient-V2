@@ -51,7 +51,7 @@ import { PlayerLinkPage } from "./components/PlayerLinkPage";
 import { parsePartnerLink, type PartnerDestination } from "./services/published-partners";
 import { CharacterPreviewSession, motionLabels, readMotionMode } from "./components/CharacterPreviewControls";
 import { useLauncherMotion, useSystemReducedMotion } from "./services/launcher-motion";
-import type { CharacterMotionMode } from "./services/character-motion";
+import { readLockerFps, type CharacterMotionMode } from "./services/character-motion";
 import { PlayerInstallBar } from "./components/PlayerInstallBar";
 import { isWorkspaceInvite } from "./components/WorkspaceInvitation";
 import { FollowUpdateContext, hasUpdate, useFollowUpdateChecks, type FollowRepair, type FollowUpdate } from "./services/follow-updates";
@@ -288,6 +288,7 @@ export type SettingsState = AccentPreferences & IconPreferences & {
   animations: boolean;
   ignoreSystemReducedMotion: boolean;
   characterMotion: CharacterMotionMode;
+  lockerPreviewFps: number;
   showNowPlaying: boolean;
   buttonPressDuration: number;
   snowfall: boolean;
@@ -333,6 +334,7 @@ const defaults: SettingsState = {
   animations: true,
   ignoreSystemReducedMotion: false,
   characterMotion: "normal",
+  lockerPreviewFps: 60,
   showNowPlaying: false,
   buttonPressDuration: 750,
   snowfall: false,
@@ -859,6 +861,37 @@ type MinecraftProfile = { id: string; name: string; reconnectRequired?: boolean 
 type CosmeticsPreferences = { enabled: boolean; available: boolean };
 type CosmeticsAccountState = { capeId: string | null; badgeVisible: boolean };
 
+function HiddenCosmeticsSetting() {
+  const [value, setValue] = useState<boolean | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let mounted = true;
+    void invoke<{ unloadHiddenSelf: boolean }>("get_cosmetics_preferences")
+      .then(prefs => { if (mounted) setValue(prefs?.unloadHiddenSelf === true); })
+      .catch(() => { if (mounted) setError("Could not read your cosmetics preferences."); });
+    return () => { mounted = false; };
+  }, []);
+  async function save(next: boolean) {
+    setSaving(true);
+    setError("");
+    try {
+      await invoke("set_cosmetics_preferences", { unloadHiddenSelf: next });
+      setValue(next);
+    } catch {
+      setError("Could not save your cosmetics preference. Try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+  return <>
+    <SettingsRow title="Unload my hidden cosmetics" description="Unload your own cosmetics after 20 seconds out of view. Leave off for faster F5 and inventory previews. Applies next game launch.">
+      <Toggle label="Unload my hidden cosmetics" value={value ?? false} disabled={saving || value === null} onChange={next => void save(next)} />
+    </SettingsRow>
+    {error && <div className="cosmetics-settings-message" role="status">{error}</div>}
+  </>;
+}
+
 function CosmeticsSettings({ profile }: { profile: MinecraftProfile | null }) {
   const [preferences, setPreferences] = useState<CosmeticsPreferences | null>(null);
   const [accountState, setAccountState] = useState<CosmeticsAccountState | null>(null);
@@ -915,7 +948,7 @@ function CosmeticsSettings({ profile }: { profile: MinecraftProfile | null }) {
   };
 
   return <SettingsGroup title="In-game cosmetics" icon={SettingsIcons.Cosmetics} className="cosmetics-settings-card">
-    <SettingsRow title="Delight Cosmetics" description="Install and maintain Delight cloaks for supported Fabric 1.21.11 instances.">
+    <SettingsRow title="Delight Cosmetics" description="Install and update Delight Cosmetics in compatible Fabric instances and modpacks.">
       <Toggle label="Delight Cosmetics" value={preferences?.enabled ?? false} disabled={!preferences?.available || busy || !preferences} onChange={value => void setIntegration(value)} />
     </SettingsRow>
     <SettingsRow title="Nametag Badge" description={profile ? "Show the Delight wing beside your name while playing through Delight." : "Sign in to choose whether your Delight badge is visible."}>
@@ -1435,6 +1468,11 @@ function SettingsPage({
               <SettingsRow title="Ultra Performance Mode" description="Disable motion, glow, blur, and continuous visual rendering for lower-end computers.">
                 <Toggle label="Ultra Performance Mode" value={settings.ultraPerformance} onChange={value => update("ultraPerformance", value)} />
               </SettingsRow>
+              <SettingsRow title="Locker preview FPS" description="Limit the player preview frame rate. At 0, the player stays still until you drag or change an item.">
+                <PercentSlider label="Locker preview FPS" value={settings.lockerPreviewFps} max={120} unit=" FPS"
+                  onChange={value => update("lockerPreviewFps", value)} />
+              </SettingsRow>
+              <HiddenCosmeticsSetting />
             </SettingsGroup>
             <SettingsGroup title="Minecraft runtime" icon={SettingsIcons.Memory}>
               <SettingsRow
@@ -3743,7 +3781,7 @@ function SpotlightHome({
 
 export function App() {
   const [playingOrefall, setPlayingOrefall] = useState(false);
-  const [settings, setSettings] = useState<SettingsState>(() => {
+  const [savedSettings, setSettings] = useState<SettingsState>(() => {
     try {
       localStorage.removeItem("bloom-cache-recent-mod-searches");
       const stored = JSON.parse(localStorage.getItem("bloom-settings") || "{}");
@@ -3754,6 +3792,7 @@ export function App() {
       loaded.interfaceMode = stored.interfaceMode === "Client" ? "Client" : defaults.interfaceMode;
       loaded.clientUseLauncherBackground = stored.clientUseLauncherBackground === true;
       loaded.ignoreSystemReducedMotion = stored.ignoreSystemReducedMotion === true;
+      loaded.lockerPreviewFps = readLockerFps(stored.lockerPreviewFps);
       loaded.characterMotion = readMotionMode(stored.characterMotion);
       if (!stored.redesignAppearanceV1) {
         loaded = resetLauncherAppearance(loaded);
@@ -3785,6 +3824,9 @@ export function App() {
       return defaults;
     }
   });
+  const [temporaryLauncher, setTemporaryLauncher] = useState(false);
+  const settings = useMemo(() => temporaryLauncher && savedSettings.interfaceMode === "Client"
+    ? { ...savedSettings, interfaceMode: "Launcher" as const } : savedSettings, [savedSettings, temporaryLauncher]);
   const [requestedPage, navigate] = useState<AppPage>(
     () => {
       try {
@@ -4092,6 +4134,7 @@ export function App() {
   const [settingsTarget, setSettingsTarget] = useState("Appearance");
   const [settingsQuery, setSettingsQuery] = useState("");
   const interfaceSwitch = useClientMode(settings.interfaceMode, interfaceMode => {
+    setTemporaryLauncher(false);
     setSocialDock("closed");
     setSocialDestination(undefined);
     setProfileMenuOpen(false);
@@ -4103,6 +4146,9 @@ export function App() {
     void import("./components/client-preview/ClientDownloadPreview")
       .then(module => setClientDownloadPreview(() => module.default))
       .catch(() => showToolMessage("Couldn’t open the Client introduction. Try again in Settings.", "error"));
+  }, () => {
+    setTemporaryLauncher(true);
+    setPage("home");
   });
   const { ClientFrame } = interfaceSwitch;
   const previousMode = useRef(settings.interfaceMode);
@@ -4259,10 +4305,10 @@ export function App() {
     ]);
   }, [settings.theme, resolvedTheme]);
   useEffect(() => {
-    if (!writePreference("bloom-settings", JSON.stringify(settings))) {
+    if (!writePreference("bloom-settings", JSON.stringify(savedSettings))) {
       showToolMessage("Couldn’t save settings. Your changes will only apply to this session.", "error");
     }
-  }, [settings, showToolMessage]);
+  }, [savedSettings, showToolMessage]);
   useEffect(() => {
     window.dispatchEvent(new Event("delight-character-motion"));
     const root = document.documentElement;
@@ -5473,7 +5519,7 @@ export function App() {
   );
   const lockerView = page === "locker" && (
     <Suspense fallback={<CatalogLoadingState label="Loading locker…" />}>
-      <CharacterPreviewSession scope={`${profile?.id ?? "guest"}/${lockerSection}`}>
+      <CharacterPreviewSession fps={settings.lockerPreviewFps} scope={`${profile?.id ?? "guest"}/${lockerSection}`}>
         <Locker onBackToPlay={clientPage ? () => setPage("home") : undefined}
           section={lockerSection} onSection={setLockerSection} profile={profile} motion={motionEnabled}
           partnerTarget={partnerTarget} onPartnerTarget={setPartnerTarget} onSignIn={() => setSignInOpen(true)}

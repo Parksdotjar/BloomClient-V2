@@ -25,10 +25,10 @@ function effectiveMode(): CharacterMotionMode {
   } catch { return allowsMotion({}) ? "normal" : "off"; }
 }
 
-const Inspection = createContext<{ paused: boolean; togglePause: () => void } | null>(null);
+const Inspection = createContext<{ fps: number; paused: boolean; togglePause: () => void } | null>(null);
 
 /** A section can replace its WebGL renderer while the same inspection is still open. */
-export function CharacterPreviewSession({ scope, children }: { scope: string; children: ReactNode }) {
+export function CharacterPreviewSession({ scope, fps, children }: { scope: string; fps: number; children: ReactNode }) {
   const [pausedScopes, setPausedScopes] = useState<ReadonlySet<string>>(() => new Set());
   const paused = pausedScopes.has(scope);
   const togglePause = useCallback(() => setPausedScopes(previous => {
@@ -36,7 +36,7 @@ export function CharacterPreviewSession({ scope, children }: { scope: string; ch
     if (next.has(scope)) next.delete(scope); else next.add(scope);
     return next;
   }), [scope]);
-  const value = useMemo(() => ({ paused, togglePause }), [paused, togglePause]);
+  const value = useMemo(() => ({ fps, paused, togglePause }), [fps, paused, togglePause]);
   return <Inspection.Provider value={value}>{children}</Inspection.Provider>;
 }
 
@@ -45,7 +45,7 @@ export function useCharacterPreviewControls() {
   const session = useContext(Inspection);
   const [localPause, setLocalPause] = useState(false);
   const toggleLocal = useCallback(() => setLocalPause(value => !value), []);
-  return { mode, paused: session?.paused ?? localPause, togglePause: session?.togglePause ?? toggleLocal };
+  return { mode, fps: session?.fps, paused: session?.paused ?? localPause, togglePause: session?.togglePause ?? toggleLocal };
 }
 
 export function PreviewPauseButton({ paused, onToggle }: { paused: boolean; onToggle: () => void }) {

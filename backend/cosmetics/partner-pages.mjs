@@ -437,7 +437,7 @@ export class PartnerPages {
   }
   asset(capeId,revision,kind) {
     const row=this.db.prepare(`SELECT o.bytes FROM listed_partner_capes l JOIN capes c ON c.id=l.cape_id
-      JOIN objects o ON o.revision=c.current_revision WHERE c.id=? AND c.current_revision=? AND o.path=?`).get(capeId,revision,capeId+'/'+revision+'/'+kind+'.png');
+      JOIN objects o ON o.revision=c.current_revision WHERE c.id=? AND c.current_revision=? AND o.path=?`).get(capeId,revision,capeId+'/'+revision+'/'+kind+(kind==='detail'?'.bin':'.png'));
     if(!row) fail(404,'Asset unavailable');
     return Buffer.from(row.bytes);
   }
@@ -450,6 +450,6 @@ export class PartnerPages {
     const r=JSON.parse(record), base=this.store.publicUrl+'/v1/partners/assets/'+cape.id+'/'+r.id+'/';
     return {id:cape.id,capeId:cape.id,type:'cloak',name:r.name,revision:r.id,textureRevision:r.id,textureUrl:base+'cape',
       textureSha256:r.texture_sha256,width:r.width,height:r.height,elytraUrl:r.elytra_path?base+'elytra':null,
-      elytraSha256:r.elytra_sha256,elytraWidth:r.elytra_width,elytraHeight:r.elytra_height,animation:null};
+      elytraSha256:r.elytra_sha256,elytraWidth:r.elytra_width,elytraHeight:r.elytra_height,animation:r.animation?{...r.animation,revision:r.id,atlasUrl:base+'atlas',...(r.detail_path?{detailUrl:base+'detail'}:{})}:null};
   }
 }

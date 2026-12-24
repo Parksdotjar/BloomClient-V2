@@ -1042,7 +1042,7 @@ mod tests {
         pack.featured_pack = Some(serde_json::from_value(serde_json::json!({
             "edition":"delightfully-optimized", "version":"2.6.2", "mods":[], "defaults":{}
         })).unwrap());
-        assert!(!crate::cosmetics::supported(&pack));
+        assert!(crate::cosmetics::supported(&pack));
         let renderer = mods.join(name);
         assert!(crate::cosmetics::animation_bundle(&pack, &renderer).unwrap().is_none());
         fs::write(&renderer, bundle).unwrap();

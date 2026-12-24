@@ -77,6 +77,11 @@ public final class BloomCapeService {
     }
 
     private void refreshObservedPlayers() {
+        long nowNs=System.nanoTime();
+        for(var assignment:assignments.values()){
+            var loaded=assignment.cape;
+            if(loaded!=null && loaded.detail!=null) loaded.detail.expire(nowNs);
+        }
         if (System.currentTimeMillis() < nextRefresh) return;
         if (!refreshing.compareAndSet(false, true)) return;
         try {
@@ -149,7 +154,10 @@ public final class BloomCapeService {
                 }
                 String assetKey = next.assetKey();
                 CapeAssignment current = assignments.get(uuid);
-                if (current != null && current.assetKey.equals(assetKey) && current.cape != null) continue;
+                if (current != null && current.assetKey.equals(assetKey) && current.cape != null) {
+                    if(current.cape.detail!=null && next.animation!=null)current.cape.detail.renew(next.animation.detailUrl);
+                    continue;
+                }
                 assignments.put(uuid, new CapeAssignment(assetKey, null));
                 loadCape(next).thenAccept(cape -> {
                     CapeAssignment latest = assignments.get(uuid);
@@ -175,7 +183,11 @@ public final class BloomCapeService {
             value.get("frameWidth").getAsInt(),
             value.get("frameHeight").getAsInt(),
             value.get("fps").getAsDouble(),
-            !value.has("loop") || value.get("loop").getAsBoolean()
+            !value.has("loop") || value.get("loop").getAsBoolean(),
+            value.has("detailUrl")?value.get("detailUrl").getAsString():null,
+            value.has("detailHash")?value.get("detailHash").getAsString():null,
+            value.has("detailWidth")?value.get("detailWidth").getAsInt():0,
+            value.has("detailBytes")?value.get("detailBytes").getAsInt():0
         );
     }
 
@@ -251,7 +263,7 @@ public final class BloomCapeService {
         return width>0 && height>0 && width<=maxWidth && height<=maxHeight;
     }
 
-    private static boolean safeAssetUrl(String value) {
+    static boolean safeAssetUrl(String value) {
         try {
             URI uri=URI.create(value);
             return "https".equalsIgnoreCase(uri.getScheme())
@@ -261,7 +273,7 @@ public final class BloomCapeService {
         } catch (Exception ignored) { return false; }
     }
 
-    private static boolean sha256(byte[] bytes, String expected) {
+    static boolean sha256(byte[] bytes, String expected) {
         if (expected==null || !expected.matches("[a-f0-9]{64}")) return false;
         try { return MessageDigest.isEqual(MessageDigest.getInstance("SHA-256").digest(bytes),HexFormat.of().parseHex(expected)); }
         catch (Exception ignored) { return false; }
@@ -337,17 +349,39 @@ public final class BloomCapeService {
         }
 
         List<CompletableFuture<Identifier>> registrations = new ArrayList<>(animation.frameCount);
-        long size=(long)animation.frameWidth*animation.frameHeight*animation.frameCount*4;
+        int[] timeline = new int[animation.frameCount];
+        int unique = 0;
+        CapeFrameRows rows = null;
+        try {
+            //? if >=26.2 {
+            /*rows = new CapeFrameRows(atlas.getPixelBytes(), animation.columns, animation.frameWidth, animation.frameHeight);
+            *///?}
+            for (int i = 0; i < timeline.length; i++) {
+                // Held GIF frames keep their duration without another GPU texture.
+                if (i == 0 || rows == null || !rows.same(i, i - 1)) unique++;
+                timeline[i] = unique - 1;
+            }
+        } catch (Throwable error) {
+            atlas.close();
+            return CompletableFuture.failedFuture(error);
+        }
+        long size=(long)animation.frameWidth*animation.frameHeight*unique*4;
         if(!reserve(size)) { atlas.close(); return CompletableFuture.failedFuture(new IllegalStateException("Cloak memory budget reached")); }
         try {
             for (int index = 0; index < animation.frameCount; index++) {
-                int sourceX = (index % animation.columns) * animation.frameWidth;
-                int sourceY = (index / animation.columns) * animation.frameHeight;
-                NativeImage frame = new NativeImage(animation.frameWidth, animation.frameHeight, true);
-                for (int y = 0; y < animation.frameHeight; y++) {
-                    for (int x = 0; x < animation.frameWidth; x++) {
-                        frame.setColorArgb(x, y, atlas.getColorArgb(sourceX + x, sourceY + y));
-                    }
+                if (index > 0 && timeline[index] == timeline[index - 1]) continue;
+                NativeImage frame = new NativeImage(animation.frameWidth, animation.frameHeight, false);
+                try {
+                    //? if <26.2 {
+                    atlas.copyRect(frame, (index % animation.columns) * animation.frameWidth,
+                        (index / animation.columns) * animation.frameHeight, 0, 0,
+                        animation.frameWidth, animation.frameHeight, false, false);
+                    //?} else {
+                    /*rows.copy(index, frame.getPixelBytes());
+                    *///?}
+                } catch (Throwable error) {
+                    frame.close();
+                    throw error;
                 }
                 registrations.add(BloomCosmeticsRuntime.registerTexture(
                     "capes", cape.capeId,
@@ -365,10 +399,10 @@ public final class BloomCapeService {
         atlas.close();
         return CompletableFuture.allOf(registrations.toArray(CompletableFuture[]::new))
             .thenApply(unused -> new LoadedCape(
-                registrations.stream().map(CompletableFuture::join).toList(),
+                java.util.Arrays.stream(timeline).mapToObj(i -> registrations.get(i).join()).toList(),
                 animation.fps,
                 animation.loop, size, allocated
-            )).whenComplete((result,error)->{
+            ).attachDetail(animation)).whenComplete((result,error)->{
                 if(error!=null) { allocated.addAndGet(-size); registrations.forEach(future->future.thenAccept(BloomCapeService::destroyTexture)); }
             });
     }
@@ -394,7 +428,7 @@ public final class BloomCapeService {
         int frameWidth,
         int frameHeight,
         double fps,
-        boolean loop
+        boolean loop, String detailUrl, String detailHash, int detailWidth, int detailBytes
     ) {
         private boolean valid() {
             return revision != null && !revision.isBlank() && atlasUrl != null && !atlasUrl.isBlank()
@@ -418,6 +452,17 @@ public final class BloomCapeService {
         private final AtomicLong allocated;
         private final AtomicBoolean closed = new AtomicBoolean();
         private volatile Identifier elytra;
+        private CapeDetail detail;
+
+        private LoadedCape attachDetail(RemoteAnimation a) {
+            if (a.detailUrl!=null && safeAssetUrl(a.detailUrl) && a.detailHash!=null &&
+                a.detailHash.matches("[a-f0-9]{64}") && a.detailWidth>=160 && a.detailWidth<=1280 &&
+                a.detailBytes>10 && a.detailBytes<=32*1024*1024) {
+                detail=new CapeDetail(a.detailUrl,a.detailHash,a.detailBytes,a.detailWidth,a.frameCount,
+                    fps,loop,startedAtNanos,allocated,frames);
+            }
+            return this;
+        }
 
         private LoadedCape(List<Identifier> frames, double fps, boolean loop, long size, AtomicLong allocated) {
             this.frames = frames;
@@ -434,7 +479,8 @@ public final class BloomCapeService {
 
         private void close() {
             if(!closed.compareAndSet(false,true))return;
-            frames.forEach(BloomCapeService::destroyTexture);
+            if(detail!=null)detail.close(frames);
+            frames.stream().distinct().forEach(BloomCapeService::destroyTexture);
             if (elytra != null && !frames.contains(elytra)) destroyTexture(elytra);
             allocated.addAndGet(-size.get());
         }
@@ -452,6 +498,8 @@ public final class BloomCapeService {
     }
 
     private record LoadedTexture(Identifier identifier, long size) {}
+
+    static void releaseDetail(Identifier id) {destroyTexture(id);}
 
     private static void destroyTexture(Identifier id) {
         MinecraftClient client=MinecraftClient.getInstance();

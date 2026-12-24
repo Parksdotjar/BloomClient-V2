@@ -212,6 +212,8 @@
 }
 .cloak-thumbnail { display: grid; place-items: center; width: 100%; height: 100%; min-height: 0; pointer-events: none; }
 .cloak-thumbnail > span { display: block; position: relative; overflow: hidden; height: 73%; max-width: 75%; aspect-ratio: 10/16; transform: perspective(480px) rotateY(-17deg) rotateZ(3deg); }
+.cloak-thumbnail canvas:not([hidden]) { width:100%;height:100%;image-rendering:pixelated; }
+.cloak-thumbnail canvas:not([hidden]) + img { visibility:hidden; }
 .cloak-thumbnail img { position: absolute; left: -10%; top: -6.25%; width: 640%; height: 200%; max-width: none; image-rendering: pixelated; }
 .cloak-thumbnail-missing { border: 1px dashed var(--cosmetic-line); }
 @container (max-width: 620px) {
