@@ -40,7 +40,7 @@ await once(server, "listening");
 const base = "http://" + host + ":" + server.address().port;
 const { entries } = JSON.parse(await readFile(new URL("../public/delight-wings/catalog.json", import.meta.url), "utf8"));
 const nextShop = process.argv.includes("--next-shop");
-const wing = entries.find(item => nextShop ? item.id === "nightfang-wings" : item.slot === undefined);
+const wing = entries.find(item => nextShop ? item.id === "nightfang-wings" : item.id === "eclipse-angel-wings");
 const hat = entries.find(item => item.id === (nextShop ? "waffle-hat" : "bunny-ears"));
 const santa = entries.find(item => item.slot === "hat" && item.id === "santa-hat");
 const hatKey = { id: hat.id, revision: hat.revision };
@@ -58,6 +58,36 @@ async function call(method, path, token, body, status = 200) {
   assert.equal(response.status, status, JSON.stringify(value));
   return value;
 }
+async function verifyWingPaletteUpgrade() {
+  const player = "local-preview-player";
+  const id = "yuletide-wings";
+  const legacy = { id, revision: "1".repeat(64) };
+  const revised = { id, revision: "2".repeat(64) };
+  const white = { left: "#ffffff", right: "#ffffff", trim: "#ffffff" };
+  const defaults = { left: "#ffe4b5", right: "#ffe4b5", trim: "#ffce58", sparkle: "#ffce58" };
+  for (const [entry, palette] of [[legacy, white], [revised, defaults]]) {
+    store.wings.stage({ ...entry, name: "Yuletide Wings", defaults: palette });
+    store.wings.publish(entry);
+  }
+  const configured = async entry => (await call("GET", "wings/locker", player)).items
+    .find(item => item.revision === entry.revision).configured;
+  await call("POST", "wings/claim", player, legacy);
+  const previous = { ...white, right: "#123456" };
+  await call("PUT", "wings/equipped", player, { ...legacy, colors: previous });
+  assert.deepEqual(await configured(revised), { ...defaults, right: previous.right });
+  for (const invalid of [white, { ...defaults, sparkle: "bad" }, { ...defaults, extra: "#000000" }]) {
+    await call("PUT", "wings/equipped", player, { ...revised, colors: invalid }, 400);
+  }
+  const chosen = { ...defaults, left: "#ffffff", sparkle: "#00ffaa" };
+  await call("PUT", "wings/equipped", player, { ...revised, colors: chosen });
+  assert.deepEqual((await call("GET", "wings/equipped?uuids=" + previewPlayer)).items[0].colors, chosen);
+  assert.deepEqual(await configured(legacy), previous);
+  await call("PUT", "wings/equipped", player, { ...legacy, colors: white });
+  assert.deepEqual(await configured(revised), chosen);
+  await call("PUT", "wings/equipped", player, { ...revised, colors: defaults });
+  assert.deepEqual(await configured(revised), defaults);
+}
+
 async function verifyIncludedHat(token) {
   assert.ok(santa, "Santa Hat must be bundled");
   const gift = { id: santa.id, revision: santa.revision };
@@ -227,6 +257,8 @@ async function run() {
     await call("PUT", "hats/equipped", "local-preview-player", { ...hatKey, colors: hatColors });
     await verifyIncludedHat(owner.token);
     await verifyMochi();
+    await verifyWingPaletteUpgrade();
+    await call("PUT", "wings/equipped", "local-preview-player", { ...key, colors: wing.defaults });
     const buddyId = process.argv.includes("--nimbus") ? "nimbus" :
       process.argv.includes("--flip-waffle") ? "flip-waffle" : "pip-penguin";
     const buddy = entries.find(item => item.slot === "buddy" && item.id === buddyId);

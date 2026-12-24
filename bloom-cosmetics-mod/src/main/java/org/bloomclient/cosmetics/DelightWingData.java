@@ -21,7 +21,10 @@ final class DelightWingData {
     private static final int MIB = 1024 * 1024;
     private static final Gson JSON = new Gson();
 
-    record Colors(String left, String right, String trim, String rightOuter, String plunger) {
+    record Colors(String left, String right, String trim, String rightOuter, String plunger, String sparkle) {
+        Colors(String left, String right, String trim, String rightOuter, String plunger) {
+            this(left, right, trim, rightOuter, plunger, null);
+        }
         Colors(String left, String right, String trim, String rightOuter) { this(left, right, trim, rightOuter, null); }
         private static int parse(String hex) {
             if (hex == null || hex.length() != 7 || hex.charAt(0) != '#') throw new IllegalArgumentException("Invalid wing color");
@@ -38,6 +41,7 @@ final class DelightWingData {
                 case "trim" -> trim;
                 case "rightOuter" -> rightOuter;
                 case "plunger" -> plunger;
+                case "sparkle" -> sparkle;
                 default -> throw new IllegalArgumentException("Invalid tint slot");
             });
         }
@@ -102,6 +106,10 @@ final class DelightWingData {
                 byRevision.putIfAbsent(item.revision, item) != null) throw new IOException("Invalid Wing entry");
             if (item.slot != null && !item.hat() && !"back".equals(item.slot) && !"buddy".equals(item.slot)) throw new IOException("Invalid cosmetic slot");
             item.defaults.validate(item.hat());
+            if (item.defaults.sparkle != null) {
+                if (item.slot != null) throw new IOException("Sparkle colors are for wings only");
+                Colors.parse(item.defaults.sparkle);
+            }
             if ("back".equals(item.slot)) { Colors.parse(item.defaults.rightOuter); Colors.parse(item.defaults.plunger); }
         }
         return Map.copyOf(byRevision);

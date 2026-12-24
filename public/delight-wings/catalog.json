@@ -120,6 +120,18 @@
       "previewRevision": "c44d3a1bd962d481f9b30b0b07ea853c09176c1a9ccccd9ca6c6069880bf69ce"
     },
     {
+      "id": "yuletide-wings",
+      "name": "Yuletide Wings",
+      "defaults": {
+        "left": "#ffe4b5",
+        "right": "#ffe4b5",
+        "trim": "#ffce58",
+        "sparkle": "#ffce58"
+      },
+      "revision": "7a010babf088b1038c6c897991d3b95d6e7a0cef187c5bba27a4d58c81149de0",
+      "previewRevision": "108be3b9b0c61bdabf6ffdf970f181d83865f314f80eb0cc5be27206efbf714b"
+    },
+    {
       "id": "flip-waffle",
       "name": "Flip the Waffle",
       "defaults": {

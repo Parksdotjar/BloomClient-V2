@@ -67,7 +67,9 @@ export function WingsShelf({ mode, client, category = "wings", accountId, motion
   }
 
   const item = catalog?.items.find(offer => detailOnly ? offer.id === initialId : offer.revision === (selected === undefined ? initialSelection : selected));
-  const labels = item?.id === "waffle-hat"
+  const labels = category === "wings" && item?.defaults.sparkle
+    ? { left: "Left wing", right: "Right wing", trim: "Gold clasp", sparkle: "Sparkles" }
+    : item?.id === "waffle-hat"
     ? { left: "Golden waffle", right: "Toasted crust", trim: "Maple syrup", rightOuter: "Butter" }
     : item?.id === "nightfang-wings"
     ? { left: "Left wing", right: "Right wing", trim: "Talons and clasp" }

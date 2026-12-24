@@ -2,8 +2,8 @@ import { strFromU8, unzipSync } from "fflate";
 import { invoke } from "./invoke";
 
 export type CosmeticCategory = "wings" | "hats" | "back" | "buddies";
-export type Tint = "left" | "right" | "trim" | "rightOuter" | "plunger";
-export type WingColors = Record<Exclude<Tint, "rightOuter" | "plunger">, string> & { rightOuter?: string; plunger?: string };
+export type Tint = "left" | "right" | "trim" | "rightOuter" | "plunger" | "sparkle";
+export type WingColors = Record<"left" | "right" | "trim", string> & Partial<Record<"rightOuter" | "plunger" | "sparkle", string>>;
 export type WingRevision = { id: string; revision: string; name: string; defaults: WingColors; previewRevision?: string; slot?: "hat" | "back" | "buddy" };
 export type WingOffer = WingRevision & { owned: boolean; configured?: WingColors | null };
 export type EquippedWing = Pick<WingRevision, "id" | "revision"> & { colors: WingColors };
